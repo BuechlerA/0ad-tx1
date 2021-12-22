@@ -43,6 +43,9 @@ patch -p1 < ../FixRpiUnalignedFpAccess.diff
 # Note that this isn't quite the upstream patch to match our version.
 patch -p1 < ../FixRust150.diff
 
+# https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=1001882
+patch -p1 < ../Fix-armhf-build-for-GCC-11-627.patch
+
 # Patch those separately, as they might interfere with normal behaviour.
 if [ "$(uname -s)" = "FreeBSD" ];
 then
