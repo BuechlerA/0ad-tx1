@@ -92,6 +92,12 @@ public:
 		bool visibilityDirty;
 
 		/**
+		 * tx1-mainline: the visibility is out of date (a new turn, or the unit moved), but it is refreshed a
+		 * share of the units per frame (RenderSubmit) rather than all at once in the frame after the turn.
+		 */
+		bool visibilityStale;
+
+		/**
 		 * Whether the unit has a valid position. If false, pos0 and pos1
 		 * are meaningless.
 		 */
@@ -120,6 +126,11 @@ public:
 
 	int m_FrameNumber;
 	float m_FrameOffset;
+
+	// tx1-mainline: where the staggered visibility refresh goes on (RenderSubmit), and in how many frames it
+	// covers every unit.
+	size_t m_VisibilityCursor = 0;
+	static constexpr size_t VISIBILITY_REFRESH_FRAMES = 3;
 
 	bool m_EnableDebugOverlays;
 	std::vector<SOverlaySphere> m_DebugSpheres;
@@ -213,6 +224,7 @@ public:
 		unit->boundsApprox = boundsApprox;
 		unit->inWorld = false;
 		unit->visibilityDirty = true;
+		unit->visibilityStale = false;
 		unit->pos0 = unit->pos1 = CVector3D();
 
 		return tag;
@@ -246,10 +258,14 @@ public:
 	virtual void UpdateUnitPos(tag_t tag, bool inWorld, const CVector3D& pos0, const CVector3D& pos1)
 	{
 		SUnit* unit = LookupUnit(tag);
+		// tx1-mainline: entering or leaving the world shows at once; a move only makes the visibility stale.
+		if (unit->inWorld != inWorld)
+			unit->visibilityDirty = true;
+		else
+			unit->visibilityStale = true;
 		unit->inWorld = inWorld;
 		unit->pos0 = pos0;
 		unit->pos1 = pos1;
-		unit->visibilityDirty = true;
 		RecomputeSweptBounds(unit);
 	}
 
@@ -338,8 +354,9 @@ void CCmpUnitRenderer::TurnStart()
 		unit.pos0 = unit.pos1;
 		unit.sweptBounds = CBoundingSphere(unit.pos1, unit.boundsApprox.GetRadius());
 
-		// Visibility must be recomputed on the first frame during this turn
-		unit.visibilityDirty = true;
+		// Visibility must be recomputed during this turn (tx1-mainline: over the next few frames, see
+		// RenderSubmit, instead of all of it on the first)
+		unit.visibilityStale = true;
 	}
 }
 
@@ -391,6 +408,22 @@ void CCmpUnitRenderer::RenderSubmit(SceneCollector& collector, const CFrustum& f
 	// per frame - one for shadow generation, one for water reflections, etc.)
 
 	PROFILE3("UnitRenderer::RenderSubmit");
+
+	// tx1-mainline: refresh the stale visibility of a share of the units, so the refresh after a turn is spread
+	// over VISIBILITY_REFRESH_FRAMES frames. In a big match it is tens of milliseconds, too much for one frame.
+	// A unit that walks into or out of the fog shows so up to two frames late.
+	if (!m_Units.empty())
+	{
+		PROFILE3("staggered visibility");
+		const size_t share = (m_Units.size() + VISIBILITY_REFRESH_FRAMES - 1) / VISIBILITY_REFRESH_FRAMES;
+		for (size_t n = 0; n < share; ++n)
+		{
+			m_VisibilityCursor = (m_VisibilityCursor + 1) % m_Units.size();
+			SUnit& unit = m_Units[m_VisibilityCursor];
+			if (unit.actor && unit.visibilityStale && !unit.visibilityDirty)
+				UpdateVisibility(unit);
+		}
+	}
 
 	for (size_t i = 0; i < m_Units.size(); ++i)
 	{
@@ -468,6 +501,7 @@ void CCmpUnitRenderer::UpdateVisibility(SUnit& unit) const
 		cmpSelectable->SetVisibility(unit.visibility != LosVisibility::HIDDEN);
 
 	unit.visibilityDirty = false;
+	unit.visibilityStale = false;
 }
 
 REGISTER_COMPONENT_TYPE(UnitRenderer)

@@ -100,6 +100,7 @@ that of Atlas depending on commandline parameters.
 #endif
 
 #include <chrono>
+#include <thread>
 
 extern CStrW g_UniqueLogPostfix;
 
@@ -291,6 +292,207 @@ inline static void LimitFPS()
 	lastFrameTime = std::chrono::high_resolution_clock::now();
 }
 
+/**
+ * tx1-mainline: even frame pacing. With vsync on and pacing.refreshes = N (config), each frame is shown for
+ * exactly N of the display's refreshes: the swap is issued only once the refresh before the frame's own has
+ * passed, counted by GLX_SGI_video_sync. (A swap interval of N would do the same, but NVIDIA's L4T driver only
+ * takes 0 or 1.) A frame not ready in time is shown on the next refresh, and pacing goes on from there.
+ * The counter is polled, not waited on: it stops while the display is blanked, and the game must not stop
+ * with it. pacing.log = true prints each frame that was late or close to it, and every 1800 frames the work
+ * per kind of frame (what CGame::GetFrameWork says its update carried).
+ */
+static double g_FrameStartTime = 0.0;
+
+/**
+ * tx1-mainline: for pacing.displaylog = <file>, each frame's estimated display interval in microseconds and
+ * what its update carried, one frame per line. A frame is shown at the first refresh after both its swap and
+ * the end of its drawing on the GPU (a GL_TIMESTAMP query, read four frames later). The refresh times come from
+ * the counter polling in PaceFrame.
+ */
+class DisplayLog
+{
+public:
+	bool Init(const std::string& path)
+	{
+		m_File = fopen(path.c_str(), "w");
+		m_GenQueries = reinterpret_cast<void (*)(int, unsigned int*)>(SDL_GL_GetProcAddress("glGenQueries"));
+		m_QueryCounter = reinterpret_cast<void (*)(unsigned int, unsigned int)>(SDL_GL_GetProcAddress("glQueryCounter"));
+		m_GetQueryResult = reinterpret_cast<void (*)(unsigned int, unsigned int, u64*)>(SDL_GL_GetProcAddress("glGetQueryObjectui64v"));
+		m_GetInteger64 = reinterpret_cast<void (*)(unsigned int, i64*)>(SDL_GL_GetProcAddress("glGetInteger64v"));
+		if (!m_File || !m_GenQueries || !m_QueryCounter || !m_GetQueryResult || !m_GetInteger64)
+			return false;
+		m_GenQueries(RING, m_Queries);
+		Calibrate();
+		return true;
+	}
+
+	// Each time the refresh counter is seen to move: the refresh happened at or a little before now.
+	void SawRefresh(unsigned int count, double now)
+	{
+		const double origin = now - count * m_Period;
+		if (!m_HaveOrigin || origin < m_Origin || origin > m_Origin + 0.002)   // the earliest sighting, unless it drifted
+			m_Origin = origin;
+		m_HaveOrigin = true;
+	}
+
+	void SetPeriod(double period) { m_Period = period; }
+
+	// Just before the swap; work is what the frame's update carried.
+	void BeforeSwap(int work, double now)
+	{
+		const int slot = m_Frame % RING;
+		m_QueryCounter(m_Queries[slot], 0x8E28 /* GL_TIMESTAMP */);
+		m_Issued[slot] = now;
+		m_Work[slot] = work;
+		++m_Frame;
+		if (m_Frame % 600 == 0)
+			Calibrate();
+		if (m_Frame <= DELAY || !m_HaveOrigin)
+			return;
+		// The frame from DELAY frames ago: its drawing has surely finished by now.
+		const int old = (m_Frame - 1 - DELAY) % RING;
+		u64 gpu = 0;
+		m_GetQueryResult(m_Queries[old], 0x8866 /* GL_QUERY_RESULT */, &gpu);
+		const double done = std::max(gpu * 1e-9 + m_GpuToCpu, m_Issued[old]);
+		const double shown = m_Origin + std::ceil((done - m_Origin) / m_Period - 0.02) * m_Period;
+		if (m_LastShown > 0.0)
+			fprintf(m_File, "%lld %d\n", (long long)std::llround((shown - m_LastShown) * 1e6), m_Work[old]);
+		m_LastShown = shown;
+		if (m_Frame % 256 == 0)
+			fflush(m_File);
+	}
+
+private:
+	void Calibrate()
+	{
+		i64 gpu = 0;
+		const double before = timer_Time();
+		m_GetInteger64(0x8E28 /* GL_TIMESTAMP */, &gpu);
+		const double after = timer_Time();
+		m_GpuToCpu = (before + after) / 2.0 - gpu * 1e-9;
+	}
+
+	static constexpr int RING = 8, DELAY = 4;
+	FILE* m_File = nullptr;
+	void (*m_GenQueries)(int, unsigned int*) = nullptr;
+	void (*m_QueryCounter)(unsigned int, unsigned int) = nullptr;
+	void (*m_GetQueryResult)(unsigned int, unsigned int, u64*) = nullptr;
+	void (*m_GetInteger64)(unsigned int, i64*) = nullptr;
+	unsigned int m_Queries[RING] = {};
+	double m_Issued[RING] = {};
+	int m_Work[RING] = {};
+	u64 m_Frame = 0;
+	double m_GpuToCpu = 0.0, m_Origin = 0.0, m_Period = 1.0 / 60.0, m_LastShown = 0.0;
+	bool m_HaveOrigin = false;
+};
+
+static void PaceFrame()
+{
+	static int refreshes = -1;
+	static bool log = false;
+	static int (*getVideoSync)(unsigned int*) = nullptr;
+	static double period = 1.0 / 60.0;
+	static unsigned int target = 0;
+	static u64 frames = 0, late = 0, close = 0;
+	struct Stats { u64 frames = 0, late = 0, close = 0; double sum = 0.0, max = 0.0; };
+	static Stats stats[32];
+	static std::unique_ptr<DisplayLog> displayLog;
+
+	if (refreshes < 0)
+	{
+		refreshes = 0;
+		CFG_GET_VAL("pacing.refreshes", refreshes);
+		CFG_GET_VAL("pacing.log", log);
+		if (refreshes > 0 && g_VideoMode.IsVSyncEnabled())
+			getVideoSync = reinterpret_cast<int (*)(unsigned int*)>(SDL_GL_GetProcAddress("glXGetVideoSyncSGI"));
+		SDL_DisplayMode mode;
+		if (g_VideoMode.GetWindow() && SDL_GetWindowDisplayMode(g_VideoMode.GetWindow(), &mode) == 0 && mode.refresh_rate > 0)
+			period = 1.0 / mode.refresh_rate;
+		if (!getVideoSync)
+			refreshes = 0;
+		std::string displayLogPath;
+		CFG_GET_VAL("pacing.displaylog", displayLogPath);
+		if (refreshes && !displayLogPath.empty())
+		{
+			displayLog = std::make_unique<DisplayLog>();
+			displayLog->SetPeriod(period);
+			if (!displayLog->Init(displayLogPath))
+				displayLog.reset();
+		}
+		if (refreshes)
+			LOGMESSAGE("Frame pacing: every %d refreshes of %.2f ms", refreshes, period * 1000.0);
+		else
+			LOGMESSAGE("Frame pacing: off (it needs pacing.refreshes, vsync and GLX_SGI_video_sync)");
+	}
+	if (refreshes <= 0)
+		return;
+
+	PROFILE3("frame pacing");
+	unsigned int count;
+	if (getVideoSync(&count) != 0)
+		return;
+
+	const int work = g_Game && g_Game->IsGameStarted() ? (g_Game->GetFrameWork() & 31) : 0;
+	const double workTime = (timer_Time() - g_FrameStartTime) * 1000.0;
+	Stats& st = stats[work];
+	++frames;
+	++st.frames;
+	st.sum += workTime;
+	st.max = std::max(st.max, workTime);
+
+	if (target == 0 || count >= target || target - count > static_cast<unsigned int>(refreshes) + 1)
+	{
+		// The first frame, a late one, or the counter stood still or started again (the display was off):
+		// show it at the next refresh.
+		if (target != 0 && count >= target)
+		{
+			++late;
+			++st.late;
+			if (log)
+				debug_printf("pacing: frame %llu late by %u refreshes (update %d, %.1f ms); %llu late, %llu close so far\n",
+					(unsigned long long)frames, count + 1 - target, work, workTime, (unsigned long long)late, (unsigned long long)close);
+		}
+		target = count + 1;
+	}
+	else if (count + 1 >= target)
+	{
+		// Ready only after the refresh before its own: it is shown in time if the GPU finishes within a refresh.
+		++close;
+		++st.close;
+		if (log)
+			debug_printf("pacing: frame %llu close (update %d, %.1f ms)\n", (unsigned long long)frames, work, workTime);
+	}
+
+	if (log && frames % 1800 == 0)
+	{
+		debug_printf("pacing: %llu frames, %llu late, %llu close. By update: ", (unsigned long long)frames, (unsigned long long)late, (unsigned long long)close);
+		for (int i = 0; i < 32; ++i)
+			if (stats[i].frames)
+				debug_printf("[%d] %llu frames avg %.1f max %.1f ms, %llu late %llu close; ", i, (unsigned long long)stats[i].frames,
+					stats[i].sum / stats[i].frames, stats[i].max, (unsigned long long)stats[i].late, (unsigned long long)stats[i].close);
+		debug_printf("\n");
+	}
+
+	const double giveUp = timer_Time() + (target - count) * period + 0.004;
+	while (count + 1 < target)
+	{
+		if (timer_Time() > giveUp)
+		{
+			target = 0;   // the counter stopped: unpaced until it moves again
+			return;
+		}
+		std::this_thread::sleep_for(std::chrono::microseconds(500));
+		const unsigned int before = count;
+		if (getVideoSync(&count) != 0)
+			return;
+		if (displayLog && count != before)
+			displayLog->SawRefresh(count, timer_Time());
+	}
+	if (displayLog)
+		displayLog->BeforeSwap(work, timer_Time());
+	target += refreshes;
+}
+
 static int ProgressiveLoad()
 {
 	PROFILE3("progressive load");
@@ -353,6 +555,7 @@ static void RendererIncrementalLoad()
 
 static void Frame()
 {
+	g_FrameStartTime = timer_Time();   // tx1-mainline: for the frame pacer's log
 	g_Profiler2.RecordFrameStart();
 	PROFILE2("frame");
 	g_Profiler2.IncrementFrameNumber();
@@ -451,6 +654,7 @@ static void Frame()
 		Render();
 
 		{
+			PaceFrame();
 			PROFILE3("swap buffers");
 			SDL_GL_SwapWindow(g_VideoMode.GetWindow());
 			ogl_WarnIfError();

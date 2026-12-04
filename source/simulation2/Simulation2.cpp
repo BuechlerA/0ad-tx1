@@ -115,6 +115,8 @@ public:
 	int ProgressiveLoad();
 	void Update(int turnLength, const std::vector<SimulationCommand>& commands);
 	static void UpdateComponents(CSimContext& simContext, fixed turnLengthFixed, const std::vector<SimulationCommand>& commands);
+	static void UpdateComponentsStart(CSimContext& simContext, const std::vector<SimulationCommand>& commands);
+	static void UpdateComponentsFinish(CSimContext& simContext, fixed turnLengthFixed);
 	void Interpolate(float simFrameLength, float frameOffset, float realFrameLength);
 
 	void DumpState();
@@ -131,6 +133,20 @@ public:
 	std::set<VfsPath> m_LoadedScripts;
 
 	uint32_t m_TurnNumber;
+
+	// tx1-mainline: with m_DeferTurnWork (set by CGame), the GC and the AI's setup after a turn are left
+	// pending, for CGame to run in later frames; whatever is still pending runs before anything that needs it.
+	bool m_DeferTurnWork = false;
+	bool m_PendingGC = false;
+	bool m_PendingShrinkingGC = false;
+	bool m_PendingAIStart = false;
+	void RunDeferredGC();
+	void StartDeferredAI();
+	// tx1-mainline: and the turn itself in two halves: its start (TurnStart, the queued commands) in the turn's
+	// frame, the rest (the Update messages on) in the next one, by FinishTurn.
+	bool m_PendingTurnFinish = false;
+	fixed m_PendingTurnLength;
+	void FinishTurn();
 
 	bool m_EnableOOSLog;
 	OsPath m_OOSLogPath;
@@ -360,10 +376,26 @@ void CSimulation2Impl::InitRNGSeedAI()
 
 void CSimulation2Impl::Update(int turnLength, const std::vector<SimulationCommand>& commands)
 {
+	// tx1-mainline: anything the last turn left pending runs first, in the order it would have run.
+	FinishTurn();
+	RunDeferredGC();
+	StartDeferredAI();
+
 	PROFILE3("sim update");
 	PROFILE2_ATTR("turn %d", (int)m_TurnNumber);
 
 	fixed turnLengthFixed = fixed::FromInt(turnLength) / 1000;
+
+	// tx1-mainline: only the turn's start now; FinishTurn runs the rest in a later frame, or before anything
+	// that needs it. Not with the out-of-sync log or the serialization and rejoin tests, which compare states.
+	if (m_DeferTurnWork && !m_EnableOOSLog && !m_EnableSerializationTest && !m_TestingRejoin &&
+		(int64_t) m_RejoinTestTurn != m_TurnNumber)
+	{
+		UpdateComponentsStart(m_SimContext, commands);
+		m_PendingTurnLength = turnLengthFixed;
+		m_PendingTurnFinish = true;
+		return;
+	}
 
 	/*
 	 * In serialization test mode, we save the original (primary) simulation state before each turn update.
@@ -502,6 +534,17 @@ void CSimulation2Impl::Update(int turnLength, const std::vector<SimulationComman
 	//
 	// (TODO: we ought to schedule this for a frame where we're not
 	// running the sim update, to spread the load)
+	if (m_DeferTurnWork && !m_EnableOOSLog && !m_EnableSerializationTest)
+	{
+		// tx1-mainline: both wait for a later frame. Nothing changes the simulation's state before the next
+		// turn, so the AI reads the same state then, and computes the same commands.
+		m_PendingGC = true;
+		m_PendingShrinkingGC = m_TurnNumber % 500 == 0;
+		m_PendingAIStart = true;
+		++m_TurnNumber;
+		return;
+	}
+
 	if (m_TurnNumber % 500 == 0)
 		scriptInterface.GetContext()->ShrinkingGC();
 	else
@@ -518,7 +561,49 @@ void CSimulation2Impl::Update(int turnLength, const std::vector<SimulationComman
 	++m_TurnNumber;
 }
 
+void CSimulation2Impl::FinishTurn()
+{
+	if (!m_PendingTurnFinish)
+		return;
+	m_PendingTurnFinish = false;
+	PROFILE3("sim update finish");
+	UpdateComponentsFinish(m_SimContext, m_PendingTurnLength);
+	// As at the end of Update: the GC and the AI's setup wait for later frames too.
+	m_PendingGC = true;
+	m_PendingShrinkingGC = m_TurnNumber % 500 == 0;
+	m_PendingAIStart = true;
+	++m_TurnNumber;
+}
+
+void CSimulation2Impl::RunDeferredGC()
+{
+	if (!m_PendingGC)
+		return;
+	m_PendingGC = false;
+	if (m_PendingShrinkingGC)
+		m_ComponentManager.GetScriptInterface().GetContext()->ShrinkingGC();
+	else
+		m_ComponentManager.GetScriptInterface().GetContext()->MaybeIncrementalGC(0.0f);
+}
+
+void CSimulation2Impl::StartDeferredAI()
+{
+	if (!m_PendingAIStart)
+		return;
+	m_PendingAIStart = false;
+	CmpPtr<ICmpAIManager> cmpAIManager(m_SimContext, SYSTEM_ENTITY);
+	if (cmpAIManager)
+		cmpAIManager->StartComputation();
+}
+
 void CSimulation2Impl::UpdateComponents(CSimContext& simContext, fixed turnLengthFixed, const std::vector<SimulationCommand>& commands)
+{
+	// tx1-mainline: in two halves, which a deferred turn runs in different frames.
+	UpdateComponentsStart(simContext, commands);
+	UpdateComponentsFinish(simContext, turnLengthFixed);
+}
+
+void CSimulation2Impl::UpdateComponentsStart(CSimContext& simContext, const std::vector<SimulationCommand>& commands)
 {
 	// TODO: the update process is pretty ugly, with lots of messages and dependencies
 	// between different components. Ought to work out a nicer way to do this.
@@ -550,6 +635,13 @@ void CSimulation2Impl::UpdateComponents(CSimContext& simContext, fixed turnLengt
 		cmpPathfinder->StartProcessingMoves(true);
 		cmpPathfinder->SendRequestedPaths();
 	}
+}
+
+void CSimulation2Impl::UpdateComponentsFinish(CSimContext& simContext, fixed turnLengthFixed)
+{
+	CComponentManager& componentManager = simContext.GetComponentManager();
+	CmpPtr<ICmpPathfinder> cmpPathfinder(simContext, SYSTEM_ENTITY);
+
 	// Send all the update phases
 	{
 		PROFILE2("Sim - Update");
@@ -691,6 +783,7 @@ void CSimulation2::DestroyEntity(entity_id_t ent)
 
 void CSimulation2::FlushDestroyedEntities()
 {
+	m->FinishTurn();        // tx1-mainline: the turn that destroyed them finishes first
 	m->m_ComponentManager.FlushDestroyedComponents();
 }
 
@@ -878,17 +971,22 @@ void CSimulation2::ResetState(bool skipScriptedComponents, bool skipAI)
 
 bool CSimulation2::ComputeStateHash(std::string& outHash, bool quick)
 {
+	m->FinishTurn();        // tx1-mainline: the state as the turn left it
+	m->StartDeferredAI();
 	return m->m_ComponentManager.ComputeStateHash(outHash, quick);
 }
 
 bool CSimulation2::DumpDebugState(std::ostream& stream)
 {
+	m->FinishTurn();        // tx1-mainline: the state as the turn left it
 	stream << "sim turn: " << m->m_TurnNumber << std::endl;
 	return m->m_ComponentManager.DumpDebugState(stream, true);
 }
 
 bool CSimulation2::SerializeState(std::ostream& stream)
 {
+	m->FinishTurn();        // tx1-mainline: the state as the turn left it
+	m->StartDeferredAI();
 	return m->m_ComponentManager.SerializeState(stream);
 }
 
@@ -999,4 +1097,31 @@ std::string CSimulation2::GetAIData()
 		return std::string();
 
 	return Script::StringifyJSON(rq, &ais);
+}
+
+// tx1-mainline (tx1-frame-pacing.patch)
+void CSimulation2::SetDeferTurnWork(bool defer)
+{
+	m->m_DeferTurnWork = defer;
+	if (!defer)
+	{
+		m->FinishTurn();
+		m->RunDeferredGC();
+		m->StartDeferredAI();
+	}
+}
+
+void CSimulation2::FinishDeferredTurn()
+{
+	m->FinishTurn();
+}
+
+void CSimulation2::RunDeferredGC()
+{
+	m->RunDeferredGC();
+}
+
+void CSimulation2::StartDeferredAI()
+{
+	m->StartDeferredAI();
 }

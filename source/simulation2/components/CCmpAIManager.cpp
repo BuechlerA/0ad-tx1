@@ -224,6 +224,7 @@ public:
 		m_HasSharedComponent(false),
 		m_EntityTemplates(g_ScriptContext->GetGeneralJSContext()),
 		m_SharedAIObj(g_ScriptContext->GetGeneralJSContext()),
+		m_StepState(g_ScriptContext->GetGeneralJSContext()),
 		m_PassabilityMapVal(g_ScriptContext->GetGeneralJSContext()),
 		m_TerritoryMapVal(g_ScriptContext->GetGeneralJSContext())
 	{
@@ -584,11 +585,52 @@ public:
 
 	void WaitToFinishComputation()
 	{
-		if (!m_CommandsComputed)
+		while (!ComputeStep())
+			;
+	}
+
+	/**
+	 * tx1-mainline: one step of the turn's computation: reading the state, the shared component and the first
+	 * player, then one player per call. Same order and same state as PerformComputation, so the same commands.
+	 * @return true when the commands are computed.
+	 */
+	bool ComputeStep()
+	{
+		if (m_CommandsComputed)
+			return true;
+		ScriptRequest rq(m_ScriptInterface);
+		if (!m_Stepping)
 		{
-			PerformComputation();
-			m_CommandsComputed = true;
+			{
+				PROFILE3("AI compute read state");
+				Script::ReadStructuredClone(rq, m_GameState, &m_StepState);
+				Script::SetProperty(rq, m_StepState, "passabilityMap", m_PassabilityMapVal, true);
+				Script::SetProperty(rq, m_StepState, "territoryMap", m_TerritoryMapVal, true);
+			}
+			if (m_HasSharedComponent)
+			{
+				PROFILE3("AI run shared component");
+				ScriptFunction::CallVoid(rq, m_SharedAIObj, "onUpdate", m_StepState);
+			}
+			m_Stepping = true;
+			m_NextPlayer = 0;
 		}
+		if (m_NextPlayer < m_Players.size())
+		{
+			const size_t i = m_NextPlayer++;
+			PROFILE3("AI script");
+			JS::RootedValue state(rq.cx, m_StepState);
+			if (m_HasSharedComponent && m_Players[i]->m_UseSharedComponent)
+				m_Players[i]->Run(state, m_Players[i]->m_Player, m_SharedAIObj);
+			else
+				m_Players[i]->Run(state, m_Players[i]->m_Player);
+		}
+		if (m_NextPlayer < m_Players.size())
+			return false;
+		m_Stepping = false;
+		m_StepState.setUndefined();
+		m_CommandsComputed = true;
+		return true;
 	}
 
 	void GetCommands(std::vector<SCommandSets>& commands)
@@ -830,6 +872,11 @@ private:
 
 	bool m_HasSharedComponent;
 	JS::PersistentRootedValue m_SharedAIObj;
+
+	// tx1-mainline: ComputeStep's state between steps, and the next player to run.
+	JS::PersistentRootedValue m_StepState;
+	bool m_Stepping = false;
+	size_t m_NextPlayer = 0;
 	std::vector<SCommandSets> m_Commands;
 
 	std::set<std::wstring> m_LoadedModules;
@@ -1023,6 +1070,11 @@ public:
 		m_Worker.StartComputation();
 
 		m_JustDeserialized = false;
+	}
+
+	virtual bool ComputeAhead()
+	{
+		return m_Worker.ComputeStep();
 	}
 
 	virtual void PushCommands()
