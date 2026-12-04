@@ -18,6 +18,7 @@
 #ifndef INCLUDED_FONTMANAGER
 #define INCLUDED_FONTMANAGER
 
+#include "graphics/Font.h" // tx1-mainline: FontsMap holds a CFont, which GCC 11 (for Ubuntu 18.04) needs complete
 #include "lib/code_annotation.h"
 #include "ps/CStrIntern.h"
 
@@ -28,7 +29,6 @@
 #include <unordered_map>
 
 class CConfigDBHook;
-class CFont;
 struct FT_LibraryRec_;
 
 namespace Renderer::Backend { class IDeviceCommandContext; }

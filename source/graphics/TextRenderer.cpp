@@ -217,7 +217,18 @@ void CTextRenderer::Render(
 
 	// Try to merge non-consecutive batches that share the same font/color/translate:
 	// sort the batch list by font, then merge the runs of adjacent compatible batches
-	m_Batches.sort(SBatchCompare());
+	// (tx1-mainline: a stable sort like std::list::sort, done by splicing: GCC 11's list::sort, for Ubuntu 18.04,
+	// builds temporary lists with a default-constructed allocator, which ProxyAllocator has not.)
+	{
+		std::vector<SBatchList::iterator> order;
+		order.reserve(m_Batches.size());
+		for (SBatchList::iterator it = m_Batches.begin(); it != m_Batches.end(); ++it)
+			order.push_back(it);
+		std::stable_sort(order.begin(), order.end(),
+			[](SBatchList::iterator a, SBatchList::iterator b) { return SBatchCompare()(*a, *b); });
+		for (SBatchList::iterator it : order)
+			m_Batches.splice(m_Batches.end(), m_Batches, it);
+	}
 	for (SBatchList::iterator it = m_Batches.begin(); it != m_Batches.end(); )
 	{
 		SBatchList::iterator next = std::next(it);
