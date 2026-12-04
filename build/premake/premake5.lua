@@ -351,9 +351,9 @@ function project_set_build_flags()
 					-- FORTIFY_SOURCE needs optimizations to be enabled
 					"-U_FORTIFY_SOURCE",    -- (avoid redefinition warning if already defined)
 					"-D_FORTIFY_SOURCE=2",
-					-- (tx1-mainline: tuned for the Jetson TX1's Cortex-A57, with link-time optimization)
+					-- (tx1-mainline: tuned for the Jetson TX1's Cortex-A57; link-time optimization comes from
+					-- update-workspaces' --with-lto)
 					"-mcpu=cortex-a57",
-					"-flto=8",
 				}
 			filter {}
 
@@ -382,8 +382,8 @@ function project_set_build_flags()
 				buildoptions { "-fPIC" }
 				if next(sanitizers) == nil then
 					linkoptions { "-Wl,--no-undefined", "-Wl,--as-needed", "-Wl,-z,relro" }
-					-- (tx1-mainline: link-time optimization, see above)
-					linkoptions { "-flto=8", "-O3", "-mcpu=cortex-a57" }
+					-- (tx1-mainline: for the link-time optimization, see above)
+					linkoptions { "-mcpu=cortex-a57" }
 				end
 			end
 
