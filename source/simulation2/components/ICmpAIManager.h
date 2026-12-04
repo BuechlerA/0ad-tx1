@@ -54,6 +54,13 @@ public:
 	virtual void PushCommands() = 0;
 
 	/**
+	 * tx1-mainline: compute the AI's commands for the next turn now, in frames between turns, rather than
+	 * when PushCommands needs them: one AI player per call. Same inputs, so the same commands.
+	 * @return true once all are computed.
+	 */
+	virtual bool ComputeAhead() { return true; }
+
+	/**
 	 * Returns a vector of {"id":"value-for-AddPlayer", "name":"Human readable name"}
 	 * objects, based on all the available AI scripts.
 	 */

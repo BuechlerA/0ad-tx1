@@ -22,6 +22,7 @@
 #include "renderer/RenderingOptions.h"
 
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <span>
 
@@ -91,6 +92,12 @@ public:
 	int GetHeight() const { return m_Height; }
 
 	void RenderFrame(bool needsPresent);
+
+	/**
+	 * tx1-mainline: called after a frame's commands are flushed and just before it is presented (the swap),
+	 * for the frame pacer in main.cpp.
+	 */
+	void SetBeforePresentCallback(std::function<void()> callback) { m_BeforePresentCallback = std::move(callback); }
 
 	// signal frame start
 	void BeginFrame();
@@ -187,6 +194,8 @@ protected:
 	bool m_ShouldPreloadResourcesBeforeNextFrame = false;
 
 	ScreenShotType m_ScreenShotType = ScreenShotType::NONE;
+
+	std::function<void()> m_BeforePresentCallback;
 };
 
 #define g_Renderer CRenderer::GetSingleton()

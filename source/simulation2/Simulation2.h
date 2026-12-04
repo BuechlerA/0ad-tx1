@@ -179,6 +179,20 @@ public:
 
 	void Update(int turnLength);
 	void Update(int turnLength, const std::vector<SimulationCommand>& commands);
+
+	/**
+	 * tx1-mainline: run only each turn's start (TurnStart and the queued commands), and leave the rest pending for
+	 * the caller to run in later frames: FinishDeferredTurn (the Update messages on), FinishDeferredTurnTail (the
+	 * AI's read of the state, the pathfinder's grid), RunDeferredGC, then the AI's scripts (ICmpAIManager's
+	 * ComputeAhead) and PushDeferredAICommands. Whatever is still pending runs before the next turn and before
+	 * the state is serialized or hashed.
+	 */
+	void SetDeferTurnWork(bool defer);
+	void FinishDeferredTurn();
+	void FinishDeferredTurnTail();
+	void RunDeferredGC();
+	bool HasDeferredAICommands() const;
+	void PushDeferredAICommands();
 	void Interpolate(float simFrameLength, float frameOffset, float realFrameLength);
 	void RenderSubmit(SceneCollector& collector, const CFrustum& frustum, bool culling);
 

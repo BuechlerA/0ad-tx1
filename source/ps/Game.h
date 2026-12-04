@@ -87,7 +87,24 @@ class CGame
 
 	CTurnManager* m_TurnManager;
 
+	/**
+	 * tx1-mainline: a turn's work spread over the frames after it, so no one frame carries it all:
+	 * 1 = the turn's second half is due, 2 = its tail (the AI reads the state, the pathfinder's grid), 3 = the
+	 * GUI's SimulationUpdate and the script engine's garbage collection, 4 = the AI's computation for the next
+	 * turn (a frame per AI player), then its commands queued.
+	 */
+	int m_DeferredTurnWork = 0;
+
+	/**
+	 * tx1-mainline: what this frame's update carried, for the frame pacer's log (main.cpp):
+	 * 1 = a turn's start, 16 = its second half, 32 = its tail, 2 = the GUI's update, 4 = the AIs' computation,
+	 * 8 = the garbage collection.
+	 */
+	int m_FrameWork = 0;
+
 public:
+	int GetFrameWork() const { return m_FrameWork; }
+
 	CGame(bool replayLog);
 	~CGame();
 

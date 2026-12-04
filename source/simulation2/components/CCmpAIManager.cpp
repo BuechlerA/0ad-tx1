@@ -600,11 +600,52 @@ public:
 
 	void WaitToFinishComputation()
 	{
-		if (!m_CommandsComputed)
+		while (!ComputeStep())
+			;
+	}
+
+	/**
+	 * tx1-mainline: one step of the turn's computation: reading the state, the shared component and the first
+	 * player, then one player per call. The same order and the same state as upstream's PerformComputation,
+	 * which this replaces, so the same commands.
+	 * @return true when the commands are computed.
+	 */
+	bool ComputeStep()
+	{
+		if (m_CommandsComputed)
+			return true;
+		ScriptRequest rq(m_ScriptInterface);
+		if (!m_Stepping)
 		{
-			PerformComputation();
-			m_CommandsComputed = true;
+			{
+				PROFILE3("AI compute read state");
+				Script::SetProperty(rq, m_GameState, "passabilityMap", m_PassabilityMapVal, true);
+				Script::SetProperty(rq, m_GameState, "territoryMap", m_TerritoryMapVal, true);
+			}
+			if (m_HasSharedComponent)
+			{
+				PROFILE3("AI run shared component");
+				ScriptFunction::CallVoid(rq, m_SharedAIObj, "onUpdate", m_GameState);
+			}
+			m_Stepping = true;
+			m_NextPlayer = 0;
 		}
+		if (m_NextPlayer < m_Players.size())
+		{
+			const size_t i = m_NextPlayer++;
+			PROFILE3("AI script");
+			PROFILE2_ATTR("player: %d", m_Players[i]->m_Player);
+			PROFILE2_ATTR("script: %ls", m_Players[i]->m_AIName.c_str());
+			if (m_HasSharedComponent && m_Players[i]->m_UseSharedComponent)
+				m_Players[i]->Run(m_GameState, m_Players[i]->m_Player, m_SharedAIObj);
+			else
+				m_Players[i]->Run(m_GameState, m_Players[i]->m_Player);
+		}
+		if (m_NextPlayer < m_Players.size())
+			return false;
+		m_Stepping = false;
+		m_CommandsComputed = true;
+		return true;
 	}
 
 	void GetCommands(std::vector<SCommandSets>& commands)
@@ -792,42 +833,6 @@ private:
 		out.set(m_PlayerMetadata[path].get());
 	}
 
-	void PerformComputation()
-	{
-		// Deserialize the game state, to pass to the AI's HandleMessage
-		ScriptRequest rq(m_ScriptInterface);
-		{
-			PROFILE3("AI compute read state");
-			Script::SetProperty(rq, m_GameState, "passabilityMap", m_PassabilityMapVal, true);
-			Script::SetProperty(rq, m_GameState, "territoryMap", m_TerritoryMapVal, true);
-		}
-
-		// It would be nice to do
-		//   Script::FreezeObject(rq, state.get(), true);
-		// to prevent AI scripts accidentally modifying the state and
-		// affecting other AI scripts they share it with. But the performance
-		// cost is far too high, so we won't do that.
-		// If there is a shared component, run it
-
-		if (m_HasSharedComponent)
-		{
-			PROFILE3("AI run shared component");
-			ScriptFunction::CallVoid(rq, m_SharedAIObj, "onUpdate", m_GameState);
-		}
-
-		for (size_t i = 0; i < m_Players.size(); ++i)
-		{
-			PROFILE3("AI script");
-			PROFILE2_ATTR("player: %d", m_Players[i]->m_Player);
-			PROFILE2_ATTR("script: %ls", m_Players[i]->m_AIName.c_str());
-
-			if (m_HasSharedComponent && m_Players[i]->m_UseSharedComponent)
-				m_Players[i]->Run(m_GameState, m_Players[i]->m_Player, m_SharedAIObj);
-			else
-				m_Players[i]->Run(m_GameState, m_Players[i]->m_Player);
-		}
-	}
-
 	std::shared_ptr<ScriptInterface> m_ScriptInterface;
 	boost::rand48 m_RNG;
 	u32 m_TurnNum;
@@ -840,6 +845,10 @@ private:
 
 	bool m_HasSharedComponent;
 	JS::PersistentRootedValue m_SharedAIObj;
+
+	// tx1-mainline: where ComputeStep is: between steps, and the next player to run.
+	bool m_Stepping = false;
+	size_t m_NextPlayer = 0;
 	std::vector<SCommandSets> m_Commands;
 
 	std::set<std::wstring> m_LoadedModules;
@@ -1035,6 +1044,11 @@ public:
 		m_Worker.StartComputation();
 
 		m_JustDeserialized = false;
+	}
+
+	bool ComputeAhead() override
+	{
+		return m_Worker.ComputeStep();
 	}
 
 	void PushCommands() override

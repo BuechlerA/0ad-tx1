@@ -47,6 +47,7 @@
 #include "scriptinterface/ScriptInterface.h"
 #include "scriptinterface/ScriptRequest.h"
 #include "simulation2/Simulation2.h"
+#include "simulation2/components/ICmpAIManager.h"
 #include "simulation2/components/ICmpPlayer.h"
 #include "simulation2/components/ICmpPlayerManager.h"
 #include "simulation2/system/Component.h"
@@ -107,6 +108,10 @@ CGame::CGame(bool replayLog):
 	m_TurnManager = new CLocalTurnManager(*m_Simulation2, GetReplayLogger()); // this will get replaced if we're a net server/client
 
 	m_Simulation2->LoadDefaultScripts();
+
+	// tx1-mainline: a visual game spreads each turn's work over the frames after it (CGame::Update).
+	if (m_GameView)
+		m_Simulation2->SetDeferTurnWork(true);
 }
 
 /**
@@ -418,6 +423,52 @@ void CGame::StartGame(JS::MutableHandleValue attribs, const std::string& savedSt
 
 void CGame::Update(const double deltaRealTime, bool doInterpolate)
 {
+	m_FrameWork = 0;
+
+	// tx1-mainline: the last turn's second half runs one frame after its start (even when paused since).
+	if (m_DeferredTurnWork == 1)
+	{
+		PROFILE3("sim turn finish");
+		m_Simulation2->FinishDeferredTurn();
+		GetView()->GetLOSTexture().MakeDirty();
+		m_DeferredTurnWork = 2;
+		m_FrameWork |= 16;
+	}
+	// Then its tail: the AI reads the state the turn left (as upstream does at the turn's end), the pathfinder
+	// updates its grid.
+	else if (m_DeferredTurnWork == 2)
+	{
+		PROFILE3("sim turn tail");
+		m_Simulation2->FinishDeferredTurnTail();
+		m_DeferredTurnWork = 3;
+		m_FrameWork |= 32;
+	}
+	// The GUI hears about it in the frame after that, then the script engine's garbage collection runs.
+	else if (m_DeferredTurnWork == 3)
+	{
+		{
+			PROFILE3("gui sim update");
+			g_GUI->SendEventToAll(EventNameSimulationUpdate);
+		}
+		PROFILE3("deferred GC");
+		m_Simulation2->RunDeferredGC();
+		m_DeferredTurnWork = 4;
+		m_FrameWork |= 2 | 8;
+	}
+	else if (m_DeferredTurnWork == 4 && !m_Paused && m_TurnManager)
+	{
+		// Then the AI computes its commands for the next turn from the state it read, one AI player per frame,
+		// and queues them: the same commands as upstream's, queued before the next turn reads the queue.
+		PROFILE3("AI compute ahead");
+		CmpPtr<ICmpAIManager> cmpAIManager(*m_Simulation2, SYSTEM_ENTITY);
+		if (!m_Simulation2->HasDeferredAICommands() || !cmpAIManager || cmpAIManager->ComputeAhead())
+		{
+			m_Simulation2->PushDeferredAICommands();
+			m_DeferredTurnWork = 0;
+		}
+		m_FrameWork |= 4;
+	}
+
 	if (m_Paused || !m_TurnManager)
 		return;
 
@@ -433,10 +484,10 @@ void CGame::Update(const double deltaRealTime, bool doInterpolate)
 
 		if (m_TurnManager->Update(deltaSimTime, maxTurns))
 		{
-			{
-				PROFILE3("gui sim update");
-				g_GUI->SendEventToAll(EventNameSimulationUpdate);
-			}
+			// tx1-mainline: the rest of the turn, the GUI's update, the GC and the AI's computation follow in
+			// the next frames (above).
+			m_DeferredTurnWork = 1;
+			m_FrameWork |= 1;
 
 			GetView()->GetLOSTexture().MakeDirty();
 		}

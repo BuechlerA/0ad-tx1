@@ -497,7 +497,11 @@ void CRenderer::RenderFrame(const bool needsPresent)
 
 		m->deviceCommandContext->Flush();
 		if (needsPresent)
+		{
+			if (m_BeforePresentCallback)
+				m_BeforePresentCallback();   // tx1-mainline: frame pacing
 			m->device->Present();
+		}
 	}
 }
 
