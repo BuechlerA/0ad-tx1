@@ -343,10 +343,7 @@ function project_set_build_flags()
 				-- always enable strict aliasing (useful in debug builds because of the warnings)
 				"-fstrict-aliasing",
 
-				-- don't omit frame pointers (for now), because performance will be impacted
-				-- negatively by the way this breaks profilers more than it will be impacted
-				-- positively by the optimisation
-				"-fno-omit-frame-pointer"
+				-- (tx1-mainline: frame pointers left to -O3, for speed on the Jetson TX1)
 			}
 
 			filter { "Release" }
@@ -354,6 +351,9 @@ function project_set_build_flags()
 					-- FORTIFY_SOURCE needs optimizations to be enabled
 					"-U_FORTIFY_SOURCE",    -- (avoid redefinition warning if already defined)
 					"-D_FORTIFY_SOURCE=2",
+					-- (tx1-mainline: tuned for the Jetson TX1's Cortex-A57, with link-time optimization)
+					"-mcpu=cortex-a57",
+					"-flto=8",
 				}
 			filter {}
 
@@ -382,6 +382,8 @@ function project_set_build_flags()
 				buildoptions { "-fPIC" }
 				if next(sanitizers) == nil then
 					linkoptions { "-Wl,--no-undefined", "-Wl,--as-needed", "-Wl,-z,relro" }
+					-- (tx1-mainline: link-time optimization, see above)
+					linkoptions { "-flto=8", "-O3", "-mcpu=cortex-a57" }
 				end
 			end
 
