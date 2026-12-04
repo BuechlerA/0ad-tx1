@@ -36,7 +36,7 @@ On top of the `A25b` tag:
 1. **Build fixes for current toolchains**, from Debian's and Ubuntu's 0ad packaging, with their authors kept: SpiderMonkey on armhf with GCC 11 and with Python 3.10, Atlas with glibc 2.35, building as root (in a container), and the launcher finding `/usr/games/pyrogenesis`.
 2. **TX1 tuning** (`build/premake/premake5.lua`, `build/resources/0ad.sh`, `build/resources/tx1-local.cfg`): Cortex-A57 code generation with LTO, NVIDIA's threaded OpenGL driver switched on by the `0ad` launcher, and lighter default settings with vsync and frame pacing on.
 3. **Even frame pacing** (`source/main.cpp`, `source/ps/Game.*`, `source/simulation2/`): described below.
-4. **This README** and `build/tx1/Dockerfile`, an Ubuntu 18.04 arm64 build environment.
+4. **This README and `build/tx1/`:** an Ubuntu 18.04 arm64 build environment, and scripts to build, deploy and measure on a board.
 
 ## How the pacing works, and what we learned
 
@@ -53,23 +53,26 @@ On top of the `A25b` tag:
   Nothing else changes the simulation's state in between. Anything still pending runs before the next turn, a save, a state hash or the flush of destroyed entities, so the turns play out and the AIs decide exactly as before.
 - **The biggest single cost of a turn's frame was rendering's visibility pass.** After every turn, `UnitRenderer::RenderSubmit` recomputed every unit's visibility: 11–54 ms in a two-AI match. The fork refreshes a third of the units per frame, round-robin. A unit entering or leaving the world is still updated at once.
 - **Running the next turn early, to have it ready, made things worse**: 2.55 % of frames late against 1.73 % without (two AIs, both with the clocks locked). It was dropped.
-- **Check your clocks before measuring.** `jetson_clocks` lasts until a reboot and quietly changes every result. Default clocks: CPU minimum 1.2 GHz, GPU minimum 76.8 MHz. All results above are at the defaults.
+- **Check your clocks before measuring.** `jetson_clocks` lasts until a reboot and quietly changes every result: it pins the CPU's and GPU's clock floors at their maximums (1734 and 998 MHz). At the defaults the CPU floor moves by itself between 102 and 1200 MHz and the GPU's is 76.8 MHz. All results above are at the defaults; `build/tx1/clocks.sh` checks.
 - **The remaining <1 % of late frames** are a turn's second half or one AI player's computation that doesn't fit beside drawing a frame in 33 ms. Removing those would need the AI on its own thread with its own JavaScript runtime: a much larger change.
 
 ## Building
 
 **The tested route:** Debian packages for L4T R32.7.6 (Ubuntu 18.04 arm64). The measured binaries were built from Ubuntu 22.04's `0ad` 0.0.25b-2 source package, Ubuntu's patches applied and then this branch's tuning and pacing, with `dpkg-buildpackage` in the container described by `build/tx1/Dockerfile` (with `AR=gcc-ar`, because the static libraries hold LTO objects, and `-d` for ICU 60). `build/resources/tx1-local.cfg` is installed as `/usr/share/games/0ad/config/local.cfg`. Every file this branch changes is byte-identical to that tested tree, apart from a comment in `tx1-local.cfg`.
 
-**From this branch directly** (*not tested in this form*), the usual way to build 0 A.D. from source, on the board or in the container:
+**From this branch directly**, with the scripts in `build/tx1/`, on any host with Docker and arm64 (or emulation):
 
 ```bash
-docker build --platform linux/arm64 -t 0ad-tx1-build build/tx1   # optional: the Ubuntu 18.04 environment
-build/workspaces/update-workspaces.sh -j4
-make -C build/workspaces/gcc config=release -j4 AR=gcc-ar
-cp build/resources/tx1-local.cfg binaries/data/config/local.cfg
+cp build/tx1/board.env.example build/tx1/board.env   # your board's SSH address and options
+build/tx1/build.sh            # builds in a Docker volume (Ubuntu 18.04 arm64) → out/pyrogenesis; incremental after the first
+build/tx1/deploy.sh mytest    # → /tmp/pyro-mytest on the board
+build/tx1/clocks.sh           # are the clocks locked by jetson_clocks?
+build/tx1/measure.sh mytest 2ai 150   # a match on the board's screen, then p1/p50/p99 and the late frames
 ```
 
-Then run `binaries/system/pyrogenesis` with `__GL_THREADED_OPTIMIZATIONS=1` set, as `build/resources/0ad.sh` does. The game data is in this repository (`binaries/data`), so a checkout is the whole game.
+`build.sh` configures the build like Ubuntu's package (`--bindir=/usr/games --libdir=/usr/lib/games/0ad --datadir=/usr/share/games/0ad`), so the engine runs on a board that has the 0ad package installed, using its libraries and data. Built this way and run on the board on 2026-12-04, two AIs for 150 s: 0.84 % of frames late, p99 33.33 ms, the same as the packaged engine. SpiderMonkey's configure needs `SHELL` set, and the static libraries hold LTO objects, so the build uses `AR=gcc-ar`; `build.sh` does both. It builds in a Docker volume, not a macOS folder: SpiderMonkey writes both `string.h` and `String.h`, which a case-insensitive filesystem can't hold.
+
+For a self-contained tree instead, configure without those paths and copy `build/resources/tx1-local.cfg` to `binaries/data/config/local.cfg`; that way hasn't been tried. Run with `__GL_THREADED_OPTIMIZATIONS=1` set, as `build/resources/0ad.sh` does.
 
 ## Settings
 
