@@ -11,25 +11,26 @@ var g_GameSettingsLayout = [
 			"MapSelection",
 			"MapBrowser",
 			"MapSize",
-			"TeamPlacement",
+			"PlayerPlacement",
 			"Landscape",
 			"Biome",
+			"WaterLevel",
 			"SeaLevelRiseTime",
 			"Daytime",
 			"TriggerDifficulty",
 			"Nomad",
 			"Treasures",
 			"ExploredMap",
-			"RevealedMap"
+			"RevealedMap",
+			"AlliedView"
 		]
 	},
 	{
 		"label": translateWithContext("Match settings tab name", "Player"),
 		"settings": [
 			"PlayerCount",
-			"WorldPopulation",
+			"PopulationCapType",
 			"PopulationCap",
-			"WorldPopulationCap",
 			"StartingResources",
 			"Spies",
 			"Cheats"

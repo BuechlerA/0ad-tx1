@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,25 +18,41 @@
 #include "precompiled.h"
 
 #include "VisualReplay.h"
-#include "graphics/GameView.h"
-#include "lib/timer.h"
-#include "lib/utf8.h"
-#include "lib/allocators/shared_ptr.h"
-#include "lib/external_libraries/libsdl.h"
+
+#include "lib/code_generation.h"
+#include "lib/debug.h"
+#include "lib/file/file_system.h"
+#include "lib/path.h"
+#include "lib/posix/posix_types.h"
+#include "lib/status.h"
+#include "lib/sysdep/filesystem.h"
+#include "lib/types.h"
 #include "network/NetClient.h"
 #include "network/NetServer.h"
 #include "ps/CLogger.h"
-#include "ps/Filesystem.h"
+#include "ps/CStr.h"
 #include "ps/Game.h"
 #include "ps/GameSetup/CmdLineArgs.h"
 #include "ps/GameSetup/Paths.h"
-#include "ps/Mod.h"
+#include "ps/Profiler2.h"
 #include "ps/Pyrogenesis.h"
-#include "ps/Replay.h"
-#include "ps/Util.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptRequest.h"
 
+#include <SDL_events.h>
+#include <SDL_quit.h>
 #include <fstream>
+#include <iterator>
+#include <js/Array.h>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/Value.h>
+#include <map>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 /**
  * Filter too short replays (value in seconds).
@@ -45,7 +61,7 @@ const u8 minimumReplayDuration = 3;
 
 OsPath VisualReplay::GetDirectoryPath()
 {
-	return Paths(g_CmdLineArgs).UserData() / "replays" / engine_version;
+	return Paths(g_CmdLineArgs).UserData() / "replays" / PS_SERIALIZATION_VERSION;
 }
 
 OsPath VisualReplay::GetCacheFilePath()
@@ -78,7 +94,7 @@ bool VisualReplay::ReadCacheFile(const ScriptInterface& scriptInterface, JS::Mut
 	if (!FileExists(GetCacheFilePath()))
 		return false;
 
-	std::ifstream cacheStream(OsString(GetCacheFilePath()).c_str());
+	std::ifstream cacheStream(OsString(GetCacheFilePath()));
 	CStr cacheStr((std::istreambuf_iterator<char>(cacheStream)), std::istreambuf_iterator<char>());
 	cacheStream.close();
 
@@ -103,18 +119,18 @@ void VisualReplay::StoreCacheFile(const ScriptInterface& scriptInterface, JS::Ha
 	ScriptRequest rq(scriptInterface);
 
 	JS::RootedValue replaysRooted(rq.cx, JS::ObjectValue(*replays));
-	std::ofstream cacheStream(OsString(GetTempCacheFilePath()).c_str(), std::ofstream::out | std::ofstream::trunc);
+	std::ofstream cacheStream(OsString(GetTempCacheFilePath()), std::ofstream::out | std::ofstream::trunc);
 	cacheStream << Script::StringifyJSON(rq, &replaysRooted);
 	cacheStream.close();
 
 	wunlink(GetCacheFilePath());
-	if (wrename(GetTempCacheFilePath(), GetCacheFilePath()))
+	if (RenameFile(GetTempCacheFilePath(), GetCacheFilePath()))
 		LOGERROR("Could not store the replay cache");
 }
 
 JS::HandleObject VisualReplay::ReloadReplayCache(const ScriptInterface& scriptInterface, bool compareFiles)
 {
-	TIMER(L"ReloadReplayCache");
+	PROFILE2("ReloadReplayCache");
 	ScriptRequest rq(scriptInterface);
 
 	// Maps the filename onto the index, mtime and size
@@ -135,8 +151,8 @@ JS::HandleObject VisualReplay::ReloadReplayCache(const ScriptInterface& scriptIn
 
 			JS::RootedValue file(rq.cx);
 			OsPath fileName;
-			double fileSize;
-			double fileMtime;
+			double fileSize{0};
+			double fileMtime{0};
 			Script::GetProperty(rq, replay, "directory", fileName);
 			Script::GetProperty(rq, replay, "fileSize", fileSize);
 			Script::GetProperty(rq, replay, "fileMTime", fileMtime);
@@ -234,7 +250,7 @@ JS::HandleObject VisualReplay::ReloadReplayCache(const ScriptInterface& scriptIn
 
 JS::Value VisualReplay::GetReplays(const ScriptInterface& scriptInterface, bool compareFiles)
 {
-	TIMER(L"GetReplays");
+	PROFILE2("GetReplays");
 
 	ScriptRequest rq(scriptInterface);
 	JS::RootedObject replays(rq.cx, ReloadReplayCache(scriptInterface, compareFiles));
@@ -353,7 +369,7 @@ JS::Value VisualReplay::LoadReplayData(const ScriptInterface& scriptInterface, c
 	if (fileSize == 0)
 		return JS::NullValue();
 
-	std::ifstream* replayStream = new std::ifstream(OsString(replayFile).c_str());
+	std::ifstream* replayStream = new std::ifstream(OsString(replayFile));
 
 	CStr type;
 	if (!(*replayStream >> type).good())
@@ -444,7 +460,7 @@ JS::Value VisualReplay::GetReplayAttributes(const ScriptInterface& scriptInterfa
 		return attribs;
 
 	// Open file
-	std::istream* replayStream = new std::ifstream(OsString(replayFile).c_str());
+	std::istream* replayStream = new std::ifstream(OsString(replayFile));
 	CStr type, line;
 	ENSURE((*replayStream >> type).good() && type == "start");
 
@@ -457,7 +473,7 @@ JS::Value VisualReplay::GetReplayAttributes(const ScriptInterface& scriptInterfa
 
 void VisualReplay::AddReplayToCache(const ScriptInterface& scriptInterface, const CStrW& directoryName)
 {
-	TIMER(L"AddReplayToCache");
+	PROFILE2("AddReplayToCache");
 	ScriptRequest rq(scriptInterface);
 
 	JS::RootedValue replayData(rq.cx, LoadReplayData(scriptInterface, OsPath(directoryName)));
@@ -496,7 +512,7 @@ JS::Value VisualReplay::GetReplayMetadata(const ScriptInterface& scriptInterface
 	ScriptRequest rq(scriptInterface);
 	JS::RootedValue metadata(rq.cx);
 
-	std::ifstream* stream = new std::ifstream(OsString(GetDirectoryPath() / directoryName / L"metadata.json").c_str());
+	std::ifstream* stream = new std::ifstream(OsString(GetDirectoryPath() / directoryName / L"metadata.json"));
 	ENSURE(stream->good());
 	CStr line;
 	std::getline(*stream, line);

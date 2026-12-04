@@ -40,9 +40,7 @@
 {
   "CircularMap": true,
   "Description": "The arid and treacherous frontier between Nubia and Egypt.",
-  "Keywords": [
-    "new"
-  ],
+  "Keywords": [],
   "Name": "Nubian Frontier (2)",
   "PlayerData": [
     {},
@@ -1335,61 +1333,61 @@
 			<Actor seed="38084"/>
 		</Entity>
 		<Entity uid="277">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="389.62992" z="205.73765"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="9884"/>
 		</Entity>
 		<Entity uid="278">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="523.72938" z="97.73989"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="17246"/>
 		</Entity>
 		<Entity uid="279">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="565.08991" z="440.97223"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="34244"/>
 		</Entity>
 		<Entity uid="280">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="371.00831" z="559.68744"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="27488"/>
 		</Entity>
 		<Entity uid="281">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="448.79047" z="703.1551"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="53120"/>
 		</Entity>
 		<Entity uid="282">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="591.67225" z="797.94007"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="37422"/>
 		</Entity>
 		<Entity uid="283">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="640.70282" z="661.53956"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="29538"/>
 		</Entity>
 		<Entity uid="284">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="327.10407" z="901.85566"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="61664"/>
 		</Entity>
 		<Entity uid="285">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="617.71735" z="228.64087"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="48756"/>
 		</Entity>
 		<Entity uid="293">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="855.6324" z="225.22193"/>
 			<Orientation y="5.03408"/>
 			<Actor seed="61664"/>
@@ -2650,7 +2648,7 @@
 			<Actor seed="40422"/>
 		</Entity>
 		<Entity uid="536">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="279.6342" z="223.26081"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="61770"/>
@@ -7667,56 +7665,56 @@
 			<Actor seed="42358"/>
 		</Entity>
 		<Entity uid="1558">
-			<Template>gaia/ore/india_01</Template>
+			<Template>gaia/ore/savanna_01</Template>
 			<Player>0</Player>
 			<Position x="703.28534" z="824.95362"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="64310"/>
 		</Entity>
 		<Entity uid="1559">
-			<Template>gaia/ore/india_01</Template>
+			<Template>gaia/ore/savanna_01</Template>
 			<Player>0</Player>
 			<Position x="800.92243" z="687.76539"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="5144"/>
 		</Entity>
 		<Entity uid="1560">
-			<Template>gaia/ore/india_02</Template>
+			<Template>gaia/ore/savanna_02</Template>
 			<Player>0</Player>
 			<Position x="984.41376" z="483.74192"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="55870"/>
 		</Entity>
 		<Entity uid="1561">
-			<Template>gaia/ore/india_02</Template>
+			<Template>gaia/ore/savanna_02</Template>
 			<Player>0</Player>
 			<Position x="199.91712" z="308.75281"/>
 			<Orientation y="-0.73198"/>
 			<Actor seed="27850"/>
 		</Entity>
 		<Entity uid="1562">
-			<Template>gaia/ore/india_01</Template>
+			<Template>gaia/ore/savanna_01</Template>
 			<Player>0</Player>
 			<Position x="174.73917" z="473.8159"/>
 			<Orientation y="-0.74178"/>
 			<Actor seed="54338"/>
 		</Entity>
 		<Entity uid="1563">
-			<Template>gaia/ore/india_01</Template>
+			<Template>gaia/ore/savanna_01</Template>
 			<Player>0</Player>
 			<Position x="93.35816" z="726.99622"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="44154"/>
 		</Entity>
 		<Entity uid="1564">
-			<Template>gaia/ore/india_01</Template>
+			<Template>gaia/ore/savanna_01</Template>
 			<Player>0</Player>
 			<Position x="235.83283" z="647.65351"/>
 			<Orientation y="-0.70115"/>
 			<Actor seed="62568"/>
 		</Entity>
 		<Entity uid="1565">
-			<Template>gaia/ore/india_02</Template>
+			<Template>gaia/ore/savanna_02</Template>
 			<Player>0</Player>
 			<Position x="803.34644" z="519.10071"/>
 			<Orientation y="2.35621"/>
@@ -12199,56 +12197,56 @@
 			<Actor seed="6424"/>
 		</Entity>
 		<Entity uid="2241">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="129.69834" z="365.20383"/>
 			<Orientation y="-2.47779"/>
 			<Actor seed="6328"/>
 		</Entity>
 		<Entity uid="2242">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="134.00327" z="360.8795"/>
 			<Orientation y="-2.33283"/>
 			<Actor seed="24032"/>
 		</Entity>
 		<Entity uid="2243">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="137.57187" z="356.7558"/>
 			<Orientation y="-2.3997"/>
 			<Actor seed="54348"/>
 		</Entity>
 		<Entity uid="2244">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="142.02601" z="353.07044"/>
 			<Orientation y="-2.03934"/>
 			<Actor seed="14360"/>
 		</Entity>
 		<Entity uid="2245">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="757.52106" z="751.90339"/>
 			<Orientation y="-2.46393"/>
 			<Actor seed="34012"/>
 		</Entity>
 		<Entity uid="2246">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="762.14344" z="747.20087"/>
 			<Orientation y="-2.21312"/>
 			<Actor seed="50892"/>
 		</Entity>
 		<Entity uid="2247">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="765.78486" z="743.74933"/>
 			<Orientation y="-2.15519"/>
 			<Actor seed="19442"/>
 		</Entity>
 		<Entity uid="2248">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="769.4134" z="739.9917"/>
 			<Orientation y="-2.43985"/>

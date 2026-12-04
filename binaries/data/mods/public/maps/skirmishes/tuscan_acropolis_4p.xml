@@ -92,7 +92,7 @@
 			<Actor seed="50970"/>
 		</Entity>
 		<Entity uid="15">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="691.59113" z="243.41901"/>
 			<Orientation y="-0.69141"/>
@@ -876,7 +876,7 @@
 			<Actor seed="22054"/>
 		</Entity>
 		<Entity uid="136">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="275.6424" z="734.5218"/>
 			<Orientation y="2.35621"/>
@@ -2891,14 +2891,14 @@
 			<Actor seed="35176"/>
 		</Entity>
 		<Entity uid="458">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="785.14991" z="1308.90662"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="25878"/>
 		</Entity>
 		<Entity uid="459">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1198.34571" z="730.80817"/>
 			<Orientation y="2.35621"/>
@@ -7042,357 +7042,357 @@
 			<Actor seed="42726"/>
 		</Entity>
 		<Entity uid="1129">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="955.18635" z="1004.34766"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="51472"/>
 		</Entity>
 		<Entity uid="1130">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1037.08472" z="989.5976"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="35408"/>
 		</Entity>
 		<Entity uid="1131">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1051.13575" z="975.01844"/>
 			<Orientation y="1.12581"/>
 			<Actor seed="42148"/>
 		</Entity>
 		<Entity uid="1132">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1066.77955" z="1041.99878"/>
 			<Orientation y="-1.37096"/>
 			<Actor seed="14282"/>
 		</Entity>
 		<Entity uid="1133">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1035.74207" z="1049.29847"/>
 			<Orientation y="0.22957"/>
 			<Actor seed="25288"/>
 		</Entity>
 		<Entity uid="1134">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1051.66431" z="1091.49891"/>
 			<Orientation y="1.7241"/>
 			<Actor seed="5084"/>
 		</Entity>
 		<Entity uid="1135">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1098.8357" z="1078.16712"/>
 			<Orientation y="2.97065"/>
 			<Actor seed="19542"/>
 		</Entity>
 		<Entity uid="1136">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1111.62415" z="1001.04474"/>
 			<Orientation y="2.00283"/>
 			<Actor seed="39474"/>
 		</Entity>
 		<Entity uid="1137">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1123.5442" z="1003.10859"/>
 			<Orientation y="-1.83758"/>
 			<Actor seed="48042"/>
 		</Entity>
 		<Entity uid="1138">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1091.14295" z="996.7674"/>
 			<Orientation y="-0.07506"/>
 			<Actor seed="58238"/>
 		</Entity>
 		<Entity uid="1139">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1086.2273" z="1041.34192"/>
 			<Orientation y="-1.06695"/>
 			<Actor seed="16172"/>
 		</Entity>
 		<Entity uid="1140">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1076.80237" z="1048.00342"/>
 			<Orientation y="-0.03628"/>
 			<Actor seed="51968"/>
 		</Entity>
 		<Entity uid="1141">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1068.91395" z="1101.89063"/>
 			<Orientation y="-1.22286"/>
 			<Actor seed="33222"/>
 		</Entity>
 		<Entity uid="1142">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1054.39014" z="1134.21082"/>
 			<Orientation y="1.00123"/>
 			<Actor seed="10774"/>
 		</Entity>
 		<Entity uid="1143">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1127.47144" z="1087.10914"/>
 			<Orientation y="2.75084"/>
 			<Actor seed="47392"/>
 		</Entity>
 		<Entity uid="1144">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="871.23047" z="1073.18848"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="10866"/>
 		</Entity>
 		<Entity uid="1145">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="941.7212" z="1048.4286"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="55304"/>
 		</Entity>
 		<Entity uid="1146">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="910.5074" z="938.32013"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="13316"/>
 		</Entity>
 		<Entity uid="1147">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="945.76795" z="890.08747"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="13746"/>
 		</Entity>
 		<Entity uid="1148">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="911.58411" z="847.34144"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="42020"/>
 		</Entity>
 		<Entity uid="1149">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="884.5315" z="837.47742"/>
 			<Orientation y="-1.06611"/>
 			<Actor seed="24890"/>
 		</Entity>
 		<Entity uid="1150">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="823.18781" z="860.88874"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="26638"/>
 		</Entity>
 		<Entity uid="1151">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="927.33967" z="732.77112"/>
 			<Orientation y="1.74793"/>
 			<Actor seed="4916"/>
 		</Entity>
 		<Entity uid="1152">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="954.97553" z="731.27295"/>
 			<Orientation y="2.46998"/>
 			<Actor seed="58686"/>
 		</Entity>
 		<Entity uid="1153">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="986.14594" z="698.15613"/>
 			<Orientation y="-3.04537"/>
 			<Actor seed="15756"/>
 		</Entity>
 		<Entity uid="1154">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="949.21204" z="657.85358"/>
 			<Orientation y="2.86208"/>
 			<Actor seed="28354"/>
 		</Entity>
 		<Entity uid="1155">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="962.18342" z="611.83808"/>
 			<Orientation y="2.54543"/>
 			<Actor seed="48278"/>
 		</Entity>
 		<Entity uid="1156">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="979.14216" z="545.49494"/>
 			<Orientation y="2.31006"/>
 			<Actor seed="65298"/>
 		</Entity>
 		<Entity uid="1157">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1009.49909" z="524.94666"/>
 			<Orientation y="2.77791"/>
 			<Actor seed="49820"/>
 		</Entity>
 		<Entity uid="1158">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1016.80048" z="507.62714"/>
 			<Orientation y="2.16538"/>
 			<Actor seed="10856"/>
 		</Entity>
 		<Entity uid="1159">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1021.65052" z="450.13437"/>
 			<Orientation y="2.76679"/>
 			<Actor seed="25000"/>
 		</Entity>
 		<Entity uid="1160">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1034.66004" z="421.54853"/>
 			<Orientation y="1.73171"/>
 			<Actor seed="24146"/>
 		</Entity>
 		<Entity uid="1161">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1059.92688" z="413.18625"/>
 			<Orientation y="2.92865"/>
 			<Actor seed="13820"/>
 		</Entity>
 		<Entity uid="1162">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1104.50855" z="359.78657"/>
 			<Orientation y="1.59249"/>
 			<Actor seed="42848"/>
 		</Entity>
 		<Entity uid="1163">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1133.29896" z="362.08854"/>
 			<Orientation y="1.91216"/>
 			<Actor seed="50660"/>
 		</Entity>
 		<Entity uid="1164">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1149.7013" z="362.08173"/>
 			<Orientation y="1.21113"/>
 			<Actor seed="32426"/>
 		</Entity>
 		<Entity uid="1165">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1217.19886" z="373.5651"/>
 			<Orientation y="2.08335"/>
 			<Actor seed="21060"/>
 		</Entity>
 		<Entity uid="1166">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1248.09437" z="366.34876"/>
 			<Orientation y="1.83959"/>
 			<Actor seed="44306"/>
 		</Entity>
 		<Entity uid="1167">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1275.16883" z="347.68097"/>
 			<Orientation y="2.84958"/>
 			<Actor seed="11706"/>
 		</Entity>
 		<Entity uid="1168">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1286.71363" z="333.6167"/>
 			<Orientation y="-2.37354"/>
 			<Actor seed="17140"/>
 		</Entity>
 		<Entity uid="1169">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1217.62183" z="269.14222"/>
 			<Orientation y="-1.34302"/>
 			<Actor seed="56972"/>
 		</Entity>
 		<Entity uid="1170">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1171.23096" z="266.9741"/>
 			<Orientation y="-1.27569"/>
 			<Actor seed="5966"/>
 		</Entity>
 		<Entity uid="1171">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1138.0896" z="272.58136"/>
 			<Orientation y="-1.92045"/>
 			<Actor seed="62032"/>
 		</Entity>
 		<Entity uid="1172">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1111.52393" z="275.81708"/>
 			<Orientation y="-1.7019"/>
 			<Actor seed="22998"/>
 		</Entity>
 		<Entity uid="1173">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1176.12037" z="206.02991"/>
 			<Orientation y="1.03716"/>
 			<Actor seed="8316"/>
 		</Entity>
 		<Entity uid="1174">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1194.03602" z="155.46293"/>
 			<Orientation y="-1.65645"/>
 			<Actor seed="41020"/>
 		</Entity>
 		<Entity uid="1175">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1141.84632" z="156.12134"/>
 			<Orientation y="-1.01204"/>
 			<Actor seed="50128"/>
 		</Entity>
 		<Entity uid="1176">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="472.56653" z="112.26581"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="38642"/>
 		</Entity>
 		<Entity uid="1177">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="471.40058" z="67.51197"/>
 			<Orientation y="1.40644"/>
 			<Actor seed="28882"/>
 		</Entity>
 		<Entity uid="1178">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="503.04902" z="78.08411"/>
 			<Orientation y="2.6931"/>
 			<Actor seed="17088"/>
 		</Entity>
 		<Entity uid="1179">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="526.60578" z="40.25799"/>
 			<Orientation y="2.35621"/>
@@ -11346,14 +11346,14 @@
 			<Actor seed="50602"/>
 		</Entity>
 		<Entity uid="1829">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="1379.68616" z="1184.89454"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="47864"/>
 		</Entity>
 		<Entity uid="1830">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="1394.06971" z="1128.81031"/>
 			<Orientation y="2.35621"/>
@@ -13173,14 +13173,14 @@
 			<Actor seed="24698"/>
 		</Entity>
 		<Entity uid="2090">
-			<Template>gaia/ore/alpine_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="527.91504" z="651.79383"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="5390"/>
 		</Entity>
 		<Entity uid="2091">
-			<Template>gaia/ore/alpine_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="541.61335" z="553.87104"/>
 			<Orientation y="2.35621"/>
@@ -15887,28 +15887,28 @@
 			<Actor seed="56646"/>
 		</Entity>
 		<Entity uid="2579">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="753.81586" z="1269.66187"/>
 			<Orientation y="-1.75614"/>
 			<Actor seed="54344"/>
 		</Entity>
 		<Entity uid="2580">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="755.74238" z="1267.3169"/>
 			<Orientation y="-1.94765"/>
 			<Actor seed="18"/>
 		</Entity>
 		<Entity uid="2581">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="758.0445" z="1265.4922"/>
 			<Orientation y="-1.95127"/>
 			<Actor seed="38268"/>
 		</Entity>
 		<Entity uid="2582">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="760.09321" z="1263.80909"/>
 			<Orientation y="-2.02797"/>
@@ -15957,28 +15957,28 @@
 			<Actor seed="56646"/>
 		</Entity>
 		<Entity uid="2589">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="1222.4098" z="722.19813"/>
 			<Orientation y="-1.75614"/>
 			<Actor seed="54344"/>
 		</Entity>
 		<Entity uid="2590">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="1224.33631" z="719.85328"/>
 			<Orientation y="-1.94765"/>
 			<Actor seed="18"/>
 		</Entity>
 		<Entity uid="2591">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="1226.63843" z="718.02845"/>
 			<Orientation y="-1.95127"/>
 			<Actor seed="38268"/>
 		</Entity>
 		<Entity uid="2592">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="1228.68714" z="716.34546"/>
 			<Orientation y="-2.02797"/>
@@ -16027,28 +16027,28 @@
 			<Actor seed="56646"/>
 		</Entity>
 		<Entity uid="2599">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="289.85413" z="727.35761"/>
 			<Orientation y="-1.75614"/>
 			<Actor seed="54344"/>
 		</Entity>
 		<Entity uid="2600">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="291.78064" z="725.01276"/>
 			<Orientation y="-1.94765"/>
 			<Actor seed="18"/>
 		</Entity>
 		<Entity uid="2601">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="294.08277" z="723.18793"/>
 			<Orientation y="-1.95127"/>
 			<Actor seed="38268"/>
 		</Entity>
 		<Entity uid="2602">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="296.13147" z="721.50495"/>
 			<Orientation y="-2.02797"/>
@@ -16097,28 +16097,28 @@
 			<Actor seed="56646"/>
 		</Entity>
 		<Entity uid="2609">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="723.36927" z="231.78605"/>
 			<Orientation y="-1.75614"/>
 			<Actor seed="54344"/>
 		</Entity>
 		<Entity uid="2610">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="725.29578" z="229.4412"/>
 			<Orientation y="-1.94765"/>
 			<Actor seed="18"/>
 		</Entity>
 		<Entity uid="2611">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="727.59791" z="227.61637"/>
 			<Orientation y="-1.95127"/>
 			<Actor seed="38268"/>
 		</Entity>
 		<Entity uid="2612">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="729.64661" z="225.93339"/>
 			<Orientation y="-2.02797"/>
@@ -16419,7 +16419,7 @@
 			<Actor seed="52394"/>
 		</Entity>
 		<Entity uid="2663">
-			<Template>gaia/ore/alpine_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="418.48191" z="177.35056"/>
 			<Orientation y="2.35622"/>
@@ -16703,7 +16703,7 @@
 			<Actor seed="28614"/>
 		</Entity>
 		<Entity uid="2711">
-			<Template>gaia/ore/alpine_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="576.8888" z="1024.53345"/>
 			<Orientation y="2.35622"/>

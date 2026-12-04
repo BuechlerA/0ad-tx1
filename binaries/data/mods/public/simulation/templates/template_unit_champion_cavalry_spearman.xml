@@ -4,8 +4,8 @@
     <Melee>
       <AttackName>Spear</AttackName>
       <Damage>
-        <Hack>8</Hack>
-        <Pierce>6</Pierce>
+        <Hack>12</Hack>
+        <Pierce>10</Pierce>
       </Damage>
       <MaxRange>4</MaxRange>
       <Bonuses>
@@ -16,11 +16,11 @@
       </Bonuses>
       <PrepareTime>500</PrepareTime>
       <RepeatTime>1250</RepeatTime>
-      <PreferredClasses datatype="tokens">Human</PreferredClasses>
+      <PreferredClasses datatype="tokens">Unit+!Ship</PreferredClasses>
     </Melee>
   </Attack>
   <Health>
-    <Max>300</Max>
+    <Max>260</Max>
   </Health>
   <Identity>
     <GenericName>Champion Cavalry Spearman</GenericName>
@@ -30,11 +30,13 @@
   <Resistance>
     <Entity>
       <Damage>
-        <Hack op="add">1</Hack>
-        <Pierce op="add">2</Pierce>
+        <Pierce op="add">1</Pierce>
       </Damage>
     </Entity>
   </Resistance>
+  <UnitMotion>
+    <Acceleration op="mul">1.15</Acceleration>
+  </UnitMotion>
   <Sound>
     <SoundGroups>
       <attack_melee>attack/weapon/spear_attack.xml</attack_melee>

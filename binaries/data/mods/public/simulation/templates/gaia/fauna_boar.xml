@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Entity parent="template_unit_fauna_hunt_aggressive">
+<Entity parent="template_unit_fauna_hunt_passive-defensive">
   <Attack>
     <Melee>
       <AttackName>Tusks</AttackName>
@@ -24,6 +24,9 @@
     <SpecificName>Sus scrofa</SpecificName>
     <Icon>gaia/fauna_boar.png</Icon>
   </Identity>
+  <Loot>
+    <xp>10</xp>
+  </Loot>
   <ResourceSupply>
     <Max>150</Max>
   </ResourceSupply>

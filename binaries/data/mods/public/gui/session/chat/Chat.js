@@ -12,13 +12,15 @@ class Chat
 		this.ChatHistory = new ChatHistory();
 		this.ChatHistory.registerSelectionChangeHandler(this.ChatWindow.onSelectionChange.bind(this.ChatWindow));
 
-		this.ChatInput = new ChatInput();
+		const alignmentHelper = new AlignmentHelper("max");
+
+		this.ChatInput = new ChatInput(alignmentHelper);
 		this.ChatInput.registerChatSubmitHandler(executeNetworkCommand);
 		this.ChatInput.registerChatSubmitHandler(cheats.executeCheat.bind(cheats));
 		this.ChatInput.registerChatSubmitHandler(this.submitChat.bind(this));
 		this.ChatInput.registerChatSubmittedHandler(this.closePage.bind(this));
 
-		this.ChatAddressees = new ChatAddressees();
+		this.ChatAddressees = new ChatAddressees(alignmentHelper);
 		this.ChatAddressees.registerSelectionChangeHandler(this.ChatInput.onSelectionChange.bind(this.ChatInput));
 		this.ChatAddressees.registerSelectionChangeHandler(this.ChatWindow.onSelectionChange.bind(this.ChatWindow));
 
@@ -35,7 +37,7 @@ class Chat
 				this.ChatHistory.displayChatHistory();
 		});
 
-		let updater = this.onUpdatePlayers.bind(this);
+		const updater = this.onUpdatePlayers.bind(this);
 		registerPlayersFinishedHandler(updater);
 		registerPlayerAssignmentsChangeHandler(updater);
 		playerViewControl.registerViewedPlayerChangeHandler(updater);
@@ -76,22 +78,57 @@ class Chat
 	}
 
 	/**
-	 * Send the given chat message.
+	 * Send the given chat message to the addressees.
 	 */
 	submitChat(text, command = "")
 	{
 		if (command.startsWith("/msg "))
 			Engine.SetGlobalHotkey("privatechat", "Press", () => { this.openPage(command); });
 
-		let msg = command ? command + " " + text : text;
+		const msg = command ? command + " " + text : text;
 
 		if (Engine.HasNetClient())
-			Engine.SendNetworkChat(msg);
+			Engine.SendNetworkChat(msg, this.getReceiverGUIDs(text, command));
 		else
 			this.ChatMessageHandler.handleMessage({
 				"type": "message",
 				"guid": "local",
 				"text": msg
 			});
+	}
+
+	getReceiverGUIDs(text, command)
+	{
+		const senderGUID = Engine.GetPlayerGUID();
+
+		if (command.startsWith("/msg "))
+		{
+			const receiverGUID =
+				this.ChatMessageFormatPlayer.matchUsername(
+					command.substr("/msg ".length));
+
+			if (!receiverGUID)
+			{
+				warn("Unknown chat addressee: " + text);
+				return [];
+			}
+
+			return [senderGUID, receiverGUID];
+		}
+
+		const isAddressee = this.ChatAddressees.AddresseeTypes.find(
+			type => type.command === command)?.isAddressee;
+
+		if (!isAddressee)
+		{
+			warn("Unknown chat command " + command);
+			return [];
+		}
+
+		const senderID = Engine.GetPlayerID();
+		return Object.keys(g_PlayerAssignments).filter(potentialReceiverGUID => {
+			return potentialReceiverGUID === senderGUID ||
+				isAddressee(senderID, g_PlayerAssignments[potentialReceiverGUID].player);
+		});
 	}
 }

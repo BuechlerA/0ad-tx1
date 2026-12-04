@@ -1,3 +1,7 @@
+import { SquareVectorDistance, aiWarn } from "simulation/ai/common-api/utils.js";
+import { dumpEntity, isSiegeUnit } from "simulation/ai/petra/entityExtend.js";
+import { Worker } from "simulation/ai/petra/worker.js";
+
 /**
  * Manage the garrisonHolders
  * When a unit is ordered to garrison, it must be done through this.garrison() function so that
@@ -6,24 +10,30 @@
  * Futhermore garrison units have a metadata garrisonType describing its reason (protection, transport, ...)
  */
 
-PETRA.GarrisonManager = function(Config)
+export function GarrisonManager(Config)
 {
 	this.Config = Config;
 	this.holders = new Map();
 	this.decayingStructures = new Map();
-};
+}
 
-PETRA.GarrisonManager.prototype.update = function(gameState, events)
+GarrisonManager.TYPE_FORCE = "force";
+GarrisonManager.TYPE_TRADE = "trade";
+GarrisonManager.TYPE_PROTECTION = "protection";
+GarrisonManager.TYPE_DECAY = "decay";
+GarrisonManager.TYPE_EMERGENCY = "emergency";
+
+GarrisonManager.prototype.update = function(gameState, events)
 {
 	// First check for possible upgrade of a structure
-	for (let evt of events.EntityRenamed)
+	for (const evt of events.EntityRenamed)
 	{
-		for (let id of this.holders.keys())
+		for (const id of this.holders.keys())
 		{
 			if (id != evt.entity)
 				continue;
-			let data = this.holders.get(id);
-			let newHolder = gameState.getEntityById(evt.newentity);
+			const data = this.holders.get(id);
+			const newHolder = gameState.getEntityById(evt.newentity);
 			if (newHolder && newHolder.isGarrisonHolder())
 			{
 				this.holders.delete(id);
@@ -31,9 +41,9 @@ PETRA.GarrisonManager.prototype.update = function(gameState, events)
 			}
 			else
 			{
-				for (let entId of data.list)
+				for (const entId of data.list)
 				{
-					let ent = gameState.getEntityById(entId);
+					const ent = gameState.getEntityById(entId);
 					if (!ent || ent.getMetadata(PlayerID, "garrisonHolder") != id)
 						continue;
 					this.leaveGarrison(ent);
@@ -43,31 +53,31 @@ PETRA.GarrisonManager.prototype.update = function(gameState, events)
 			}
 		}
 
-		for (let id of this.decayingStructures.keys())
+		for (const id of this.decayingStructures.keys())
 		{
 			if (id !== evt.entity)
 				continue;
 			this.decayingStructures.delete(id);
 			if (this.decayingStructures.has(evt.newentity))
 				continue;
-			let ent = gameState.getEntityById(evt.newentity);
+			const ent = gameState.getEntityById(evt.newentity);
 			if (!ent || !ent.territoryDecayRate() || !ent.garrisonRegenRate())
 				continue;
-			let gmin = Math.ceil((ent.territoryDecayRate() - ent.defaultRegenRate()) / ent.garrisonRegenRate());
+			const gmin = Math.ceil((ent.territoryDecayRate() - ent.defaultRegenRate()) / ent.garrisonRegenRate());
 			this.decayingStructures.set(evt.newentity, gmin);
 		}
 	}
 
-	for (let [id, data] of this.holders.entries())
+	for (const [id, data] of this.holders.entries())
 	{
-		let list = data.list;
-		let holder = gameState.getEntityById(id);
+		const list = data.list;
+		const holder = gameState.getEntityById(id);
 		if (!holder || !gameState.isPlayerAlly(holder.owner()))
 		{
 			// this holder was certainly destroyed or captured. Let's remove it
-			for (let entId of list)
+			for (const entId of list)
 			{
-				let ent = gameState.getEntityById(entId);
+				const ent = gameState.getEntityById(entId);
 				if (!ent || ent.getMetadata(PlayerID, "garrisonHolder") != id)
 					continue;
 				this.leaveGarrison(ent);
@@ -80,11 +90,11 @@ PETRA.GarrisonManager.prototype.update = function(gameState, events)
 		// Update the list of garrisoned units
 		for (let j = 0; j < list.length; ++j)
 		{
-			for (let evt of events.EntityRenamed)
+			for (const evt of events.EntityRenamed)
 				if (evt.entity === list[j])
 					list[j] = evt.newentity;
 
-			let ent = gameState.getEntityById(list[j]);
+			const ent = gameState.getEntityById(list[j]);
 			if (!ent)	// unit must have been killed while garrisoning
 				list.splice(j--, 1);
 			else if (holder.garrisoned().indexOf(list[j]) !== -1)   // unit is garrisoned
@@ -106,10 +116,11 @@ PETRA.GarrisonManager.prototype.update = function(gameState, events)
 				{
 					if (gameState.ai.Config.debug > 0)
 					{
-						API3.warn("Petra garrison error: unit " + ent.id() + " (" + ent.genericName() +
-							  ") is expected to garrison in " + id + " (" + holder.genericName() +
-							  "), but has no such garrison order " + uneval(ent.unitAIOrderData()));
-						PETRA.dumpEntity(ent);
+						aiWarn("Petra garrison error: unit " + ent.id() + " (" +
+							ent.genericName() + ") is expected to garrison in " + id + " (" +
+							holder.genericName() + "), but has no such garrison order " +
+							uneval(ent.unitAIOrderData()));
+						dumpEntity(ent);
 					}
 					list.splice(j--, 1);
 				}
@@ -122,9 +133,9 @@ PETRA.GarrisonManager.prototype.update = function(gameState, events)
 
 		if (gameState.ai.elapsedTime - holder.getMetadata(PlayerID, "holderTimeUpdate") > 3)
 		{
-			let range = holder.attackRange("Ranged") ? holder.attackRange("Ranged").max : 80;
-			let around = { "defenseStructure": false, "meleeSiege": false, "rangeSiege": false, "unit": false };
-			for (let ent of gameState.getEnemyEntities().values())
+			const range = holder.attackRange("Ranged") ? holder.attackRange("Ranged").max : 80;
+			const around = { "defenseStructure": false, "meleeSiege": false, "rangeSiege": false, "unit": false };
+			for (const ent of gameState.getEnemyEntities().values())
 			{
 				if (ent.hasClass("Structure"))
 				{
@@ -140,12 +151,12 @@ PETRA.GarrisonManager.prototype.update = function(gameState, events)
 					continue;
 				if (!ent.position())
 					continue;
-				let dist = API3.SquareVectorDistance(ent.position(), holder.position());
+				const dist = SquareVectorDistance(ent.position(), holder.position());
 				if (dist > range*range)
 					continue;
 				if (ent.hasClass("Structure"))
 					around.defenseStructure = true;
-				else if (PETRA.isSiegeUnit(ent))
+				else if (isSiegeUnit(ent))
 				{
 					if (ent.attackTypes().indexOf("Melee") !== -1)
 						around.meleeSiege = true;
@@ -161,15 +172,15 @@ PETRA.GarrisonManager.prototype.update = function(gameState, events)
 			// Keep defenseManager.garrisonUnitsInside in sync to avoid garrisoning-ungarrisoning some units
 			data.allowMelee = around.defenseStructure || around.unit;
 
-			for (let entId of holder.garrisoned())
+			for (const entId of holder.garrisoned())
 			{
-				let ent = gameState.getEntityById(entId);
+				const ent = gameState.getEntityById(entId);
 				if (ent.owner() === PlayerID && !this.keepGarrisoned(ent, holder, around))
 					holder.unload(entId);
 			}
 			for (let j = 0; j < list.length; ++j)
 			{
-				let ent = gameState.getEntityById(list[j]);
+				const ent = gameState.getEntityById(list[j]);
 				if (this.keepGarrisoned(ent, holder, around))
 					continue;
 				if (ent.getMetadata(PlayerID, "garrisonHolder") == id)
@@ -188,18 +199,18 @@ PETRA.GarrisonManager.prototype.update = function(gameState, events)
 
 	// Warning new garrison orders (as in the following lines) should be done after having updated the holders
 	// (or TODO we should add a test that the garrison order is from a previous turn when updating)
-	for (let [id, gmin] of this.decayingStructures.entries())
+	for (const [id, gmin] of this.decayingStructures.entries())
 	{
-		let ent = gameState.getEntityById(id);
+		const ent = gameState.getEntityById(id);
 		if (!ent || ent.owner() !== PlayerID)
 			this.decayingStructures.delete(id);
 		else if (this.numberOfGarrisonedSlots(ent) < gmin)
-			gameState.ai.HQ.defenseManager.garrisonUnitsInside(gameState, ent, { "min": gmin, "type": "decay" });
+			gameState.ai.HQ.defenseManager.garrisonUnitsInside(gameState, ent, { "min": gmin, "type": GarrisonManager.TYPE_DECAY });
 	}
 };
 
 /** TODO should add the units garrisoned inside garrisoned units */
-PETRA.GarrisonManager.prototype.numberOfGarrisonedUnits = function(holder)
+GarrisonManager.prototype.numberOfGarrisonedUnits = function(holder)
 {
 	if (!this.holders.has(holder.id()))
 		return holder.garrisoned().length;
@@ -208,7 +219,7 @@ PETRA.GarrisonManager.prototype.numberOfGarrisonedUnits = function(holder)
 };
 
 /** TODO should add the units garrisoned inside garrisoned units */
-PETRA.GarrisonManager.prototype.numberOfGarrisonedSlots = function(holder)
+GarrisonManager.prototype.numberOfGarrisonedSlots = function(holder)
 {
 	if (!this.holders.has(holder.id()))
 		return holder.garrisonedSlots();
@@ -216,7 +227,7 @@ PETRA.GarrisonManager.prototype.numberOfGarrisonedSlots = function(holder)
 	return holder.garrisonedSlots() + this.holders.get(holder.id()).list.length;
 };
 
-PETRA.GarrisonManager.prototype.allowMelee = function(holder)
+GarrisonManager.prototype.allowMelee = function(holder)
 {
 	if (!this.holders.has(holder.id()))
 		return undefined;
@@ -225,7 +236,7 @@ PETRA.GarrisonManager.prototype.allowMelee = function(holder)
 };
 
 /** This is just a pre-garrison state, while the entity walk to the garrison holder */
-PETRA.GarrisonManager.prototype.garrison = function(gameState, ent, holder, type)
+GarrisonManager.prototype.garrison = function(gameState, ent, holder, type)
 {
 	if (this.numberOfGarrisonedSlots(holder) >= holder.garrisonMax() || !ent.canGarrison())
 		return;
@@ -244,7 +255,7 @@ PETRA.GarrisonManager.prototype.garrison = function(gameState, ent, holder, type
 		ent.setMetadata(PlayerID, "plan", -2);
 	else
 		ent.setMetadata(PlayerID, "plan", -3);
-	ent.setMetadata(PlayerID, "subrole", "garrisoning");
+	ent.setMetadata(PlayerID, "subrole", Worker.SUBROLE_GARRISONING);
 	ent.setMetadata(PlayerID, "garrisonHolder", holder.id());
 	ent.setMetadata(PlayerID, "garrisonType", type);
 	ent.garrison(holder);
@@ -256,7 +267,7 @@ PETRA.GarrisonManager.prototype.garrison = function(gameState, ent, holder, type
  This function is for internal use inside garrisonManager. From outside, you should also update
  the holder and then using cancelGarrison should be the preferred solution
  */
-PETRA.GarrisonManager.prototype.leaveGarrison = function(ent)
+GarrisonManager.prototype.leaveGarrison = function(ent)
 {
 	ent.setMetadata(PlayerID, "subrole", undefined);
 	if (ent.getMetadata(PlayerID, "plan") === -2)
@@ -267,31 +278,32 @@ PETRA.GarrisonManager.prototype.leaveGarrison = function(ent)
 };
 
 /** Cancel a pre-garrison state */
-PETRA.GarrisonManager.prototype.cancelGarrison = function(ent)
+GarrisonManager.prototype.cancelGarrison = function(ent)
 {
 	ent.stopMoving();
 	this.leaveGarrison(ent);
-	let holderId = ent.getMetadata(PlayerID, "garrisonHolder");
+	const holderId = ent.getMetadata(PlayerID, "garrisonHolder");
 	if (!holderId || !this.holders.has(holderId))
 		return;
-	let list = this.holders.get(holderId).list;
-	let index = list.indexOf(ent.id());
+	const list = this.holders.get(holderId).list;
+	const index = list.indexOf(ent.id());
 	if (index !== -1)
 		list.splice(index, 1);
 };
 
-PETRA.GarrisonManager.prototype.keepGarrisoned = function(ent, holder, around)
+GarrisonManager.prototype.keepGarrisoned = function(ent, holder, around)
 {
 	switch (ent.getMetadata(PlayerID, "garrisonType"))
 	{
-	case 'force':           // force the ungarrisoning
+	case GarrisonManager.TYPE_FORCE:           // force the ungarrisoning
 		return false;
-	case 'trade':		// trader garrisoned in ship
+	case GarrisonManager.TYPE_TRADE:		// trader garrisoned in ship
 		return true;
-	case 'protection':	// hurt unit for healing or infantry for defense
+	case GarrisonManager.TYPE_PROTECTION:	// hurt unit for healing or infantry for defense
+	{
 		if (holder.buffHeal() && ent.isHealable() && ent.healthLevel() < this.Config.garrisonHealthLevel.high)
 			return true;
-		let capture = ent.capturePoints();
+		const capture = ent.capturePoints();
 		if (capture && capture[PlayerID] / capture.reduce((a, b) => a + b) < 0.8)
 			return true;
 		if (ent.hasClasses(holder.getGarrisonArrowClasses()))
@@ -305,13 +317,14 @@ PETRA.GarrisonManager.prototype.keepGarrisoned = function(ent, holder, around)
 		if (ent.attackTypes() && ent.attackTypes().indexOf("Melee") !== -1)
 			return false;
 		if (around.unit)
-			return ent.hasClass("Support") || PETRA.isSiegeUnit(ent);	// only ranged siege here and below as melee siege already released above
-		if (PETRA.isSiegeUnit(ent))
+			return ent.hasClass("Support") || isSiegeUnit(ent);	// only ranged siege here and below as melee siege already released above
+		if (isSiegeUnit(ent))
 			return around.meleeSiege;
 		return holder.buffHeal() && ent.needsHeal();
-	case 'decay':
-		return this.decayingStructures.has(holder.id());
-	case 'emergency': // f.e. hero in regicide mode
+	}
+	case GarrisonManager.TYPE_DECAY:
+		return ent.captureStrength() && this.decayingStructures.has(holder.id());
+	case GarrisonManager.TYPE_EMERGENCY: // f.e. hero in regicide mode
 		if (holder.buffHeal() && ent.isHealable() && ent.healthLevel() < this.Config.garrisonHealthLevel.high)
 			return true;
 		if (around.unit || around.defenseStructure || around.meleeSiege ||
@@ -321,16 +334,16 @@ PETRA.GarrisonManager.prototype.keepGarrisoned = function(ent, holder, around)
 	default:
 		if (ent.getMetadata(PlayerID, "onBoard") === "onBoard")  // transport is not (yet ?) managed by garrisonManager
 			return true;
-		API3.warn("unknown type in garrisonManager " + ent.getMetadata(PlayerID, "garrisonType") +
-		          " for " + ent.genericName() + " id " + ent.id() +
-		          " inside " + holder.genericName() + " id " + holder.id());
-		ent.setMetadata(PlayerID, "garrisonType", "protection");
+		aiWarn("unknown type in garrisonManager " + ent.getMetadata(PlayerID, "garrisonType") +
+			" for " + ent.genericName() + " id " + ent.id() + " inside " + holder.genericName() +
+			" id " + holder.id());
+		ent.setMetadata(PlayerID, "garrisonType", GarrisonManager.TYPE_PROTECTION);
 		return true;
 	}
 };
 
 /** Add this holder in the list managed by the garrisonManager */
-PETRA.GarrisonManager.prototype.registerHolder = function(gameState, holder)
+GarrisonManager.prototype.registerHolder = function(gameState, holder)
 {
 	if (this.holders.has(holder.id()))    // already registered
 		return;
@@ -343,34 +356,34 @@ PETRA.GarrisonManager.prototype.registerHolder = function(gameState, holder)
  * do it only for structures useful for defense, except if we are expanding (justCaptured=true)
  * in which case we also do it for structures useful for unit trainings (TODO only Barracks are done)
  */
-PETRA.GarrisonManager.prototype.addDecayingStructure = function(gameState, entId, justCaptured)
+GarrisonManager.prototype.addDecayingStructure = function(gameState, entId, justCaptured)
 {
 	if (this.decayingStructures.has(entId))
 		return true;
-	let ent = gameState.getEntityById(entId);
+	const ent = gameState.getEntityById(entId);
 	if (!ent || !(ent.hasClass("Barracks") && justCaptured) && !ent.hasDefensiveFire())
 		return false;
 	if (!ent.territoryDecayRate() || !ent.garrisonRegenRate())
 		return false;
-	let gmin = Math.ceil((ent.territoryDecayRate() - ent.defaultRegenRate()) / ent.garrisonRegenRate());
+	const gmin = Math.ceil((ent.territoryDecayRate() - ent.defaultRegenRate()) / ent.garrisonRegenRate());
 	this.decayingStructures.set(entId, gmin);
 	return true;
 };
 
-PETRA.GarrisonManager.prototype.removeDecayingStructure = function(entId)
+GarrisonManager.prototype.removeDecayingStructure = function(entId)
 {
 	if (!this.decayingStructures.has(entId))
 		return;
 	this.decayingStructures.delete(entId);
 };
 
-PETRA.GarrisonManager.prototype.Serialize = function()
+GarrisonManager.prototype.Serialize = function()
 {
 	return { "holders": this.holders, "decayingStructures": this.decayingStructures };
 };
 
-PETRA.GarrisonManager.prototype.Deserialize = function(data)
+GarrisonManager.prototype.Deserialize = function(data)
 {
-	for (let key in data)
+	for (const key in data)
 		this[key] = data[key];
 };

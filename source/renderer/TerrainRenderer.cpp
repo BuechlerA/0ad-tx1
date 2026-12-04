@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -15,11 +15,6 @@
  * along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-/*
- * Terrain rendering (everything related to patches and water) is
- * encapsulated in TerrainRenderer
- */
-
 #include "precompiled.h"
 
 #include "renderer/TerrainRenderer.h"
@@ -27,50 +22,55 @@
 #include "graphics/Camera.h"
 #include "graphics/Canvas2D.h"
 #include "graphics/Decal.h"
-#include "graphics/GameView.h"
-#include "graphics/LightEnv.h"
 #include "graphics/LOSTexture.h"
+#include "graphics/LightEnv.h"
 #include "graphics/Patch.h"
-#include "graphics/Model.h"
+#include "graphics/ShaderDefines.h"
 #include "graphics/ShaderManager.h"
-#include "graphics/TerritoryTexture.h"
+#include "graphics/ShaderTechnique.h"
+#include "graphics/ShaderTechniquePtr.h"
 #include "graphics/TextRenderer.h"
+#include "graphics/Texture.h"
+#include "graphics/TextureManager.h"
+#include "lib/debug.h"
+#include "maths/BoundingBoxAligned.h"
 #include "maths/MathUtil.h"
+#include "maths/Matrix3D.h"
+#include "maths/Vector2D.h"
+#include "maths/Vector3D.h"
 #include "ps/CLogger.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
-#include "ps/Filesystem.h"
-#include "ps/Game.h"
 #include "ps/Profile.h"
-#include "ps/World.h"
 #include "renderer/DecalRData.h"
 #include "renderer/PatchRData.h"
+#include "renderer/PostprocManager.h"
 #include "renderer/Renderer.h"
-#include "renderer/RenderingOptions.h"
+#include "renderer/Scene.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/ShadowMap.h"
 #include "renderer/SkyManager.h"
-#include "renderer/VertexArray.h"
 #include "renderer/WaterManager.h"
+#include "renderer/backend/Format.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IFramebuffer.h"
+#include "renderer/backend/IShaderProgram.h"
+#include "renderer/backend/PipelineState.h"
 
-namespace
-{
-
-CShaderProgramPtr GetDummyShader()
-{
-	const char* shaderName;
-	if (g_RenderingOptions.GetPreferGLSL())
-		shaderName = "glsl/dummy";
-	else
-		shaderName = "arb/dummy";
-	return g_Renderer.GetShaderManager().LoadProgram(shaderName, CShaderDefines());
-}
-
-} // anonymous namespace
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <vector>
 
 /**
  * TerrainRenderer keeps track of which phase it is in, to detect
  * when Submit, PrepareForRendering etc. are called in the wrong order.
  */
-enum Phase {
+enum Phase
+{
 	Phase_Submit,
 	Phase_Render
 };
@@ -85,13 +85,28 @@ struct TerrainRendererInternals
 	Phase phase;
 
 	/// Patches that were submitted for this frame
-	std::vector<CPatchRData*> visiblePatches[CRenderer::CULL_MAX];
+	std::vector<CPatchRData*> visiblePatches[CSceneRenderer::CULL_MAX];
 
 	/// Decals that were submitted for this frame
-	std::vector<CDecalRData*> visibleDecals[CRenderer::CULL_MAX];
+	std::vector<CDecalRData*> visibleDecals[CSceneRenderer::CULL_MAX];
 
 	/// Fancy water shader
-	CShaderProgramPtr fancyWaterShader;
+	CShaderTechniquePtr fancyWaterTech;
+
+	CShaderTechniquePtr shaderTechniqueSolid, shaderTechniqueSolidDepthTest;
+
+	Renderer::Backend::IVertexInputLayout* overlayVertexInputLayout = nullptr;
+	Renderer::Backend::IVertexInputLayout* decalsVertexInputLayout = nullptr;
+
+	Renderer::Backend::IVertexInputLayout* baseVertexInputLayout = nullptr;
+	Renderer::Backend::IVertexInputLayout* blendVertexInputLayout = nullptr;
+	Renderer::Backend::IVertexInputLayout* streamVertexInputLayout = nullptr;
+	Renderer::Backend::IVertexInputLayout* streamWithPositionAsTexCoordVertexInputLayout = nullptr;
+	Renderer::Backend::IVertexInputLayout* sideVertexInputLayout = nullptr;
+
+	Renderer::Backend::IVertexInputLayout* waterSurfaceVertexInputLayout = nullptr;
+	Renderer::Backend::IVertexInputLayout* waterSurfaceWithDataVertexInputLayout = nullptr;
+	Renderer::Backend::IVertexInputLayout* waterShoreVertexInputLayout = nullptr;
 
 	CSimulation2* simulation;
 };
@@ -109,6 +124,32 @@ TerrainRenderer::TerrainRenderer()
 TerrainRenderer::~TerrainRenderer()
 {
 	delete m;
+}
+
+void TerrainRenderer::Initialize()
+{
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 2> overlayAttributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			Renderer::Backend::Format::R32G32B32_SFLOAT, 0, sizeof(float) * 3,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV0,
+			Renderer::Backend::Format::R32G32B32_SFLOAT, 0, sizeof(float) * 3,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+	}};
+	m->overlayVertexInputLayout = g_Renderer.GetVertexInputLayout(overlayAttributes);
+
+	m->decalsVertexInputLayout = CDecalRData::GetVertexInputLayout();
+
+	m->baseVertexInputLayout = CPatchRData::GetBaseVertexInputLayout();
+	m->blendVertexInputLayout = CPatchRData::GetBlendVertexInputLayout();
+	m->streamVertexInputLayout = CPatchRData::GetStreamVertexInputLayout(false);
+	m->streamWithPositionAsTexCoordVertexInputLayout =
+		CPatchRData::GetStreamVertexInputLayout(true);
+	m->sideVertexInputLayout = CPatchRData::GetSideVertexInputLayout();
+
+	m->waterSurfaceVertexInputLayout = CPatchRData::GetWaterSurfaceVertexInputLayout(false);
+	m->waterSurfaceWithDataVertexInputLayout = CPatchRData::GetWaterSurfaceVertexInputLayout(true);
+	m->waterShoreVertexInputLayout = CPatchRData::GetWaterShoreVertexInputLayout();
 }
 
 void TerrainRenderer::SetSimulation(CSimulation2* simulation)
@@ -167,7 +208,7 @@ void TerrainRenderer::EndFrame()
 {
 	ENSURE(m->phase == Phase_Render || m->phase == Phase_Submit);
 
-	for (int i = 0; i < CRenderer::CULL_MAX; ++i)
+	for (int i = 0; i < CSceneRenderer::CULL_MAX; ++i)
 	{
 		m->visiblePatches[i].clear();
 		m->visibleDecals[i].clear();
@@ -176,36 +217,32 @@ void TerrainRenderer::EndFrame()
 	m->phase = Phase_Submit;
 }
 
-void TerrainRenderer::RenderTerrainOverlayTexture(int cullGroup, CMatrix3D& textureMatrix, GLuint texture)
+void TerrainRenderer::RenderTerrainOverlayTexture(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	int cullGroup, const CVector2D& textureTransform,
+	Renderer::Backend::ITexture* texture)
 {
-#if CONFIG2_GLES
-#warning TODO: implement TerrainRenderer::RenderTerrainOverlayTexture for GLES
-	UNUSED2(cullGroup);
-	UNUSED2(textureMatrix);
-	UNUSED2(texture);
-#else
 	ENSURE(m->phase == Phase_Render);
 
 	std::vector<CPatchRData*>& visiblePatches = m->visiblePatches[cullGroup];
 
-	glEnable(GL_TEXTURE_2D);
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	glDepthMask(0);
-	glDisable(GL_DEPTH_TEST);
-
 	CShaderTechniquePtr debugOverlayTech =
 		g_Renderer.GetShaderManager().LoadEffect(str_debug_overlay);
-	debugOverlayTech->BeginPass();
-	CShaderProgramPtr debugOverlayShader = debugOverlayTech->GetShader();
+	deviceCommandContext->SetGraphicsPipelineState(
+		debugOverlayTech->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
+	Renderer::Backend::IShaderProgram* debugOverlayShader = debugOverlayTech->GetShader();
 
-	debugOverlayShader->Bind();
-	debugOverlayShader->BindTexture(str_baseTex, texture);
-	debugOverlayShader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-	debugOverlayShader->Uniform(str_textureTransform, textureMatrix);
-	CPatchRData::RenderStreams(visiblePatches, debugOverlayShader, STREAM_POS | STREAM_POSTOUV0);
-
-	glEnable(GL_DEPTH_TEST);
+	deviceCommandContext->SetTexture(
+		debugOverlayShader->GetBindingSlot(str_baseTex), texture);
+	const CMatrix3D transform =
+		g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		debugOverlayShader->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		debugOverlayShader->GetBindingSlot(str_textureTransform), textureTransform.AsFloatArray());
+	CPatchRData::RenderStreams(
+		deviceCommandContext, m->streamWithPositionAsTexCoordVertexInputLayout, visiblePatches);
 
 	// To make the overlay visible over water, render an additional map-sized
 	// water-height patch.
@@ -215,28 +252,26 @@ void TerrainRenderer::RenderTerrainOverlayTexture(int cullGroup, CMatrix3D& text
 	if (!waterBounds.IsEmpty())
 	{
 		// Add a delta to avoid z-fighting.
-		const float height = g_Renderer.GetWaterManager()->m_WaterHeight + 0.05f;
-		const float waterPos[] = {
+		const float height = g_Renderer.GetSceneRenderer().GetWaterManager().m_WaterHeight + 0.05f;
+		const float waterPos[] =
+		{
 			waterBounds[0].X, height, waterBounds[0].Z,
 			waterBounds[1].X, height, waterBounds[0].Z,
-			waterBounds[0].X, height, waterBounds[1].Z,
-			waterBounds[1].X, height, waterBounds[1].Z
+			waterBounds[1].X, height, waterBounds[1].Z,
+			waterBounds[0].X, height, waterBounds[0].Z,
+			waterBounds[1].X, height, waterBounds[1].Z,
+			waterBounds[0].X, height, waterBounds[1].Z
 		};
 
-		const GLsizei stride = sizeof(float) * 3;
-		debugOverlayShader->VertexPointer(3, GL_FLOAT, stride, waterPos);
-		debugOverlayShader->TexCoordPointer(GL_TEXTURE0, 3, GL_FLOAT, stride, waterPos);
-		debugOverlayShader->AssertPointersBound();
+		deviceCommandContext->SetVertexInputLayout(m->overlayVertexInputLayout);
 
-		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+		deviceCommandContext->SetVertexBufferData(
+			0, waterPos, std::size(waterPos) * sizeof(waterPos[0]));
+
+		deviceCommandContext->Draw(0, 6);
 	}
 
-	debugOverlayShader->Unbind();
-	debugOverlayTech->EndPass();
-
-	glDepthMask(1);
-	glDisable(GL_BLEND);
-#endif
+	deviceCommandContext->EndPass();
 }
 
 
@@ -245,29 +280,37 @@ void TerrainRenderer::RenderTerrainOverlayTexture(int cullGroup, CMatrix3D& text
 /**
  * Set up all the uniforms for a shader pass.
  */
-void TerrainRenderer::PrepareShader(const CShaderProgramPtr& shader, ShadowMap* shadow)
+void TerrainRenderer::PrepareShader(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IShaderProgram* shader, ShadowMap* shadow)
 {
-	shader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-	shader->Uniform(str_cameraPos, g_Renderer.GetViewCamera().GetOrientation().GetTranslation());
+	CSceneRenderer& sceneRenderer = g_Renderer.GetSceneRenderer();
 
-	const CLightEnv& lightEnv = g_Renderer.GetLightEnv();
+	const CMatrix3D transform = sceneRenderer.GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_cameraPos),
+		sceneRenderer.GetViewCamera().GetOrientation().GetTranslation().AsFloatArray());
+
+	const CLightEnv& lightEnv = sceneRenderer.GetLightEnv();
 
 	if (shadow)
-		shadow->BindTo(shader);
+		shadow->BindTo(deviceCommandContext, shader);
 
-	CLOSTexture& los = g_Renderer.GetScene().GetLOSTexture();
-	shader->BindTexture(str_losTex, los.GetTextureSmooth());
-	shader->Uniform(str_losTransform, los.GetTextureMatrix()[0], los.GetTextureMatrix()[12], 0.f, 0.f);
+	CLOSTexture& los = sceneRenderer.GetScene().GetLOSTexture();
+	deviceCommandContext->SetTexture(
+		shader->GetBindingSlot(str_losTex), los.GetTextureSmooth());
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_losTransform),
+		los.GetTextureMatrix()[0], los.GetTextureMatrix()[12]);
 
-	shader->Uniform(str_ambient, lightEnv.m_AmbientColor);
-	shader->Uniform(str_sunColor, lightEnv.m_SunColor);
-	shader->Uniform(str_sunDir, lightEnv.GetSunDir());
-
-	shader->Uniform(str_fogColor, lightEnv.m_FogColor);
-	shader->Uniform(str_fogParams, lightEnv.m_FogFactor, lightEnv.m_FogMax, 0.f, 0.f);
+	lightEnv.Bind(deviceCommandContext, shader);
 }
 
-void TerrainRenderer::RenderTerrainShader(const CShaderDefines& context, int cullGroup, ShadowMap* shadow)
+void TerrainRenderer::RenderTerrainShader(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	const CShaderDefines& context, int cullGroup, ShadowMap* shadow)
 {
 	ENSURE(m->phase == Phase_Render);
 
@@ -276,41 +319,50 @@ void TerrainRenderer::RenderTerrainShader(const CShaderDefines& context, int cul
 	if (visiblePatches.empty() && visibleDecals.empty())
 		return;
 
+	if (!m->shaderTechniqueSolid)
+	{
+		m->shaderTechniqueSolid = g_Renderer.GetShaderManager().LoadEffect(
+			str_solid, {},
+			[](Renderer::Backend::SGraphicsPipelineStateDesc& pipelineStateDesc)
+			{
+				pipelineStateDesc.rasterizationState.cullMode = Renderer::Backend::CullMode::NONE;
+			});
+	}
+
 	// render the solid black sides of the map first
-	CShaderTechniquePtr techSolid = g_Renderer.GetShaderManager().LoadEffect(str_solid);
-	techSolid->BeginPass();
-	CShaderProgramPtr shaderSolid = techSolid->GetShader();
-	shaderSolid->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-	shaderSolid->Uniform(str_color, 0.0f, 0.0f, 0.0f, 1.0f);
+	deviceCommandContext->SetGraphicsPipelineState(
+		m->shaderTechniqueSolid->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
 
-	CPatchRData::RenderSides(visiblePatches, shaderSolid);
+	Renderer::Backend::IShaderProgram* shaderSolid = m->shaderTechniqueSolid->GetShader();
+	const CMatrix3D transform =
+		g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		shaderSolid->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		shaderSolid->GetBindingSlot(str_color), 0.0f, 0.0f, 0.0f, 1.0f);
 
-	techSolid->EndPass();
+	CPatchRData::RenderSides(
+		deviceCommandContext, m->sideVertexInputLayout, visiblePatches);
 
-	CPatchRData::RenderBases(visiblePatches, context, shadow);
+	deviceCommandContext->EndPass();
 
-	// no need to write to the depth buffer a second time
-	glDepthMask(0);
+	CPatchRData::RenderBases(
+		deviceCommandContext, m->baseVertexInputLayout, visiblePatches, context, shadow);
 
 	// render blend passes for each patch
-	CPatchRData::RenderBlends(visiblePatches, context, shadow);
+	CPatchRData::RenderBlends(
+		deviceCommandContext, m->blendVertexInputLayout, visiblePatches, context, shadow);
 
-	CDecalRData::RenderDecals(visibleDecals, context, shadow);
-
-	// restore OpenGL state
-	g_Renderer.BindTexture(1, 0);
-	g_Renderer.BindTexture(2, 0);
-	g_Renderer.BindTexture(3, 0);
-
-	glDepthMask(1);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	glDisable(GL_BLEND);
+	CDecalRData::RenderDecals(
+		deviceCommandContext, m->decalsVertexInputLayout, visibleDecals, context, shadow);
 }
-
 
 ///////////////////////////////////////////////////////////////////
 // Render un-textured patches as polygons
-void TerrainRenderer::RenderPatches(int cullGroup, const CColor& color)
+void TerrainRenderer::RenderPatches(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	int cullGroup, const CShaderDefines& defines, const CColor& color)
 {
 	ENSURE(m->phase == Phase_Render);
 
@@ -318,30 +370,41 @@ void TerrainRenderer::RenderPatches(int cullGroup, const CColor& color)
 	if (visiblePatches.empty())
 		return;
 
-#if CONFIG2_GLES
-#warning TODO: implement TerrainRenderer::RenderPatches for GLES
-#else
-	CShaderProgramPtr dummyShader = GetDummyShader();
-	dummyShader->Bind();
-	dummyShader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-	dummyShader->Uniform(str_color, color);
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render terrain patches");
 
-	CPatchRData::RenderStreams(visiblePatches, dummyShader, STREAM_POS);
+	CShaderTechniquePtr solidTech = g_Renderer.GetShaderManager().LoadEffect(str_terrain_solid, defines);
+	deviceCommandContext->SetGraphicsPipelineState(
+		solidTech->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
 
-	dummyShader->Unbind();
-#endif
+	Renderer::Backend::IShaderProgram* solidShader = solidTech->GetShader();
+
+	const CMatrix3D transform =
+		g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		solidShader->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		solidShader->GetBindingSlot(str_color), color.AsFloatArray());
+
+	CPatchRData::RenderStreams(
+		deviceCommandContext, m->streamVertexInputLayout, visiblePatches);
+	deviceCommandContext->EndPass();
 }
 
 
 ///////////////////////////////////////////////////////////////////
 // Render outlines of submitted patches as lines
-void TerrainRenderer::RenderOutlines(int cullGroup)
+void TerrainRenderer::RenderOutlines(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	int cullGroup)
 {
 	ENSURE(m->phase == Phase_Render);
 
 	std::vector<CPatchRData*>& visiblePatches = m->visiblePatches[cullGroup];
 	if (visiblePatches.empty())
 		return;
+
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render terrain outlines");
 
 	for (size_t i = 0; i < visiblePatches.size(); ++i)
 		visiblePatches[i]->RenderOutline();
@@ -364,47 +427,50 @@ CBoundingBoxAligned TerrainRenderer::ScissorWater(int cullGroup, const CCamera& 
 		if (!waterBoundsInViewPort.IsEmpty())
 			scissor += waterBoundsInViewPort;
 	}
+	if (scissor.IsEmpty())
+		return scissor;
 	return CBoundingBoxAligned(
 		CVector3D(Clamp(scissor[0].X, -1.0f, 1.0f), Clamp(scissor[0].Y, -1.0f, 1.0f), -1.0f),
 		CVector3D(Clamp(scissor[1].X, -1.0f, 1.0f), Clamp(scissor[1].Y, -1.0f, 1.0f), 1.0f));
 }
 
 // Render fancy water
-bool TerrainRenderer::RenderFancyWater(const CShaderDefines& context, int cullGroup, ShadowMap* shadow)
+bool TerrainRenderer::RenderFancyWater(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	const CShaderDefines& context, int cullGroup, ShadowMap* shadow)
 {
-	PROFILE3_GPU("fancy water");
+	PROFILE3("fancy water");
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render fancy water");
 
-	WaterManager* WaterMgr = g_Renderer.GetWaterManager();
+	CSceneRenderer& sceneRenderer = g_Renderer.GetSceneRenderer();
+
+	WaterManager& waterManager = sceneRenderer.GetWaterManager();
 	CShaderDefines defines = context;
 
 	// If we're using fancy water, make sure its shader is loaded
-	if (!m->fancyWaterShader || WaterMgr->m_NeedsReloading)
+	if (!m->fancyWaterTech || waterManager.m_NeedsReloading)
 	{
-		if (WaterMgr->m_WaterRealDepth)
+		if (waterManager.m_WaterRealDepth)
 			defines.Add(str_USE_REAL_DEPTH, str_1);
-		if (WaterMgr->m_WaterFancyEffects)
+		if (waterManager.m_WaterFancyEffects)
 			defines.Add(str_USE_FANCY_EFFECTS, str_1);
-		if (WaterMgr->m_WaterRefraction)
+		if (waterManager.m_WaterRefraction)
 			defines.Add(str_USE_REFRACTION, str_1);
-		if (WaterMgr->m_WaterReflection)
+		if (waterManager.m_WaterReflection)
 			defines.Add(str_USE_REFLECTION, str_1);
 
-		// haven't updated the ARB shader yet so I'll always load the GLSL
-		/*if (!g_RenderingOptions.GetPreferGLSL() && !superFancy)
-			m->fancyWaterShader = g_Renderer.GetShaderManager().LoadProgram("arb/water_high", defines);
-		else*/
-			m->fancyWaterShader = g_Renderer.GetShaderManager().LoadProgram("glsl/water_high", defines);
+		m->fancyWaterTech = g_Renderer.GetShaderManager().LoadEffect(str_water_high, defines);
 
-		if (!m->fancyWaterShader)
+		if (!m->fancyWaterTech)
 		{
-			LOGERROR("Failed to load water shader. Falling back to fixed pipeline water.\n");
-			WaterMgr->m_RenderWater = false;
+			LOGERROR("Failed to load water shader. Falling back to a simple water.\n");
+			waterManager.m_RenderWater = false;
 			return false;
 		}
-		WaterMgr->m_NeedsReloading = false;
+		waterManager.m_NeedsReloading = false;
 	}
 
-	CLOSTexture& losTexture = g_Renderer.GetScene().GetLOSTexture();
+	CLOSTexture& losTexture = sceneRenderer.GetScene().GetLOSTexture();
 
 	// Calculating the advanced informations about Foam and all if the quality calls for it.
 	/*if (WaterMgr->m_NeedInfoUpdate && (WaterMgr->m_WaterFoam || WaterMgr->m_WaterCoastalWaves))
@@ -413,212 +479,295 @@ bool TerrainRenderer::RenderFancyWater(const CShaderDefines& context, int cullGr
 		WaterMgr->CreateSuperfancyInfo();
 	}*/
 
-	double time = WaterMgr->m_WaterTexTimer;
-	double period = 8;
-	int curTex = (int)(time*60/period) % 60;
-	int nexTex = (curTex + 1) % 60;
+	const double time = waterManager.m_WaterTexTimer;
+	const float repeatPeriod = waterManager.m_RepeatPeriod;
 
-	float repeatPeriod = WaterMgr->m_RepeatPeriod;
+	deviceCommandContext->SetGraphicsPipelineState(
+		m->fancyWaterTech->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
+	Renderer::Backend::IShaderProgram* fancyWaterShader = m->fancyWaterTech->GetShader();
 
-	// Render normals and foam to a framebuffer if we're in fancy effects
-	if (WaterMgr->m_WaterFancyEffects)
+	const CCamera& camera = g_Renderer.GetSceneRenderer().GetViewCamera();
+
+	const double period = 8.0;
+	// TODO: move uploading to a prepare function during loading.
+	const CTexturePtr& currentNormalTexture = waterManager.m_NormalMap[waterManager.GetCurrentTextureIndex(period)];
+	const CTexturePtr& nextNormalTexture = waterManager.m_NormalMap[waterManager.GetNextTextureIndex(period)];
+
+	currentNormalTexture->UploadBackendTextureIfNeeded(deviceCommandContext);
+	nextNormalTexture->UploadBackendTextureIfNeeded(deviceCommandContext);
+
+	deviceCommandContext->SetTexture(
+		fancyWaterShader->GetBindingSlot(str_normalMap),
+		currentNormalTexture->GetBackendTexture());
+	deviceCommandContext->SetTexture(
+		fancyWaterShader->GetBindingSlot(str_normalMap2),
+		nextNormalTexture->GetBackendTexture());
+
+	if (waterManager.m_WaterFancyEffects)
 	{
-		// Save the post-processing framebuffer.
-		GLint fbo;
-		glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &fbo);
-
-		pglBindFramebufferEXT(GL_FRAMEBUFFER_EXT, WaterMgr->m_FancyEffectsFBO);
-
-		glDisable(GL_BLEND);
-		glEnable(GL_DEPTH_TEST);
-		glDepthFunc(GL_LEQUAL);
-
-		glDisable(GL_CULL_FACE);
-		// Overwrite waves that would be behind the ground.
-		CShaderTechniquePtr dummyTech = g_Renderer.GetShaderManager().LoadEffect(str_solid);
-		dummyTech->BeginPass();
-		CShaderProgramPtr dummyShader = dummyTech->GetShader();
-
-		dummyShader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-		dummyShader->Uniform(str_color, 0.0f, 0.0f, 0.0f, 0.0f);
-		std::vector<CPatchRData*>& visiblePatches = m->visiblePatches[cullGroup];
-		for (size_t i = 0; i < visiblePatches.size(); ++i)
-		{
-			CPatchRData* data = visiblePatches[i];
-			data->RenderWater(dummyShader, true, true);
-		}
-		dummyTech->EndPass();
-
-		glEnable(GL_CULL_FACE);
-		pglBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fbo);
-	}
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	glEnable(GL_DEPTH_TEST);
-	glDepthFunc(GL_LEQUAL);
-
-	m->fancyWaterShader->Bind();
-
-	const CCamera& camera = g_Renderer.GetViewCamera();
-
-	m->fancyWaterShader->BindTexture(str_normalMap, WaterMgr->m_NormalMap[curTex]);
-	m->fancyWaterShader->BindTexture(str_normalMap2, WaterMgr->m_NormalMap[nexTex]);
-
-	if (WaterMgr->m_WaterFancyEffects)
-	{
-		m->fancyWaterShader->BindTexture(str_waterEffectsTex, WaterMgr->m_FancyTexture);
+		deviceCommandContext->SetTexture(
+			fancyWaterShader->GetBindingSlot(str_waterEffectsTex),
+			waterManager.m_FancyTexture.get());
 	}
 
-	if (WaterMgr->m_WaterRefraction && WaterMgr->m_WaterRealDepth)
+	if (waterManager.m_WaterRefraction && waterManager.m_WaterRealDepth)
 	{
-		m->fancyWaterShader->BindTexture(str_depthTex, WaterMgr->m_RefrFboDepthTexture);
-		m->fancyWaterShader->Uniform(str_projInvTransform, WaterMgr->m_RefractionProjInvMatrix);
-		m->fancyWaterShader->Uniform(str_viewInvTransform, WaterMgr->m_RefractionViewInvMatrix);
+		deviceCommandContext->SetTexture(
+			fancyWaterShader->GetBindingSlot(str_depthTex),
+			waterManager.m_RefrFboDepthTexture.get());
+		deviceCommandContext->SetUniform(
+			fancyWaterShader->GetBindingSlot(str_projInvTransform),
+			waterManager.m_RefractionProjInvMatrix.AsFloatArray());
+		deviceCommandContext->SetUniform(
+			fancyWaterShader->GetBindingSlot(str_viewInvTransform),
+			waterManager.m_RefractionViewInvMatrix.AsFloatArray());
 	}
 
-	if (WaterMgr->m_WaterRefraction)
-		m->fancyWaterShader->BindTexture(str_refractionMap, WaterMgr->m_RefractionTexture);
-	if (WaterMgr->m_WaterReflection)
-		m->fancyWaterShader->BindTexture(str_reflectionMap, WaterMgr->m_ReflectionTexture);
-	m->fancyWaterShader->BindTexture(str_losTex, losTexture.GetTextureSmooth());
+	if (waterManager.m_WaterRefraction)
+	{
+		deviceCommandContext->SetTexture(
+			fancyWaterShader->GetBindingSlot(str_refractionMap),
+			waterManager.m_RefractionTexture.get());
+	}
+	if (waterManager.m_WaterReflection)
+	{
+		deviceCommandContext->SetTexture(
+			fancyWaterShader->GetBindingSlot(str_reflectionMap),
+			waterManager.m_ReflectionTexture.get());
+	}
+	deviceCommandContext->SetTexture(
+		fancyWaterShader->GetBindingSlot(str_losTex), losTexture.GetTextureSmooth());
 
-	const CLightEnv& lightEnv = g_Renderer.GetLightEnv();
+	const CLightEnv& lightEnv = sceneRenderer.GetLightEnv();
 
-	m->fancyWaterShader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
+	const CMatrix3D transform = sceneRenderer.GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_transform), transform.AsFloatArray());
 
-	m->fancyWaterShader->BindTexture(str_skyCube, g_Renderer.GetSkyManager()->GetSkyCube());
+	deviceCommandContext->SetTexture(
+		fancyWaterShader->GetBindingSlot(str_skyCube),
+		sceneRenderer.GetSkyManager().GetSkyCube());
 	// TODO: check that this rotates in the right direction.
 	CMatrix3D skyBoxRotation;
 	skyBoxRotation.SetIdentity();
 	skyBoxRotation.RotateY(M_PI + lightEnv.GetRotation());
-	m->fancyWaterShader->Uniform(str_skyBoxRot, skyBoxRotation);
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_skyBoxRot),
+		skyBoxRotation.AsFloatArray());
 
-	if (WaterMgr->m_WaterRefraction)
-		m->fancyWaterShader->Uniform(str_refractionMatrix, WaterMgr->m_RefractionMatrix);
-	if (WaterMgr->m_WaterReflection)
-		m->fancyWaterShader->Uniform(str_reflectionMatrix, WaterMgr->m_ReflectionMatrix);
-
-	m->fancyWaterShader->Uniform(str_ambient, lightEnv.m_AmbientColor);
-	m->fancyWaterShader->Uniform(str_sunDir, lightEnv.GetSunDir());
-	m->fancyWaterShader->Uniform(str_sunColor, lightEnv.m_SunColor);
-	m->fancyWaterShader->Uniform(str_color, WaterMgr->m_WaterColor);
-	m->fancyWaterShader->Uniform(str_tint, WaterMgr->m_WaterTint);
-	m->fancyWaterShader->Uniform(str_waviness, WaterMgr->m_Waviness);
-	m->fancyWaterShader->Uniform(str_murkiness, WaterMgr->m_Murkiness);
-	m->fancyWaterShader->Uniform(str_windAngle, WaterMgr->m_WindAngle);
-	m->fancyWaterShader->Uniform(str_repeatScale, 1.0f / repeatPeriod);
-	m->fancyWaterShader->Uniform(str_losTransform, losTexture.GetTextureMatrix()[0], losTexture.GetTextureMatrix()[12], 0.f, 0.f);
-
-	m->fancyWaterShader->Uniform(str_cameraPos, camera.GetOrientation().GetTranslation());
-
-	m->fancyWaterShader->Uniform(str_fogColor, lightEnv.m_FogColor);
-	m->fancyWaterShader->Uniform(str_fogParams, lightEnv.m_FogFactor, lightEnv.m_FogMax, 0.f, 0.f);
-	m->fancyWaterShader->Uniform(str_time, (float)time);
-	m->fancyWaterShader->Uniform(str_screenSize, (float)g_Renderer.GetWidth(), (float)g_Renderer.GetHeight(), 0.0f, 0.0f);
-
-	if (WaterMgr->m_WaterType == L"clap")
+	if (waterManager.m_WaterRefraction)
 	{
-		m->fancyWaterShader->Uniform(str_waveParams1, 30.0f,1.5f,20.0f,0.03f);
-		m->fancyWaterShader->Uniform(str_waveParams2, 0.5f,0.0f,0.0f,0.0f);
+		deviceCommandContext->SetUniform(
+			fancyWaterShader->GetBindingSlot(str_refractionMatrix),
+			waterManager.m_RefractionMatrix.AsFloatArray());
 	}
-	else if (WaterMgr->m_WaterType == L"lake")
+	if (waterManager.m_WaterReflection)
 	{
-		m->fancyWaterShader->Uniform(str_waveParams1, 8.5f,1.5f,15.0f,0.03f);
-		m->fancyWaterShader->Uniform(str_waveParams2, 0.2f,0.0f,0.0f,0.07f);
+		deviceCommandContext->SetUniform(
+			fancyWaterShader->GetBindingSlot(str_reflectionMatrix),
+			waterManager.m_ReflectionMatrix.AsFloatArray());
+	}
+
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_color), waterManager.m_WaterColor.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_tint), waterManager.m_WaterTint.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_waviness), waterManager.m_Waviness);
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_murkiness), waterManager.m_Murkiness);
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_windAngle), waterManager.m_WindAngle);
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_repeatScale), 1.0f / repeatPeriod);
+
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_losTransform),
+		losTexture.GetTextureMatrix()[0], losTexture.GetTextureMatrix()[12]);
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_cameraPos),
+		camera.GetOrientation().GetTranslation().AsFloatArray());
+
+	lightEnv.Bind(deviceCommandContext, fancyWaterShader);
+
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_time), static_cast<float>(time));
+	const float scale{g_Renderer.GetPostprocManager().IsEnabled()
+		? g_Renderer.GetPostprocManager().GetScale() : 1.0f};
+	deviceCommandContext->SetUniform(
+		fancyWaterShader->GetBindingSlot(str_screenSize),
+		g_Renderer.GetWidth() * scale, g_Renderer.GetHeight() * scale);
+
+	if (waterManager.m_WaterType == L"clap")
+	{
+		deviceCommandContext->SetUniform(
+			fancyWaterShader->GetBindingSlot(str_waveParams1),
+			30.0f, 1.5f, 20.0f, 0.03f);
+		deviceCommandContext->SetUniform(
+			fancyWaterShader->GetBindingSlot(str_waveParams2),
+			0.5f, 0.0f, 0.0f, 0.0f);
+	}
+	else if (waterManager.m_WaterType == L"lake")
+	{
+		deviceCommandContext->SetUniform(
+			fancyWaterShader->GetBindingSlot(str_waveParams1),
+			8.5f, 1.5f, 15.0f, 0.03f);
+		deviceCommandContext->SetUniform(
+			fancyWaterShader->GetBindingSlot(str_waveParams2),
+			0.2f, 0.0f, 0.0f, 0.07f);
 	}
 	else
 	{
-		m->fancyWaterShader->Uniform(str_waveParams1, 15.0f,0.8f,10.0f,0.1f);
-		m->fancyWaterShader->Uniform(str_waveParams2, 0.3f,0.0f,0.1f,0.3f);
+		deviceCommandContext->SetUniform(
+			fancyWaterShader->GetBindingSlot(str_waveParams1),
+			15.0f, 0.8f, 10.0f, 0.1f);
+		deviceCommandContext->SetUniform(
+			fancyWaterShader->GetBindingSlot(str_waveParams2),
+			0.3f, 0.0f, 0.1f, 0.3f);
 	}
 
 	if (shadow)
-		shadow->BindTo(m->fancyWaterShader);
+		shadow->BindTo(deviceCommandContext, fancyWaterShader);
 
-	std::vector<CPatchRData*>& visiblePatches = m->visiblePatches[cullGroup];
-	for (size_t i = 0; i < visiblePatches.size(); ++i)
+	for (CPatchRData* data : m->visiblePatches[cullGroup])
 	{
-		CPatchRData* data = visiblePatches[i];
-		data->RenderWater(m->fancyWaterShader);
+		data->RenderWaterSurface(
+			deviceCommandContext, m->waterSurfaceWithDataVertexInputLayout);
+		if (waterManager.m_WaterFancyEffects)
+			data->RenderWaterShore(deviceCommandContext, m->waterShoreVertexInputLayout);
 	}
-	m->fancyWaterShader->Unbind();
-
-	glDepthFunc(GL_LEQUAL);
-	glDisable(GL_BLEND);
+	deviceCommandContext->EndPass();
 
 	return true;
 }
 
-void TerrainRenderer::RenderSimpleWater(int cullGroup)
+void TerrainRenderer::RenderSimpleWater(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	int cullGroup)
 {
-#if CONFIG2_GLES
-	UNUSED2(cullGroup);
-#else
-	PROFILE3_GPU("simple water");
+	PROFILE3("simple water");
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render Simple Water");
 
-	WaterManager* WaterMgr = g_Renderer.GetWaterManager();
-	CLOSTexture& losTexture = g_Game->GetView()->GetLOSTexture();
+	const WaterManager& waterManager = g_Renderer.GetSceneRenderer().GetWaterManager();
+	CLOSTexture& losTexture = g_Renderer.GetSceneRenderer().GetScene().GetLOSTexture();
 
-	glEnable(GL_DEPTH_TEST);
-	glDepthFunc(GL_LEQUAL);
+	const double time = waterManager.m_WaterTexTimer;
 
-	double time = WaterMgr->m_WaterTexTimer;
-	double period = 1.6f;
-	int curTex = (int)(time*60/period) % 60;
+	CShaderDefines context;
+	if (g_Renderer.GetSceneRenderer().GetWaterRenderMode() == WIREFRAME)
+		context.Add(str_MODE_WIREFRAME, str_1);
 
 	CShaderTechniquePtr waterSimpleTech =
-		g_Renderer.GetShaderManager().LoadEffect(str_water_simple);
-	waterSimpleTech->BeginPass();
-	CShaderProgramPtr waterSimpleShader = waterSimpleTech->GetShader();
+		g_Renderer.GetShaderManager().LoadEffect(str_water_simple, context);
+	deviceCommandContext->SetGraphicsPipelineState(
+		waterSimpleTech->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
+	Renderer::Backend::IShaderProgram* waterSimpleShader = waterSimpleTech->GetShader();
 
-	waterSimpleShader->Bind();
-	waterSimpleShader->BindTexture(str_baseTex, WaterMgr->m_WaterTexture[curTex]);
-	waterSimpleShader->BindTexture(str_losTex, losTexture.GetTextureSmooth());
-	waterSimpleShader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-	waterSimpleShader->Uniform(str_losTransform, losTexture.GetTextureMatrix()[0], losTexture.GetTextureMatrix()[12], 0.f, 0.f);
-	waterSimpleShader->Uniform(str_time, static_cast<float>(time));
-	waterSimpleShader->Uniform(str_color, WaterMgr->m_WaterColor);
+	const CTexturePtr& waterTexture = waterManager.m_WaterTexture[waterManager.GetCurrentTextureIndex(1.6)];
+	waterTexture->UploadBackendTextureIfNeeded(deviceCommandContext);
 
-	std::vector<CPatchRData*>& visiblePatches = m->visiblePatches[cullGroup];
-	for (size_t i = 0; i < visiblePatches.size(); ++i)
+	deviceCommandContext->SetTexture(
+		waterSimpleShader->GetBindingSlot(str_baseTex), waterTexture->GetBackendTexture());
+	deviceCommandContext->SetTexture(
+		waterSimpleShader->GetBindingSlot(str_losTex), losTexture.GetTextureSmooth());
+
+	const CMatrix3D transform =
+		g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		waterSimpleShader->GetBindingSlot(str_transform), transform.AsFloatArray());
+
+	deviceCommandContext->SetUniform(
+		waterSimpleShader->GetBindingSlot(str_losTransform),
+		losTexture.GetTextureMatrix()[0], losTexture.GetTextureMatrix()[12]);
+	deviceCommandContext->SetUniform(
+		waterSimpleShader->GetBindingSlot(str_time), static_cast<float>(time));
+	deviceCommandContext->SetUniform(
+		waterSimpleShader->GetBindingSlot(str_color), waterManager.m_WaterColor.AsFloatArray());
+
+	for (CPatchRData* data : m->visiblePatches[cullGroup])
 	{
-		CPatchRData* data = visiblePatches[i];
-		data->RenderWater(waterSimpleShader, false, true);
+		data->RenderWaterSurface(
+			deviceCommandContext, m->waterSurfaceVertexInputLayout);
 	}
 
-	waterSimpleShader->Unbind();
-	g_Renderer.BindTexture(1, 0);
-
-	pglActiveTextureARB(GL_TEXTURE0_ARB);
-	glDisable(GL_TEXTURE_2D);
-
-	waterSimpleTech->EndPass();
-#endif
+	deviceCommandContext->EndPass();
 }
 
 ///////////////////////////////////////////////////////////////////
 // Render water that is part of the terrain
-void TerrainRenderer::RenderWater(const CShaderDefines& context, int cullGroup, ShadowMap* shadow)
+void TerrainRenderer::RenderWater(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	const CShaderDefines& context, int cullGroup, ShadowMap* shadow)
 {
-	WaterManager* WaterMgr = g_Renderer.GetWaterManager();
+	const WaterManager& waterManager = g_Renderer.GetSceneRenderer().GetWaterManager();
 
-	WaterMgr->UpdateQuality();
-
-	if (!WaterMgr->WillRenderFancyWater())
-		RenderSimpleWater(cullGroup);
+	if (!waterManager.WillRenderFancyWater())
+		RenderSimpleWater(deviceCommandContext, cullGroup);
 	else
-		RenderFancyWater(context, cullGroup, shadow);
+		RenderFancyWater(deviceCommandContext, context, cullGroup, shadow);
 }
 
-void TerrainRenderer::RenderPriorities(int cullGroup)
+void TerrainRenderer::RenderWaterFoamOccluders(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	int cullGroup)
+{
+	CSceneRenderer& sceneRenderer = g_Renderer.GetSceneRenderer();
+	const WaterManager& waterManager = sceneRenderer.GetWaterManager();
+	if (!waterManager.WillRenderFancyWater())
+		return;
+
+	if (!m->shaderTechniqueSolidDepthTest)
+	{
+		m->shaderTechniqueSolidDepthTest = g_Renderer.GetShaderManager().LoadEffect(
+			str_solid, {},
+			[](Renderer::Backend::SGraphicsPipelineStateDesc& pipelineStateDesc)
+			{
+				pipelineStateDesc.depthStencilState.depthTestEnabled = true;
+				pipelineStateDesc.rasterizationState.cullMode = Renderer::Backend::CullMode::NONE;
+			});
+	}
+
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render water foam occluders");
+
+	Renderer::Backend::IFramebuffer* framebuffer =
+		waterManager.m_FancyEffectsOccludersFramebuffer.get();
+	deviceCommandContext->BeginFramebufferPass(framebuffer);
+	Renderer::Backend::IDeviceCommandContext::Rect viewportRect{};
+	viewportRect.width = framebuffer->GetWidth();
+	viewportRect.height = framebuffer->GetHeight();
+	deviceCommandContext->SetViewports(1, &viewportRect);
+
+	// Overwrite waves that would be behind the ground.
+	deviceCommandContext->SetGraphicsPipelineState(
+		m->shaderTechniqueSolidDepthTest->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
+
+	Renderer::Backend::IShaderProgram* dummyShader = m->shaderTechniqueSolidDepthTest->GetShader();
+
+	const CMatrix3D transform = sceneRenderer.GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		dummyShader->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		dummyShader->GetBindingSlot(str_color), 0.0f, 0.0f, 0.0f, 0.0f);
+
+	for (CPatchRData* data : m->visiblePatches[cullGroup])
+		data->RenderWaterShore(deviceCommandContext, m->waterShoreVertexInputLayout);
+
+	deviceCommandContext->EndPass();
+
+	deviceCommandContext->EndFramebufferPass();
+}
+
+void TerrainRenderer::RenderPriorities(CCanvas2D& canvas, int cullGroup)
 {
 	PROFILE("priorities");
 
 	ENSURE(m->phase == Phase_Render);
 
-	CCanvas2D canvas;
 	CTextRenderer textRenderer;
-	textRenderer.SetCurrentFont(CStrIntern("mono-stroke-10"));
+	textRenderer.SetCurrentFont(CStrIntern{"mono-stroke-10"}, CStrIntern{});
 	textRenderer.SetCurrentColor(CColor(1.0f, 1.0f, 0.0f, 1.0f));
 
 	std::vector<CPatchRData*>& visiblePatches = m->visiblePatches[cullGroup];

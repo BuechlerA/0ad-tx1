@@ -11,11 +11,15 @@
       </animations>
       <mesh>structural/hele_ship_pentekonter.dae</mesh>
       <props>
-        <prop actor="props/units/weapons/arrow_front.xml" attachpoint="projectile"/>
+        <prop actor="props/units/weapons/bolt_tower.xml" attachpoint="projectile"/>
         <prop actor="props/structures/hellenes/pentekonter_mainsail.xml" attachpoint="sail"/>
       </props>
-      <textures><texture file="structural/hele_pentekonter.png" name="baseTex"/></textures>
+      <textures>
+        <texture file="structural/hele_pentekonter.png" name="baseTex"/>
+        <texture name="specTex" file="null_white.dds"/>
+        <texture file="default_norm.png" name="normTex"/>
+      </textures>
     </variant>
   </group>
-  <material>playercolor_spec.xml</material>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,17 +18,31 @@
 #ifndef INCLUDED_GUIMANAGER
 #define INCLUDED_GUIMANAGER
 
-#include "lib/file/vfs/vfs_path.h"
+#include "lib/code_annotation.h"
 #include "lib/input.h"
+#include "lib/path.h"
+#include "lib/status.h"
 #include "ps/CStr.h"
 #include "ps/TemplateLoader.h"
+#include "scriptinterface/ScriptInterface.h"
 #include "scriptinterface/StructuredClone.h"
 
+#include <cstddef>
 #include <deque>
+#include <js/TypeDecls.h>
+#include <memory>
+#include <optional>
 #include <string>
 #include <unordered_set>
 
+class CCanvas2D;
 class CGUI;
+class CParamNode;
+class ScriptContext;
+namespace JS { class HandleValueArray; }
+namespace JS { class Value; }
+namespace PS { template <typename T, size_t N> class StaticVector; }
+struct SDL_Event_;
 
 /**
  * External interface to the GUI system.
@@ -43,14 +57,14 @@ class CGUIManager
 {
 	NONCOPYABLE(CGUIManager);
 public:
-	CGUIManager();
+	CGUIManager(ScriptContext& scriptContext, ScriptInterface& scriptInterface);
 	~CGUIManager();
 
-	std::shared_ptr<ScriptInterface> GetScriptInterface()
+	ScriptInterface& GetScriptInterface()
 	{
 		return m_ScriptInterface;
 	}
-	std::shared_ptr<ScriptContext> GetContext() { return m_ScriptContext; }
+	ScriptContext& GetContext() { return m_ScriptContext; }
 	std::shared_ptr<CGUI> GetActiveGUI() { return top(); }
 
 	/**
@@ -67,15 +81,9 @@ public:
 	 * Load a new GUI page and make it active. All current pages will be retained,
 	 * and will still be drawn and receive tick events, but will not receive
 	 * user inputs.
-	 * If given, the callbackHandler function will be executed once this page is closed.
+	 * The returned promise will be fulfilled once the pushed page is closed.
 	 */
-	void PushPage(const CStrW& pageName, Script::StructuredClone initData, JS::HandleValue callbackFunc);
-
-	/**
-	 * Unload the currently active GUI page, and make the previous page active.
-	 * (There must be at least two pages when you call this.)
-	 */
-	void PopPage(Script::StructuredClone args);
+	JS::Value OpenChildPage(const CStrW& pageName, Script::StructuredClone initData);
 
 	/**
 	 * Called when a file has been modified, to hotload changes.
@@ -100,13 +108,15 @@ public:
 
 	/**
 	 * See CGUI::TickObjects; applies to @em all loaded pages.
+	 * When the root page is closed it's returned wheter Atlas should be
+	 * started.
 	 */
-	void TickObjects();
+	std::optional<bool> TickObjects();
 
 	/**
 	 * See CGUI::Draw; applies to @em all loaded pages.
 	 */
-	void Draw() const;
+	void Draw(CCanvas2D& canvas) const;
 
 	/**
 	 * See CGUI::UpdateResolution; applies to @em all loaded pages.
@@ -123,6 +133,11 @@ public:
 	 */
 	const CParamNode& GetTemplate(const std::string& templateName);
 
+	/**
+	 * Display progress / description in loading screen.
+	 */
+	void DisplayLoadProgress(int percent, const wchar_t* pending_task);
+
 private:
 	struct SGUIPage
 	{
@@ -137,44 +152,82 @@ private:
 		/**
 		 * Create the CGUI with it's own ScriptInterface. Deletes the previous CGUI if it existed.
 		 */
-		void LoadPage(std::shared_ptr<ScriptContext> scriptContext);
+		void LoadPage(ScriptContext& context);
 
 		/**
-		 * Sets the callback handler when a new page is opened that will be performed when the page is closed.
+		 * A new promise gets set. A reference to that promise is returned. The promise will settle when
+		 * the page is closed.
 		 */
-		void SetCallbackFunction(ScriptInterface& scriptInterface, JS::HandleValue callbackFunc);
+		JS::Value ReplacePromise(ScriptInterface& scriptInterface);
+
+		struct CloseResult
+		{
+			Script::StructuredClone arg;
+			bool rejected;
+		};
+		/**
+		 * If the page should be closed this function closes the page and
+		 * returns the result of the @c init function.
+		 * If this page wasn't closed an empty optional is returned.
+		 */
+		std::optional<CloseResult> MaybeClose(const bool topmostPage);
 
 		/**
-		 * Execute the stored callback function with the given arguments.
+		 * This function should be called when a child page got closed. The
+		 * result of the closed page should be the argument of this
+		 * function. This function resolves the @c receivingPromise.
 		 */
-		void PerformCallbackFunction(Script::StructuredClone args);
+		void Refocus(const CloseResult& result);
 
-		CStrW m_Name;
+		std::wstring m_Name;
 		std::unordered_set<VfsPath> inputs; // for hotloading
 		Script::StructuredClone initData; // data to be passed to the init() function
 		std::shared_ptr<CGUI> gui; // the actual GUI page
 
 		/**
-		 * Function executed by this parent GUI page when the child GUI page it pushed is popped.
-		 * Notice that storing it in the SGUIPage instead of CGUI means that it will survive the hotloading CGUI reset.
+		 * When this promise is settled this page wants to be closed. It
+		 * settles with the page completion value.
 		 */
-		std::shared_ptr<JS::PersistentRootedValue> callbackFunction;
-	};
+		std::shared_ptr<JS::PersistentRootedObject> sendingPromise;
 
-	const static CStr EventNameWindowResized;
+		/**
+		 * The parent page waits on this promise. It also gets the
+		 * completion value through this promise.
+		 */
+		std::shared_ptr<JS::PersistentRootedObject> receivingPromise;
+	};
 
 	std::shared_ptr<CGUI> top() const;
 
-	std::shared_ptr<ScriptContext> m_ScriptContext;
-	std::shared_ptr<ScriptInterface> m_ScriptInterface;
+	ScriptContext& m_ScriptContext;
+	ScriptInterface& m_ScriptInterface;
 
 	/**
 	 * The page stack must not move pointers on push/pop, or pushing a page in a page's init method
 	 * may crash (as the pusher page will suddenly have moved, and the stack will be confused).
 	 * Therefore use std::deque over std::vector.
+	 * Also the elements have to be destructed back to front.
 	 */
-	using PageStackType = std::deque<SGUIPage>;
+	class PageStackType : public std::deque<SGUIPage>
+	{
+	public:
+		~PageStackType()
+		{
+			clear();
+		}
+
+		void clear()
+		{
+			while (!std::deque<SGUIPage>::empty())
+				std::deque<SGUIPage>::pop_back();
+		}
+	};
 	PageStackType m_PageStack;
+
+	/**
+	 * Returns an immutable copy so iterators aren't invalidated by handlers.
+	 */
+	PS::StaticVector<SGUIPage, 16> GetCopyOfFrozenStack() const;
 
 	CTemplateLoader m_TemplateLoader;
 };

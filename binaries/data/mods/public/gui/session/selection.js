@@ -1,5 +1,5 @@
 // Limits selection size
-var g_MaxSelectionSize = 200;
+var g_MaxSelectionSize = 300;
 
 // Alpha value of hovered/mouseover/highlighted selection overlays
 // (should probably be greater than always visible alpha value,
@@ -52,7 +52,7 @@ EntityGroups.prototype.reset = function()
 
 EntityGroups.prototype.add = function(ents)
 {
-	for (let ent of ents)
+	for (const ent of ents)
 	{
 		if (this.ents[ent])
 			continue;
@@ -113,7 +113,7 @@ EntityGroups.prototype.getCount = function(key)
 EntityGroups.prototype.getTotalCount = function()
 {
 	let totalCount = 0;
-	for (let key in this.groups)
+	for (const key in this.groups)
 		totalCount += this.groups[key];
 	return totalCount;
 };
@@ -175,19 +175,35 @@ function EntitySelection()
 	// Public properties:
 	this.dirty = false; // set whenever the selection has changed
 	this.groups = new EntityGroups();
+
+	this.UpdateFormationSelectionBehaviour();
+	registerConfigChangeHandler(changes => {
+		if (changes.has("gui.session.selectformationasone"))
+			this.UpdateFormationSelectionBehaviour();
+	});
 }
 
-/**
- * Deselect everything but entities of the chosen type if inverse is true otherwise deselect just the chosen entity
- */
-EntitySelection.prototype.makePrimarySelection = function(key, inverse)
+EntitySelection.prototype.UpdateFormationSelectionBehaviour = function()
 {
-	let ents = inverse ?
-		this.groups.getEntsByKeyInverse(key) :
-		this.groups.getEntsByKey(key);
+	this.SelectFormationAsOne = Engine.ConfigDB_GetValue("user", "gui.session.selectformationasone") == "true";
+};
 
+/**
+ * Deselect everything but entities of the chosen type.
+ */
+EntitySelection.prototype.makePrimarySelection = function(key)
+{
+	const ents = this.groups.getEntsByKey(key);
 	this.reset();
-	this.addList(ents);
+	this.addList(ents, false, false, false);
+};
+
+/**
+ * Deselect entities of the chosen type.
+ */
+EntitySelection.prototype.removeGroupFromSelection = function(key)
+{
+	this.removeList(this.groups.getEntsByKey(key), false);
 };
 
 /**
@@ -261,11 +277,11 @@ EntitySelection.prototype.checkRenamedEntities = function()
 	if (renamedEntities.length > 0)
 	{
 		var renamedLookup = {};
-		for (let renamedEntity of renamedEntities)
+		for (const renamedEntity of renamedEntities)
 			renamedLookup[renamedEntity.entity] = renamedEntity.newentity;
 
 		// Reconstruct the selection if at least one entity has been renamed.
-		for (let renamedEntity of renamedEntities)
+		for (const renamedEntity of renamedEntities)
 			if (this.selected.has(renamedEntity.entity))
 			{
 				this.rebuildSelection(renamedLookup);
@@ -277,16 +293,17 @@ EntitySelection.prototype.checkRenamedEntities = function()
 /**
  * Add entities to selection. Play selection sound unless quiet is true
  */
-EntitySelection.prototype.addList = function(ents, quiet, force = false)
+EntitySelection.prototype.addList = function(ents, quiet, force = false, addFormationMembers = true)
 {
+	force = force || g_SimState.players[g_ViewedPlayer]?.controlsAll;
 	// If someone else's player is the sole selected unit, don't allow adding to the selection.
 	const firstEntState = this.selected.size == 1 && GetEntityState(this.getFirstSelected());
 	if (firstEntState && firstEntState.player != g_ViewedPlayer && !force)
 		return;
 
-	let added = [];
+	const added = [];
 
-	for (const ent of ents)
+	for (const ent of addFormationMembers ? this.addFormationMembers(ents) : ents)
 	{
 		if (this.selected.size >= g_MaxSelectionSize)
 			break;
@@ -298,10 +315,9 @@ EntitySelection.prototype.addList = function(ents, quiet, force = false)
 		if (!entState)
 			continue;
 
-		let isUnowned = g_ViewedPlayer != -1 && entState.player != g_ViewedPlayer ||
+		const isUnowned = g_ViewedPlayer != -1 && entState.player != g_ViewedPlayer ||
 		                g_ViewedPlayer == -1 && entState.player == 0;
 
-		// Don't add unowned entities to the list, unless a single entity was selected
 		if (isUnowned && (ents.length > 1 || this.selected.size) && !force)
 			continue;
 
@@ -324,11 +340,15 @@ EntitySelection.prototype.addList = function(ents, quiet, force = false)
 	this.onChange();
 };
 
-EntitySelection.prototype.removeList = function(ents)
+/**
+ * @param {number[]} ents - The entities to remove.
+ * @param {boolean} addFormationMembers - If true we need to add formation members.
+ */
+EntitySelection.prototype.removeList = function(ents, addFormationMembers = true)
 {
-	var removed = [];
+	const removed = [];
 
-	for (let ent of ents)
+	for (const ent of addFormationMembers ? this.addFormationMembers(ents) : ents)
 		if (this.selected.has(ent))
 		{
 			this.groups.removeEnt(ent);
@@ -407,9 +427,10 @@ EntitySelection.prototype.filter = function(condition)
 	return result;
 };
 
-EntitySelection.prototype.setHighlightList = function(ents)
+EntitySelection.prototype.setHighlightList = function(entities)
 {
 	const highlighted = new Set();
+	const ents = this.addFormationMembers(entities);
 	for (const ent of ents)
 		highlighted.add(ent);
 
@@ -451,15 +472,37 @@ EntitySelection.prototype.onChange = function()
 
 EntitySelection.prototype.selectAndMoveTo = function(entityID)
 {
-	let entState = GetEntityState(entityID);
+	const entState = GetEntityState(entityID);
 	if (!entState || !entState.position)
 		return;
 
 	this.reset();
 	this.addList([entityID]);
 
-	Engine.CameraMoveTo(entState.position.x, entState.position.z);
-}
+	setCameraFollow(entityID);
+};
+
+/**
+ * Adds the formation members of a selected entities to the selection.
+ * @param {number[]} entities - The entity IDs of selected entities.
+ * @return {number[]} - Some more entity IDs if part of a formation was selected.
+ */
+EntitySelection.prototype.addFormationMembers = function(entities)
+{
+	if (!entities.length || !this.SelectFormationAsOne || Engine.HotkeyIsPressed("selection.singleselection"))
+		return entities;
+
+	const result = new Set(entities);
+	for (const entity of entities)
+	{
+		const entState = GetEntityState(+entity);
+		if (entState?.unitAI?.formation)
+			for (const member of GetEntityState(+entState.unitAI.formation).formation.members)
+				result.add(member);
+	}
+
+	return result;
+};
 
 /**
  * Cache some quantities which depends only on selection
@@ -498,8 +541,8 @@ function EntityGroupsContainer()
 EntityGroupsContainer.prototype.addEntities = function(groupName, ents)
 {
 	if (Engine.ConfigDB_GetValue("user", "gui.session.disjointcontrolgroups") == "true")
-		for (let ent of ents)
-			for (let group of this.groups)
+		for (const ent of ents)
+			for (const group of this.groups)
 				if (ent in group.ents)
 					group.removeEnt(ent);
 
@@ -509,7 +552,7 @@ EntityGroupsContainer.prototype.addEntities = function(groupName, ents)
 EntityGroupsContainer.prototype.update = function()
 {
 	this.checkRenamedEntities();
-	for (let group of this.groups)
+	for (const group of this.groups)
 		for (var ent in group.ents)
 		{
 			var entState = GetEntityState(+ent);
@@ -529,11 +572,11 @@ EntityGroupsContainer.prototype.checkRenamedEntities = function()
 	if (renamedEntities.length > 0)
 	{
 		var renamedLookup = {};
-		for (let renamedEntity of renamedEntities)
+		for (const renamedEntity of renamedEntities)
 			renamedLookup[renamedEntity.entity] = renamedEntity.newentity;
 
-		for (let group of this.groups)
-			for (let renamedEntity of renamedEntities)
+		for (const group of this.groups)
+			for (const renamedEntity of renamedEntities)
 				// Reconstruct the group if at least one entity has been renamed.
 				if (renamedEntity.entity in group.ents)
 				{

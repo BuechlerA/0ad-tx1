@@ -18,7 +18,7 @@
 			<translatableAttribute id="caption">Category:</translatableAttribute>
 		</object>
 
-		<object name="hotkeyFilter" type="dropdown" style="ModernDropDown" size="132 32 300 58"/>
+		<object name="hotkeyFilter" type="dropdown" style="ModernDropDown" size="132 32 350 58"/>
 
 		<object style="ModernLabelText" type="text" size="100%-300 32 100%-200 58" text_align="left">
 			<translatableAttribute id="caption">Filter:</translatableAttribute>
@@ -35,11 +35,11 @@
 				type="olist"
 				auto_scroll="true"
 			>
-			<column id="name" color="255 255 255" width="60%">
+			<column id="name" textcolor="255 255 255" width="60%">
 				<translatableAttribute id="heading" context="hotkey list">Name</translatableAttribute>
 			</column>
 
-			<column id="mapping" color="255 255 255" width="40%">
+			<column id="mapping" textcolor="255 255 255" width="40%">
 				<translatableAttribute id="heading" context="hotkey list">Mapping</translatableAttribute>
 			</column>
 		</object>

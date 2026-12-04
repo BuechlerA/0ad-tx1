@@ -1,4 +1,4 @@
-/* Copyright (C) 2019 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,7 +19,7 @@
 
 #include "NetStats.h"
 
-#include "lib/external_libraries/enet.h"
+#include <string>
 
 enum
 {
@@ -119,7 +119,7 @@ CStr CNetStatsTable::GetCellText(size_t row, size_t col)
 #undef ROW
 }
 
-AbstractProfileTable* CNetStatsTable::GetChild(size_t UNUSED(row))
+AbstractProfileTable* CNetStatsTable::GetChild(size_t /*row*/)
 {
 	return 0;
 }

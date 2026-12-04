@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -21,22 +21,27 @@
  */
 
 #include "precompiled.h"
-#include "lib/debug.h"
+
+#include "debug.h"
 
 #include "lib/alignment.h"
 #include "lib/app_hooks.h"
 #include "lib/fnv_hash.h"
-#include "lib/sysdep/cpu.h"	// cpu_CAS
+#include "lib/os_path.h"
+#include "lib/path.h"
+#include "lib/secure_crt.h"
 #include "lib/sysdep/sysdep.h"
-#include "lib/sysdep/vm.h"
+#include "lib/utf8.h"
 
-#if OS_WIN
-# include "lib/sysdep/os/win/wdbg_heap.h"
-#endif
-
+#include <algorithm>
+#include <cerrno>
 #include <cstdarg>
-#include <cstring>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <string>
+#include <utility>
 
 namespace
 {
@@ -178,13 +183,11 @@ Status debug_WriteCrashlog(const wchar_t* text)
 		BUSY,
 		FAILED
 	};
-	// note: the initial state is IDLE. we rely on zero-init because
-	// initializing local static objects from constants may happen when
-	// this is first called, which isn't thread-safe. (see C++ 6.7.4)
-	cassert(IDLE == 0);
-	static volatile intptr_t state;
 
-	if(!cpu_CAS(&state, IDLE, BUSY))
+	static std::atomic<State> state{ IDLE };
+
+	State initial{ IDLE };
+	if(!state.compare_exchange_strong(initial, BUSY))
 		return ERR::REENTERED;	// NOWARN
 
 	OsPath pathname = ah_get_log_dir()/"crashlog.txt";
@@ -339,7 +342,7 @@ fail:
 // implemented via sys_display_msg; see documentation there.
 void debug_DisplayMessage(const wchar_t* caption, const wchar_t* msg)
 {
-	sys_display_msg(ah_translate(caption), ah_translate(msg));
+	sys_display_msg(caption, msg);
 }
 
 
@@ -347,11 +350,11 @@ void debug_DisplayMessage(const wchar_t* caption, const wchar_t* msg)
 // errors (e.g. caused by atexit handlers) to come up, possibly causing an
 // infinite loop. hiding errors isn't good, but we assume that whoever clicked
 // exit really doesn't want to see any more messages.
-static atomic_bool isExiting;
+static std::atomic<bool> isExiting{ false };
 
 // this logic is applicable to any type of error. special cases such as
 // suppressing certain expected WARN_ERRs are done there.
-static bool ShouldSuppressError(atomic_bool* suppress)
+static bool ShouldSuppressError(std::atomic<bool>* suppress)
 {
 	if(isExiting)
 		return true;
@@ -359,7 +362,7 @@ static bool ShouldSuppressError(atomic_bool* suppress)
 	if(!suppress)
 		return false;
 
-	if(*suppress == DEBUG_SUPPRESS)
+	if(*suppress)
 		return true;
 
 	return false;
@@ -376,7 +379,7 @@ static ErrorReactionInternal CallDisplayError(const wchar_t* text, size_t flags)
 	return er;
 }
 
-static ErrorReaction PerformErrorReaction(ErrorReactionInternal er, size_t flags, atomic_bool* suppress)
+static ErrorReaction PerformErrorReaction(ErrorReactionInternal er, size_t flags, std::atomic<bool>* suppress)
 {
 	const bool shouldHandleBreak = (flags & DE_MANUAL_BREAK) == 0;
 
@@ -397,18 +400,13 @@ static ErrorReaction PerformErrorReaction(ErrorReactionInternal er, size_t flags
 			return ER_BREAK;
 
 	case ERI_SUPPRESS:
-		(void)cpu_CAS(suppress, 0, DEBUG_SUPPRESS);
+	{
+		bool initialSuppress{ false };
+		(void)suppress->compare_exchange_strong(initialSuppress, true);
 		return ER_CONTINUE;
-
+	}
 	case ERI_EXIT:
-		isExiting = 1;	// see declaration
-		COMPILER_FENCE;
-
-#if OS_WIN
-		// prevent (slow) heap reporting since we're exiting abnormally and
-		// thus probably leaking like a sieve.
-		wdbg_heap_Enable(false);
-#endif
+		isExiting = true;	// see declaration
 
 		exit(EXIT_FAILURE);
 
@@ -422,15 +420,13 @@ static ErrorReaction PerformErrorReaction(ErrorReactionInternal er, size_t flags
 ErrorReaction debug_DisplayError(const wchar_t* description,
 	size_t flags, void* context, const wchar_t* lastFuncToSkip,
 	const wchar_t* pathname, int line, const char* func,
-	atomic_bool* suppress)
+	std::atomic<bool>* suppress)
 {
 	// "suppressing" this error means doing nothing and returning ER_CONTINUE.
 	if(ShouldSuppressError(suppress))
 		return ER_CONTINUE;
 
 	// fix up params
-	// .. translate
-	description = ah_translate(description);
 	// .. caller supports a suppress flag; set the corresponding flag so that
 	//    the error display implementation enables the Suppress option.
 	if(suppress)
@@ -477,17 +473,17 @@ enum SkipStatus
 {
 	INVALID, VALID, BUSY
 };
-static intptr_t skipStatus = INVALID;
+static std::atomic<SkipStatus> skipStatus{ INVALID };
 static Status errorToSkip;
 static size_t numSkipped;
 
 void debug_SkipErrors(Status err)
 {
-	if(cpu_CAS(&skipStatus, INVALID, BUSY))
+	SkipStatus expected{ INVALID };
+	if(skipStatus.compare_exchange_strong(expected, BUSY))
 	{
 		errorToSkip = err;
 		numSkipped = 0;
-		COMPILER_FENCE;
 		skipStatus = VALID;	// linearization point
 	}
 	else
@@ -496,10 +492,10 @@ void debug_SkipErrors(Status err)
 
 size_t debug_StopSkippingErrors()
 {
-	if(cpu_CAS(&skipStatus, VALID, BUSY))
+	SkipStatus expected{ VALID };
+	if(skipStatus.compare_exchange_strong(expected, BUSY))
 	{
 		const size_t ret = numSkipped;
-		COMPILER_FENCE;
 		skipStatus = INVALID;	// linearization point
 		return ret;
 	}
@@ -512,18 +508,18 @@ size_t debug_StopSkippingErrors()
 
 static bool ShouldSkipError(Status err)
 {
-	if(cpu_CAS(&skipStatus, VALID, BUSY))
+	SkipStatus expected{ VALID };
+	if(skipStatus.compare_exchange_strong(expected, BUSY))
 	{
 		numSkipped++;
 		const bool ret = (err == errorToSkip);
-		COMPILER_FENCE;
 		skipStatus = VALID;
 		return ret;
 	}
 	return false;
 }
 
-ErrorReaction debug_OnError(Status err, atomic_bool* suppress, const wchar_t* file, int line, const char* func)
+ErrorReaction debug_OnError(Status err, std::atomic<bool>* suppress, const wchar_t* file, int line, const char* func)
 {
 	CACHE_ALIGNED(u8) context[DEBUG_CONTEXT_SIZE];
 	(void)debug_CaptureContext(context);
@@ -538,7 +534,7 @@ ErrorReaction debug_OnError(Status err, atomic_bool* suppress, const wchar_t* fi
 	return debug_DisplayError(buf, DE_MANUAL_BREAK, context, lastFuncToSkip, file,line,func, suppress);
 }
 
-ErrorReaction debug_OnAssertionFailure(const wchar_t* expr, atomic_bool* suppress, const wchar_t* file, int line, const char* func)
+ErrorReaction debug_OnAssertionFailure(const wchar_t* expr, std::atomic<bool>* suppress, const wchar_t* file, int line, const char* func)
 {
 	CACHE_ALIGNED(u8) context[DEBUG_CONTEXT_SIZE];
 	(void)debug_CaptureContext(context);

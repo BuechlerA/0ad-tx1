@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,18 +19,21 @@
 #define INCLUDED_PARAMNODE
 
 #include "lib/file/vfs/vfs_path.h"
+#include "lib/types.h"
 #include "maths/Fixed.h"
 #include "ps/Errors.h"
-#include "scriptinterface/ScriptTypes.h"
 
+#include <cstddef>
+#include <iosfwd>
+#include <js/TypeDecls.h>
 #include <map>
+#include <memory>
 #include <string>
-
-class XMBData;
-class XMBElement;
 
 class CStrIntern;
 class ScriptRequest;
+class XMBData;
+class XMBElement;
 
 /**
  * An entity initialisation parameter node.
@@ -191,6 +194,12 @@ public:
 	// a node is always modified explicitly and not indirectly via its children, e.g. to cache JS::Values)
 
 	/**
+	 * Returns the only child node, or a node with IsOk() == false if there is none.
+	 * This is mainly useful for the root node.
+	 */
+	const CParamNode& GetOnlyChild() const;
+
+	/**
 	 * Returns true if this is a valid CParamNode, false if it represents a non-existent node
 	 */
 	bool IsOk() const;
@@ -246,6 +255,8 @@ public:
 	 * If @p cacheValue is true, then the same JS::Value will be returned each time
 	 * this is called (regardless of whether you passed the same @p cx - be careful
 	 * to only use the cache in one context).
+	 * Cached object values are frozen, using DeepFreezeObject, so that it's safe to
+	 * share between components and to reconstruct on deserialization.
 	 * When caching, the lifetime of @p cx must be longer than the lifetime of this node.
 	 * The cache will be reset if *this* node is modified (e.g. by LoadXML),
 	 * but *not* if any child nodes are modified (so don't do that).

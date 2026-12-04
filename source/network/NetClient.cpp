@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,28 +19,41 @@
 
 #include "NetClient.h"
 
-#include "NetClientTurnManager.h"
-#include "NetMessage.h"
-#include "NetSession.h"
-
 #include "lib/byte_order.h"
+#include "lib/debug.h"
 #include "lib/external_libraries/enet.h"
-#include "lib/external_libraries/libsdl.h"
-#include "lib/sysdep/sysdep.h"
+#include "lib/status.h"
+#include "lib/utf8.h"
 #include "lobby/IXmppClient.h"
-#include "ps/CConsole.h"
+#include "network/NetClientTurnManager.h"
+#include "network/NetEnet.h"
+#include "network/NetFileTransfer.h"
+#include "network/NetMessage.h"
+#include "network/NetProtocol.h"
+#include "network/NetSession.h"
+#include "network/StunClient.h"
 #include "ps/CLogger.h"
-#include "ps/Compress.h"
 #include "ps/CStr.h"
+#include "ps/Compress.h"
 #include "ps/Game.h"
 #include "ps/Hashing.h"
-#include "ps/Loader.h"
 #include "ps/Profile.h"
 #include "ps/Threading.h"
-#include "scriptinterface/ScriptInterface.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/ScriptInterface.h"
 #include "simulation2/Simulation2.h"
-#include "network/StunClient.h"
+#include "simulation2/system/TurnManager.h"
+
+#include <SDL_timer.h>
+#include <algorithm>
+#include <functional>
+#include <iterator>
+#include <js/GCAPI.h>
+#include <js/TracingAPI.h>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <utility>
 
 /**
  * Once ping goes above turn length * command delay,
@@ -51,37 +64,6 @@
 constexpr u32 NETWORK_BAD_PING = DEFAULT_TURN_LENGTH * COMMAND_DELAY_MP / 2;
 
 CNetClient *g_NetClient = NULL;
-
-/**
- * Async task for receiving the initial game state when rejoining an
- * in-progress network game.
- */
-class CNetFileReceiveTask_ClientRejoin : public CNetFileReceiveTask
-{
-	NONCOPYABLE(CNetFileReceiveTask_ClientRejoin);
-public:
-	CNetFileReceiveTask_ClientRejoin(CNetClient& client, const CStr& initAttribs)
-		: m_Client(client), m_InitAttributes(initAttribs)
-	{
-	}
-
-	virtual void OnComplete()
-	{
-		// We've received the game state from the server
-
-		// Save it so we can use it after the map has finished loading
-		m_Client.m_JoinSyncBuffer = m_Buffer;
-
-		// Pretend the server told us to start the game
-		CGameStartMessage start;
-		start.m_InitAttributes = m_InitAttributes;
-		m_Client.HandleMessage(&start);
-	}
-
-private:
-	CNetClient& m_Client;
-	CStr m_InitAttributes;
-};
 
 CNetClient::CNetClient(CGame* game) :
 	m_Session(NULL),
@@ -94,62 +76,63 @@ CNetClient::CNetClient(CGame* game) :
 {
 	m_Game->SetTurnManager(NULL); // delete the old local turn manager so we don't accidentally use it
 
-	void* context = this;
-
 	JS_AddExtraGCRootsTracer(GetScriptInterface().GetGeneralJSContext(), CNetClient::Trace, this);
 
 	// Set up transitions for session
-	AddTransition(NCS_UNCONNECTED, (uint)NMT_CONNECT_COMPLETE, NCS_CONNECT, (void*)&OnConnect, context);
+	AddTransition(NCS_UNCONNECTED, (uint)NMT_CONNECT_COMPLETE, NCS_CONNECT, &OnConnect, this);
 
-	AddTransition(NCS_CONNECT, (uint)NMT_SERVER_HANDSHAKE, NCS_HANDSHAKE, (void*)&OnHandshake, context);
+	AddTransition(NCS_CONNECT, (uint)NMT_SERVER_HANDSHAKE, NCS_HANDSHAKE, &OnHandshake, this);
 
-	AddTransition(NCS_HANDSHAKE, (uint)NMT_SERVER_HANDSHAKE_RESPONSE, NCS_AUTHENTICATE, (void*)&OnHandshakeResponse, context);
+	AddTransition(NCS_HANDSHAKE, (uint)NMT_SERVER_HANDSHAKE_RESPONSE, NCS_AUTHENTICATE, &OnHandshakeResponse, this);
 
-	AddTransition(NCS_AUTHENTICATE, (uint)NMT_AUTHENTICATE, NCS_AUTHENTICATE, (void*)&OnAuthenticateRequest, context);
-	AddTransition(NCS_AUTHENTICATE, (uint)NMT_AUTHENTICATE_RESULT, NCS_PREGAME, (void*)&OnAuthenticate, context);
+	AddTransition(NCS_AUTHENTICATE, (uint)NMT_AUTHENTICATE, NCS_AUTHENTICATE, &OnAuthenticateRequest, this);
+	AddTransition(NCS_AUTHENTICATE, (uint)NMT_AUTHENTICATE_RESULT, NCS_PREGAME, &OnAuthenticate, this);
 
-	AddTransition(NCS_PREGAME, (uint)NMT_CHAT, NCS_PREGAME, (void*)&OnChat, context);
-	AddTransition(NCS_PREGAME, (uint)NMT_READY, NCS_PREGAME, (void*)&OnReady, context);
-	AddTransition(NCS_PREGAME, (uint)NMT_GAME_SETUP, NCS_PREGAME, (void*)&OnGameSetup, context);
-	AddTransition(NCS_PREGAME, (uint)NMT_PLAYER_ASSIGNMENT, NCS_PREGAME, (void*)&OnPlayerAssignment, context);
-	AddTransition(NCS_PREGAME, (uint)NMT_KICKED, NCS_PREGAME, (void*)&OnKicked, context);
-	AddTransition(NCS_PREGAME, (uint)NMT_CLIENT_TIMEOUT, NCS_PREGAME, (void*)&OnClientTimeout, context);
-	AddTransition(NCS_PREGAME, (uint)NMT_CLIENT_PERFORMANCE, NCS_PREGAME, (void*)&OnClientPerformance, context);
-	AddTransition(NCS_PREGAME, (uint)NMT_GAME_START, NCS_LOADING, (void*)&OnGameStart, context);
-	AddTransition(NCS_PREGAME, (uint)NMT_JOIN_SYNC_START, NCS_JOIN_SYNCING, (void*)&OnJoinSyncStart, context);
+	AddTransition(NCS_PREGAME, (uint)NMT_CHAT, NCS_PREGAME, &OnChat, this);
+	AddTransition(NCS_PREGAME, (uint)NMT_READY, NCS_PREGAME, &OnReady, this);
+	AddTransition(NCS_PREGAME, (uint)NMT_GAME_SETUP, NCS_PREGAME, &OnGameSetup, this);
+	AddTransition(NCS_PREGAME, (uint)NMT_PLAYER_ASSIGNMENT, NCS_PREGAME, &OnPlayerAssignment, this);
+	AddTransition(NCS_PREGAME, (uint)NMT_KICKED, NCS_PREGAME, &OnKicked, this);
+	AddTransition(NCS_PREGAME, (uint)NMT_CLIENT_TIMEOUT, NCS_PREGAME, &OnClientTimeout, this);
+	AddTransition(NCS_PREGAME, (uint)NMT_CLIENT_PERFORMANCE, NCS_PREGAME, &OnClientPerformance, this);
+	AddTransition(NCS_PREGAME, (uint)NMT_GAME_START, NCS_LOADING, &OnGameStart, this);
+	AddTransition(NCS_PREGAME, (uint)NMT_SAVED_GAME_START, NCS_LOADING, &OnSavedGameStart, this);
+	AddTransition(NCS_PREGAME, (uint)NMT_JOIN_SYNC_START, NCS_JOIN_SYNCING, &OnJoinSyncStart, this);
 
-	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_CHAT, NCS_JOIN_SYNCING, (void*)&OnChat, context);
-	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_GAME_SETUP, NCS_JOIN_SYNCING, (void*)&OnGameSetup, context);
-	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_PLAYER_ASSIGNMENT, NCS_JOIN_SYNCING, (void*)&OnPlayerAssignment, context);
-	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_KICKED, NCS_JOIN_SYNCING, (void*)&OnKicked, context);
-	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_CLIENT_TIMEOUT, NCS_JOIN_SYNCING, (void*)&OnClientTimeout, context);
-	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_CLIENT_PERFORMANCE, NCS_JOIN_SYNCING, (void*)&OnClientPerformance, context);
-	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_GAME_START, NCS_JOIN_SYNCING, (void*)&OnGameStart, context);
-	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_SIMULATION_COMMAND, NCS_JOIN_SYNCING, (void*)&OnInGame, context);
-	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_END_COMMAND_BATCH, NCS_JOIN_SYNCING, (void*)&OnJoinSyncEndCommandBatch, context);
-	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_LOADED_GAME, NCS_INGAME, (void*)&OnLoadedGame, context);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_CHAT, NCS_JOIN_SYNCING, &OnChat, this);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_GAME_SETUP, NCS_JOIN_SYNCING, &OnGameSetup, this);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_PLAYER_ASSIGNMENT, NCS_JOIN_SYNCING, &OnPlayerAssignment, this);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_KICKED, NCS_JOIN_SYNCING, &OnKicked, this);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_CLIENT_TIMEOUT, NCS_JOIN_SYNCING, &OnClientTimeout, this);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_CLIENT_PERFORMANCE, NCS_JOIN_SYNCING, &OnClientPerformance, this);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_GAME_START, NCS_JOIN_SYNCING, &OnGameStart, this);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_SAVED_GAME_START, NCS_LOADING, &OnSavedGameStart, this);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_SIMULATION_COMMAND, NCS_JOIN_SYNCING, &OnInGame, this);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_END_COMMAND_BATCH, NCS_JOIN_SYNCING, &OnJoinSyncEndCommandBatch, this);
+	AddTransition(NCS_JOIN_SYNCING, (uint)NMT_LOADED_GAME, NCS_INGAME, &OnLoadedGame, this);
 
-	AddTransition(NCS_LOADING, (uint)NMT_CHAT, NCS_LOADING, (void*)&OnChat, context);
-	AddTransition(NCS_LOADING, (uint)NMT_GAME_SETUP, NCS_LOADING, (void*)&OnGameSetup, context);
-	AddTransition(NCS_LOADING, (uint)NMT_PLAYER_ASSIGNMENT, NCS_LOADING, (void*)&OnPlayerAssignment, context);
-	AddTransition(NCS_LOADING, (uint)NMT_KICKED, NCS_LOADING, (void*)&OnKicked, context);
-	AddTransition(NCS_LOADING, (uint)NMT_CLIENT_TIMEOUT, NCS_LOADING, (void*)&OnClientTimeout, context);
-	AddTransition(NCS_LOADING, (uint)NMT_CLIENT_PERFORMANCE, NCS_LOADING, (void*)&OnClientPerformance, context);
-	AddTransition(NCS_LOADING, (uint)NMT_CLIENTS_LOADING, NCS_LOADING, (void*)&OnClientsLoading, context);
-	AddTransition(NCS_LOADING, (uint)NMT_LOADED_GAME, NCS_INGAME, (void*)&OnLoadedGame, context);
+	AddTransition(NCS_LOADING, (uint)NMT_CHAT, NCS_LOADING, &OnChat, this);
+	AddTransition(NCS_LOADING, (uint)NMT_GAME_SETUP, NCS_LOADING, &OnGameSetup, this);
+	AddTransition(NCS_LOADING, (uint)NMT_PLAYER_ASSIGNMENT, NCS_LOADING, &OnPlayerAssignment, this);
+	AddTransition(NCS_LOADING, (uint)NMT_KICKED, NCS_LOADING, &OnKicked, this);
+	AddTransition(NCS_LOADING, (uint)NMT_CLIENT_TIMEOUT, NCS_LOADING, &OnClientTimeout, this);
+	AddTransition(NCS_LOADING, (uint)NMT_CLIENT_PERFORMANCE, NCS_LOADING, &OnClientPerformance, this);
+	AddTransition(NCS_LOADING, (uint)NMT_CLIENTS_LOADING, NCS_LOADING, &OnClientsLoading, this);
+	AddTransition(NCS_LOADING, (uint)NMT_LOADED_GAME, NCS_INGAME, &OnLoadedGame, this);
 
-	AddTransition(NCS_INGAME, (uint)NMT_REJOINED, NCS_INGAME, (void*)&OnRejoined, context);
-	AddTransition(NCS_INGAME, (uint)NMT_KICKED, NCS_INGAME, (void*)&OnKicked, context);
-	AddTransition(NCS_INGAME, (uint)NMT_CLIENT_TIMEOUT, NCS_INGAME, (void*)&OnClientTimeout, context);
-	AddTransition(NCS_INGAME, (uint)NMT_CLIENT_PERFORMANCE, NCS_INGAME, (void*)&OnClientPerformance, context);
-	AddTransition(NCS_INGAME, (uint)NMT_CLIENTS_LOADING, NCS_INGAME, (void*)&OnClientsLoading, context);
-	AddTransition(NCS_INGAME, (uint)NMT_CLIENT_PAUSED, NCS_INGAME, (void*)&OnClientPaused, context);
-	AddTransition(NCS_INGAME, (uint)NMT_CHAT, NCS_INGAME, (void*)&OnChat, context);
-	AddTransition(NCS_INGAME, (uint)NMT_GAME_SETUP, NCS_INGAME, (void*)&OnGameSetup, context);
-	AddTransition(NCS_INGAME, (uint)NMT_PLAYER_ASSIGNMENT, NCS_INGAME, (void*)&OnPlayerAssignment, context);
-	AddTransition(NCS_INGAME, (uint)NMT_SIMULATION_COMMAND, NCS_INGAME, (void*)&OnInGame, context);
-	AddTransition(NCS_INGAME, (uint)NMT_SYNC_ERROR, NCS_INGAME, (void*)&OnInGame, context);
-	AddTransition(NCS_INGAME, (uint)NMT_END_COMMAND_BATCH, NCS_INGAME, (void*)&OnInGame, context);
+	AddTransition(NCS_INGAME, (uint)NMT_REJOINED, NCS_INGAME, &OnRejoined, this);
+	AddTransition(NCS_INGAME, (uint)NMT_KICKED, NCS_INGAME, &OnKicked, this);
+	AddTransition(NCS_INGAME, (uint)NMT_CLIENT_TIMEOUT, NCS_INGAME, &OnClientTimeout, this);
+	AddTransition(NCS_INGAME, (uint)NMT_CLIENT_PERFORMANCE, NCS_INGAME, &OnClientPerformance, this);
+	AddTransition(NCS_INGAME, (uint)NMT_CLIENTS_LOADING, NCS_INGAME, &OnClientsLoading, this);
+	AddTransition(NCS_INGAME, (uint)NMT_CLIENT_PAUSED, NCS_INGAME, &OnClientPaused, this);
+	AddTransition(NCS_INGAME, (uint)NMT_CHAT, NCS_INGAME, &OnChat, this);
+	AddTransition(NCS_INGAME, (uint)NMT_GAME_SETUP, NCS_INGAME, &OnGameSetup, this);
+	AddTransition(NCS_INGAME, (uint)NMT_PLAYER_ASSIGNMENT, NCS_INGAME, &OnPlayerAssignment, this);
+	AddTransition(NCS_INGAME, (uint)NMT_SIMULATION_COMMAND, NCS_INGAME, &OnInGame, this);
+	AddTransition(NCS_INGAME, (uint)NMT_FLARE, NCS_INGAME, &OnFlare, this);
+	AddTransition(NCS_INGAME, (uint)NMT_SYNC_ERROR, NCS_INGAME, &OnInGame, this);
+	AddTransition(NCS_INGAME, (uint)NMT_END_COMMAND_BATCH, NCS_INGAME, &OnInGame, this);
 
 	// Set first state
 	SetFirstState(NCS_UNCONNECTED);
@@ -201,7 +184,8 @@ bool CNetClient::SetupConnection(ENetHost* enetClient)
 	CNetClientSession* session = new CNetClientSession(*this);
 	bool ok = session->Connect(m_ServerAddress, m_ServerPort, enetClient);
 	SetAndOwnSession(session);
-	m_PollingThread = std::thread(Threading::HandleExceptions<CNetClientSession::RunNetLoop>::Wrapper, m_Session);
+	if (ok)
+		m_PollingThread = std::thread(Threading::HandleExceptions<CNetClientSession::RunNetLoop>::Wrapper, m_Session);
 	return ok;
 }
 
@@ -210,13 +194,12 @@ void CNetClient::SetupConnectionViaLobby()
 	g_XmppClient->SendIqGetConnectionData(m_HostJID, m_Password, m_UserName.ToUTF8(), false);
 }
 
-void CNetClient::SetupServerData(CStr address, u16 port, bool stun)
+void CNetClient::SetupServerData(CStr address, u16 port)
 {
 	ENSURE(!m_Session);
 
 	m_ServerAddress = address;
 	m_ServerPort = port;
-	m_UseSTUN = stun;
 }
 
 void CNetClient::HandleGetServerDataFailed(const CStr& error)
@@ -231,8 +214,10 @@ void CNetClient::HandleGetServerDataFailed(const CStr& error)
 	);
 }
 
-bool CNetClient::TryToConnect(const CStr& hostJID, bool localNetwork)
+bool CNetClient::TryToConnectWithSTUN(const CStr& hostJID, bool localNetwork)
 {
+	ENSURE(g_XmppClient);
+
 	if (m_Session)
 		return false;
 
@@ -246,7 +231,7 @@ bool CNetClient::TryToConnect(const CStr& hostJID, bool localNetwork)
 	}
 
 	ENetAddress hostAddr{ ENET_HOST_ANY, ENET_PORT_ANY };
-	ENetHost* enetClient = enet_host_create(&hostAddr, 1, 1, 0, 0);
+	ENetHost* enetClient = PS::Enet::CreateHost(&hostAddr, 1, 1);
 
 	if (!enetClient)
 	{
@@ -258,8 +243,8 @@ bool CNetClient::TryToConnect(const CStr& hostJID, bool localNetwork)
 	}
 
 	CStr ip;
-	u16 port;
-	if (g_XmppClient && m_UseSTUN)
+	u16 port = 0;
+	if (!localNetwork)
 	{
 		if (!StunClient::FindPublicIP(*enetClient, ip, port))
 		{
@@ -280,7 +265,7 @@ bool CNetClient::TryToConnect(const CStr& hostJID, bool localNetwork)
 			return true;
 		}
 	}
-	else if (g_XmppClient && localNetwork)
+	else
 	{
 		// We may need to punch a hole through the local firewall, so fetch our local IP.
 		// NB: we'll ignore failures here, and hope that the firewall will be open to connection
@@ -466,10 +451,21 @@ void CNetClient::HandleConnect()
 
 void CNetClient::HandleDisconnect(u32 reason)
 {
-	PushGuiMessage(
-		"type", "netstatus",
-		"status", "disconnected",
-		"reason", reason);
+	if (reason == NDR_INCORRECT_SOFTWARE_VERSION) {
+		const auto& mismatch = CheckHandshake(m_ServerHandshake, CreateHandshake<CCliHandshakeMessage>());
+		ENSURE(mismatch.has_value());
+		PushGuiMessage(
+					"type", "netstatus",
+					"status", "disconnected",
+					"reason", reason,
+					"mismatch_type", mismatch->componentType,
+					"client_mismatch_component", mismatch->clientComponent,
+					"server_mismatch_component", mismatch->serverComponent);
+	} else
+		PushGuiMessage(
+					"type", "netstatus",
+					"status", "disconnected",
+					"reason", reason);
 
 	DestroyConnection();
 
@@ -493,10 +489,17 @@ void CNetClient::SendAssignPlayerMessage(const int playerID, const CStr& guid)
 	SendMessage(&assignPlayer);
 }
 
-void CNetClient::SendChatMessage(const std::wstring& text)
+void CNetClient::SendChatMessage(const std::wstring& text,
+	std::optional<std::vector<std::string>> receivers)
 {
 	CChatMessage chat;
 	chat.m_Message = text;
+	if (receivers)
+		std::transform(receivers->begin(), receivers->end(), std::back_inserter(chat.m_Receivers),
+			[](std::string& receiver)
+			{
+				return CChatMessage::S_m_Receivers{std::move(receiver)};
+			});
 	SendMessage(&chat);
 }
 
@@ -518,6 +521,24 @@ void CNetClient::SendStartGameMessage(const CStr& initAttribs)
 	CGameStartMessage gameStart;
 	gameStart.m_InitAttributes = initAttribs;
 	SendMessage(&gameStart);
+}
+
+void CNetClient::SendFlareMessage(const CStr& positionX, const CStr& positionY, const CStr& positionZ)
+{
+	CFlareMessage flare;
+	flare.m_PositionX = positionX;
+	flare.m_PositionY = positionY;
+	flare.m_PositionZ = positionZ;
+	SendMessage(&flare);
+}
+
+void CNetClient::SendStartSavedGameMessage(const CStr& initAttribs, const CStr& savedState)
+{
+	m_SavedState = savedState;
+
+	CGameSavedStartMessage gameSavedStart;
+	gameSavedStart.m_InitAttributes = initAttribs;
+	SendMessage(&gameSavedStart);
 }
 
 void CNetClient::SendRejoinedMessage()
@@ -555,24 +576,32 @@ bool CNetClient::HandleMessage(CNetMessage* message)
 	{
 		CFileTransferRequestMessage* reqMessage = static_cast<CFileTransferRequestMessage*>(message);
 
-		// TODO: we should support different transfer request types, instead of assuming
-		// it's always requesting the simulation state
+		std::string uncompressedGameState{[&]
+			{
+				if (static_cast<CNetFileTransferer::RequestType>(reqMessage->m_RequestType) ==
+					CNetFileTransferer::RequestType::LOADGAME)
+				{
+					return std::exchange(m_SavedState, {});
+				}
 
-		std::stringstream stream;
+				std::stringstream stream;
 
-		LOGMESSAGERENDER("Serializing game at turn %u for rejoining player", m_ClientTurnManager->GetCurrentTurn());
-		u32 turn = to_le32(m_ClientTurnManager->GetCurrentTurn());
-		stream.write((char*)&turn, sizeof(turn));
+				LOGMESSAGERENDER("Serializing game at turn %u for rejoining player", m_ClientTurnManager->GetCurrentTurn());
+				u32 turn = to_le32(m_ClientTurnManager->GetCurrentTurn());
+				stream.write((char*)&turn, sizeof(turn));
 
-		bool ok = m_Game->GetSimulation2()->SerializeState(stream);
-		ENSURE(ok);
+				bool ok = m_Game->GetSimulation2()->SerializeState(stream);
+				ENSURE(ok);
+				return stream.str();
+			}()};
 
 		// Compress the content with zlib to save bandwidth
 		// (TODO: if this is still too large, compressing with e.g. LZMA works much better)
-		std::string compressed;
-		CompressZLib(stream.str(), compressed, true);
+		std::string compressedGameState;
+		CompressZLib(std::move(uncompressedGameState), compressedGameState, true);
 
-		m_Session->GetFileTransferer().StartResponse(reqMessage->m_RequestID, compressed);
+		m_Session->GetFileTransferer().StartResponse(reqMessage->m_RequestID,
+			std::move(compressedGameState));
 
 		return true;
 	}
@@ -633,11 +662,21 @@ void CNetClient::SendAuthenticateMessage()
 	SendMessage(&authenticate);
 }
 
-bool CNetClient::OnConnect(void* context, CFsmEvent* event)
+void CNetClient::StartGame(const JS::MutableHandleValue initAttributes, const std::string& savedState)
+{
+	const auto foundPlayer = m_PlayerAssignments.find(m_GUID);
+	const i32 player{foundPlayer != m_PlayerAssignments.end() ? foundPlayer->second.m_PlayerID : -1};
+
+	m_ClientTurnManager = new CNetClientTurnManager{*m_Game->GetSimulation2(), *this,
+		static_cast<int>(m_HostID), m_Game->GetReplayLogger()};
+
+	m_Game->SetPlayerID(player);
+	m_Game->StartGame(initAttributes, savedState);
+}
+
+bool CNetClient::OnConnect(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_CONNECT_COMPLETE);
-
-	CNetClient* client = static_cast<CNetClient*>(context);
 
 	client->PushGuiMessage(
 		"type", "netstatus",
@@ -646,26 +685,21 @@ bool CNetClient::OnConnect(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetClient::OnHandshake(void* context, CFsmEvent* event)
+bool CNetClient::OnHandshake(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_SERVER_HANDSHAKE);
+	client->m_ServerHandshake = *static_cast<CSrvHandshakeMessage*>(event->GetParamRef());
 
-	CNetClient* client = static_cast<CNetClient*>(context);
+	CCliHandshakeMessage handshake(CreateHandshake<CCliHandshakeMessage>());
 
-	CCliHandshakeMessage handshake;
-	handshake.m_MagicResponse = PS_PROTOCOL_MAGIC_RESPONSE;
-	handshake.m_ProtocolVersion = PS_PROTOCOL_VERSION;
-	handshake.m_SoftwareVersion = PS_PROTOCOL_VERSION;
 	client->SendMessage(&handshake);
-
 	return true;
 }
 
-bool CNetClient::OnHandshakeResponse(void* context, CFsmEvent* event)
+bool CNetClient::OnHandshakeResponse(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_SERVER_HANDSHAKE_RESPONSE);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CSrvHandshakeResponseMessage* message = static_cast<CSrvHandshakeResponseMessage*>(event->GetParamRef());
 
 	client->m_GUID = message->m_GUID;
@@ -690,20 +724,18 @@ bool CNetClient::OnHandshakeResponse(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetClient::OnAuthenticateRequest(void* context, CFsmEvent* event)
+bool CNetClient::OnAuthenticateRequest(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_AUTHENTICATE);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	client->SendAuthenticateMessage();
 	return true;
 }
 
-bool CNetClient::OnAuthenticate(void* context, CFsmEvent* event)
+bool CNetClient::OnAuthenticate(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_AUTHENTICATE_RESULT);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CAuthenticateResultMessage* message = static_cast<CAuthenticateResultMessage*>(event->GetParamRef());
 
 	LOGMESSAGE("Net: Authentication result: host=%u, %s", message->m_HostID, utf8_from_wstring(message->m_Message));
@@ -715,31 +747,30 @@ bool CNetClient::OnAuthenticate(void* context, CFsmEvent* event)
 	client->PushGuiMessage(
 		"type", "netstatus",
 		"status", "authenticated",
-		"rejoining", client->m_Rejoin);
+		"rejoining", client->m_Rejoin,
+		"savedGame", message->m_Code == ARC_OK_SAVED_GAME);
 
 	return true;
 }
 
-bool CNetClient::OnChat(void* context, CFsmEvent* event)
+bool CNetClient::OnChat(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_CHAT);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CChatMessage* message = static_cast<CChatMessage*>(event->GetParamRef());
 
 	client->PushGuiMessage(
 		"type", "chat",
-		"guid", message->m_GUID,
+		"guid", message->m_SenderGUID,
 		"text", message->m_Message);
 
 	return true;
 }
 
-bool CNetClient::OnReady(void* context, CFsmEvent* event)
+bool CNetClient::OnReady(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_READY);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CReadyMessage* message = static_cast<CReadyMessage*>(event->GetParamRef());
 
 	client->PushGuiMessage(
@@ -750,11 +781,10 @@ bool CNetClient::OnReady(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetClient::OnGameSetup(void* context, CFsmEvent* event)
+bool CNetClient::OnGameSetup(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_GAME_SETUP);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CGameSetupMessage* message = static_cast<CGameSetupMessage*>(event->GetParamRef());
 
 	client->PushGuiMessage(
@@ -764,11 +794,10 @@ bool CNetClient::OnGameSetup(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetClient::OnPlayerAssignment(void* context, CFsmEvent* event)
+bool CNetClient::OnPlayerAssignment(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_PLAYER_ASSIGNMENT);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CPlayerAssignmentMessage* message = static_cast<CPlayerAssignmentMessage*>(event->GetParamRef());
 
 	// Unpack the message
@@ -792,57 +821,74 @@ bool CNetClient::OnPlayerAssignment(void* context, CFsmEvent* event)
 
 // This is called either when the host clicks the StartGame button or
 // if this client rejoins and finishes the download of the simstate.
-bool CNetClient::OnGameStart(void* context, CFsmEvent* event)
+bool CNetClient::OnGameStart(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_GAME_START);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CGameStartMessage* message = static_cast<CGameStartMessage*>(event->GetParamRef());
 
-	// Find the player assigned to our GUID
-	int player = -1;
-	if (client->m_PlayerAssignments.find(client->m_GUID) != client->m_PlayerAssignments.end())
-		player = client->m_PlayerAssignments[client->m_GUID].m_PlayerID;
-
-	client->m_ClientTurnManager = new CNetClientTurnManager(
-			*client->m_Game->GetSimulation2(), *client, client->m_HostID, client->m_Game->GetReplayLogger());
-
-	// Parse init attributes.
-	const ScriptInterface& scriptInterface = client->m_Game->GetSimulation2()->GetScriptInterface();
-	ScriptRequest rq(scriptInterface);
-	JS::RootedValue initAttribs(rq.cx);
+	const ScriptInterface& scriptInterface{client->m_Game->GetSimulation2()->GetScriptInterface()};
+	ScriptRequest rq{scriptInterface};
+	JS::RootedValue initAttribs{rq.cx};
 	Script::ParseJSON(rq, message->m_InitAttributes, &initAttribs);
 
-	client->m_Game->SetPlayerID(player);
-	client->m_Game->StartGame(&initAttribs, "");
-
-	client->PushGuiMessage("type", "start",
-						   "initAttributes", initAttribs);
-
+	client->PushGuiMessage("type", "start", "initAttributes", initAttribs);
+	client->StartGame(&initAttribs, "");
 	return true;
 }
 
-bool CNetClient::OnJoinSyncStart(void* context, CFsmEvent* event)
+bool CNetClient::OnSavedGameStart(CNetClient* client, CFsmEvent<CNetMessage*>* event)
+{
+	ENSURE(event->GetType() == static_cast<uint>(NMT_SAVED_GAME_START));
+	CGameSavedStartMessage* message{static_cast<CGameSavedStartMessage*>(event->GetParamRef())};
+
+	const ScriptInterface& scriptInterface{client->m_Game->GetSimulation2()->GetScriptInterface()};
+	ScriptRequest rq{scriptInterface};
+	const std::shared_ptr<JS::RootedValue> initAttribs{std::make_shared<JS::RootedValue>(rq.cx)};
+	Script::ParseJSON(rq, message->m_InitAttributes, &*initAttribs);
+
+	client->PushGuiMessage("type", "start", "initAttributes", *initAttribs);
+
+	client->m_Session->GetFileTransferer().StartTask(CNetFileTransferer::RequestType::LOADGAME,
+		[client, initAttribs](std::string buffer)
+		{
+			std::string state;
+			DecompressZLib(buffer, state, true);
+
+			client->StartGame(&*initAttribs, state);
+		});
+	return true;
+}
+
+
+bool CNetClient::OnJoinSyncStart(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_JOIN_SYNC_START);
-
-	CNetClient* client = static_cast<CNetClient*>(context);
 
 	CJoinSyncStartMessage* joinSyncStartMessage = (CJoinSyncStartMessage*)event->GetParamRef();
 
 	// The server wants us to start downloading the game state from it, so do so
-	client->m_Session->GetFileTransferer().StartTask(
-		std::shared_ptr<CNetFileReceiveTask>(new CNetFileReceiveTask_ClientRejoin(*client, joinSyncStartMessage->m_InitAttributes))
-	);
+	client->m_Session->GetFileTransferer().StartTask(CNetFileTransferer::RequestType::REJOIN,
+		[client, initAttributes = std::move(joinSyncStartMessage->m_InitAttributes)](std::string buffer)
+			mutable
+		{
+			// We've received the game state from the server.
+
+			// Save it so we can use it after the map has finished loading.
+			client->m_JoinSyncBuffer = std::move(buffer);
+
+			// Pretend the server told us to start the game.
+			CGameStartMessage start;
+			start.m_InitAttributes = std::move(initAttributes);
+			client->HandleMessage(&start);
+		});
 
 	return true;
 }
 
-bool CNetClient::OnJoinSyncEndCommandBatch(void* context, CFsmEvent* event)
+bool CNetClient::OnJoinSyncEndCommandBatch(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_END_COMMAND_BATCH);
-
-	CNetClient* client = static_cast<CNetClient*>(context);
 
 	CEndCommandBatchMessage* endMessage = (CEndCommandBatchMessage*)event->GetParamRef();
 
@@ -854,11 +900,10 @@ bool CNetClient::OnJoinSyncEndCommandBatch(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetClient::OnRejoined(void* context, CFsmEvent* event)
+bool CNetClient::OnRejoined(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_REJOINED);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CRejoinedMessage* message = static_cast<CRejoinedMessage*>(event->GetParamRef());
 
 	client->PushGuiMessage(
@@ -868,11 +913,10 @@ bool CNetClient::OnRejoined(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetClient::OnKicked(void *context, CFsmEvent* event)
+bool CNetClient::OnKicked(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_KICKED);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CKickedMessage* message = static_cast<CKickedMessage*>(event->GetParamRef());
 
 	client->PushGuiMessage(
@@ -883,13 +927,12 @@ bool CNetClient::OnKicked(void *context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetClient::OnClientTimeout(void *context, CFsmEvent* event)
+bool CNetClient::OnClientTimeout(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	// Report the timeout of some other client
 
 	ENSURE(event->GetType() == (uint)NMT_CLIENT_TIMEOUT);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CClientTimeoutMessage* message = static_cast<CClientTimeoutMessage*>(event->GetParamRef());
 
 	client->PushGuiMessage(
@@ -901,13 +944,12 @@ bool CNetClient::OnClientTimeout(void *context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetClient::OnClientPerformance(void *context, CFsmEvent* event)
+bool CNetClient::OnClientPerformance(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	// Performance statistics for one or multiple clients
 
 	ENSURE(event->GetType() == (uint)NMT_CLIENT_PERFORMANCE);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CClientPerformanceMessage* message = static_cast<CClientPerformanceMessage*>(event->GetParamRef());
 
 	// Display warnings for other clients with bad ping
@@ -926,11 +968,10 @@ bool CNetClient::OnClientPerformance(void *context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetClient::OnClientsLoading(void *context, CFsmEvent *event)
+bool CNetClient::OnClientsLoading(CNetClient* client, CFsmEvent<CNetMessage*> *event)
 {
 	ENSURE(event->GetType() == (uint)NMT_CLIENTS_LOADING);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CClientsLoadingMessage* message = static_cast<CClientsLoadingMessage*>(event->GetParamRef());
 
 	std::vector<CStr> guids;
@@ -944,11 +985,10 @@ bool CNetClient::OnClientsLoading(void *context, CFsmEvent *event)
 	return true;
 }
 
-bool CNetClient::OnClientPaused(void *context, CFsmEvent *event)
+bool CNetClient::OnClientPaused(CNetClient* client, CFsmEvent<CNetMessage*> *event)
 {
 	ENSURE(event->GetType() == (uint)NMT_CLIENT_PAUSED);
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CClientPausedMessage* message = static_cast<CClientPausedMessage*>(event->GetParamRef());
 
 	client->PushGuiMessage(
@@ -959,11 +999,9 @@ bool CNetClient::OnClientPaused(void *context, CFsmEvent *event)
 	return true;
 }
 
-bool CNetClient::OnLoadedGame(void* context, CFsmEvent* event)
+bool CNetClient::OnLoadedGame(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_LOADED_GAME);
-
-	CNetClient* client = static_cast<CNetClient*>(context);
 
 	// All players have loaded the game - start running the turn manager
 	// so that the game begins
@@ -980,11 +1018,10 @@ bool CNetClient::OnLoadedGame(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetClient::OnInGame(void *context, CFsmEvent* event)
+bool CNetClient::OnInGame(CNetClient* client, CFsmEvent<CNetMessage*>* event)
 {
 	// TODO: should split each of these cases into a separate method
 
-	CNetClient* client = static_cast<CNetClient*>(context);
 	CNetMessage* message = static_cast<CNetMessage*>(event->GetParamRef());
 
 	if (message)
@@ -1005,6 +1042,31 @@ bool CNetClient::OnInGame(void *context, CFsmEvent* event)
 			client->m_ClientTurnManager->FinishedAllCommands(endMessage->m_Turn, endMessage->m_TurnLength);
 		}
 	}
+
+	return true;
+}
+
+bool CNetClient::OnFlare(CNetClient* client, CFsmEvent<CNetMessage*>* event)
+{
+	ENSURE(event->GetType() == static_cast<uint>(NMT_FLARE));
+
+	CFlareMessage* message = static_cast<CFlareMessage*>(event->GetParamRef());
+
+	const ScriptInterface& scriptInterface = client->m_Game->GetSimulation2()->GetScriptInterface();
+	ScriptRequest rq(scriptInterface);
+	JS::RootedValue position(rq.cx);
+	Script::CreateObject(
+		rq, &position,
+		// The coordinates are transmitted as strings (because because direct (de)serialisation of floating point numbers is not supported).
+		"x", message->m_PositionX.ToDouble(),
+		"y", message->m_PositionY.ToDouble(),
+		"z", message->m_PositionZ.ToDouble()
+	);
+
+	client->PushGuiMessage(
+		"type", "flare",
+		"guid", message->m_GUID,
+		"position", position);
 
 	return true;
 }

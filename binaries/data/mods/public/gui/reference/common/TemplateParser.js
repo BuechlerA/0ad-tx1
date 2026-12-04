@@ -28,13 +28,13 @@ class TemplateParser
 		if (!AuraTemplateExists(auraName))
 			return null;
 
-		let template = this.TemplateLoader.loadAuraTemplate(auraName);
-		let parsed = GetAuraDataHelper(template);
+		const template = this.TemplateLoader.loadAuraTemplate(auraName);
+		const parsed = GetAuraDataHelper(template);
 
 		if (template.civ)
 			parsed.civ = template.civ;
 
-		let affectedPlayers = template.affectedPlayers || this.AuraAffectedPlayerDefault;
+		const affectedPlayers = template.affectedPlayers || this.AuraAffectedPlayerDefault;
 		parsed.affectsTeam = this.AuraTeamIndicators.some(indicator => affectedPlayers.includes(indicator));
 		parsed.affectsSelf = this.AuraSelfIndicators.some(indicator => affectedPlayers.includes(indicator));
 
@@ -59,24 +59,37 @@ class TemplateParser
 		if (!Engine.TemplateExists(templateName))
 			return null;
 
-		let template = this.TemplateLoader.loadEntityTemplate(templateName, civCode);
-		let parsed = GetTemplateDataHelper(template, null, this.TemplateLoader.auraData, this.modifiers[civCode] || {});
+		const template = this.TemplateLoader.loadEntityTemplate(templateName, civCode);
+		const parsed = GetTemplateDataHelper(template, null, this.TemplateLoader.auraData, g_ResourceData, this.modifiers[civCode] || {});
 		parsed.name.internal = templateName;
 
 		parsed.history = template.Identity.History;
 
-		parsed.production = this.TemplateLoader.deriveProductionQueue(template, civCode);
+		parsed.production = this.TemplateLoader.deriveProduction(template, civCode);
 		if (template.Builder)
 			parsed.builder = this.TemplateLoader.deriveBuildQueue(template, civCode);
 
 		// Set the minimum phase that this entity is available.
 		// For gaia objects, this is meaningless.
-		if (!parsed.requiredTechnology)
+		// Complex requirements are too difficult to process for now, so assume the first phase.
+		if (!parsed.requirements?.Techs)
 			parsed.phase = this.phaseList[0];
-		else if (this.TemplateLoader.isPhaseTech(parsed.requiredTechnology))
-			parsed.phase = this.getActualPhase(parsed.requiredTechnology);
 		else
-			parsed.phase = this.getPhaseOfTechnology(parsed.requiredTechnology, civCode);
+		{
+			let highestPhaseIndex = 0;
+			for (const tech of parsed.requirements.Techs._string.split(" "))
+			{
+				if (tech[0] === "!")
+					continue;
+
+				const phaseIndex = this.phaseList.indexOf(
+					this.TemplateLoader.isPhaseTech(tech) ? this.getActualPhase(tech) :
+						this.getPhaseOfTechnology(tech, civCode));
+				if (phaseIndex > highestPhaseIndex)
+					highestPhaseIndex = phaseIndex;
+			}
+			parsed.phase = this.phaseList[highestPhaseIndex];
+		}
 
 		if (template.Identity.Rank)
 			parsed.promotion = {
@@ -111,15 +124,15 @@ class TemplateParser
 
 			let health;
 
-			for (let wSegm in parsed.wallSet.templates)
+			for (const wSegm in parsed.wallSet.templates)
 			{
 				if (wSegm == "fort" || wSegm == "curves")
 					continue;
 
-				let wPart = this.getEntity(parsed.wallSet.templates[wSegm], civCode);
+				const wPart = this.getEntity(parsed.wallSet.templates[wSegm], civCode);
 				parsed.wallset[wSegm] = wPart;
 
-				for (let research of wPart.production.techs)
+				for (const research of wPart.production.techs)
 					parsed.production.techs.push(research);
 
 				if (wPart.upgrades)
@@ -139,9 +152,9 @@ class TemplateParser
 			}
 
 			if (parsed.wallSet.templates.curves)
-				for (let curve of parsed.wallSet.templates.curves)
+				for (const curve of parsed.wallSet.templates.curves)
 				{
-					let wPart = this.getEntity(curve, civCode);
+					const wPart = this.getEntity(curve, civCode);
 					health.min = Math.min(health.min, wPart.health);
 					health.max = Math.max(health.max, wPart.health);
 				}
@@ -179,8 +192,8 @@ class TemplateParser
 		else if (technologyName in this.techs[civCode])
 			return this.techs[civCode][technologyName];
 
-		let template = this.TemplateLoader.loadTechnologyTemplate(technologyName);
-		let tech = GetTechnologyDataHelper(template, civCode, g_ResourceData);
+		const template = this.TemplateLoader.loadTechnologyTemplate(technologyName);
+		const tech = GetTechnologyDataHelper(template, civCode, g_ResourceData, this.modifiers[civCode] || {});
 		tech.name.internal = technologyName;
 
 		if (template.pair !== undefined)
@@ -219,14 +232,14 @@ class TemplateParser
 		if (civCode in this.players)
 			return this.players[civCode];
 
-		let template = this.TemplateLoader.loadPlayerTemplate(civCode);
-		let parsed = {
+		const template = this.TemplateLoader.loadPlayerTemplate(civCode);
+		const parsed = {
 			"civbonuses": [],
 			"teambonuses": [],
 		};
 
 		if (template.Auras)
-			for (let auraTemplateName of template.Auras._string.split(/\s+/))
+			for (const auraTemplateName of template.Auras._string.split(/\s+/))
 				if (AuraTemplateExists(auraTemplateName))
 					if (this.getAura(auraTemplateName).affectsTeam)
 						parsed.teambonuses.push(auraTemplateName);
@@ -246,24 +259,36 @@ class TemplateParser
 	 */
 	getActualUpgradeData(upgradesInfo, civCode)
 	{
-		let newUpgrades = [];
-		for (let upgrade of upgradesInfo)
+		const newUpgrades = [];
+		for (const upgrade of upgradesInfo)
 		{
 			upgrade.entity = upgrade.entity.replace(/\{(civ|native)\}/g, civCode);
 
-			let data = GetTemplateDataHelper(this.TemplateLoader.loadEntityTemplate(upgrade.entity, civCode), null, this.TemplateLoader.auraData, this.modifiers[civCode] || {});
+			const data = GetTemplateDataHelper(this.TemplateLoader.loadEntityTemplate(upgrade.entity, civCode), null, this.TemplateLoader.auraData, g_ResourceData, this.modifiers[civCode] || {});
 			data.name.internal = upgrade.entity;
 			data.cost = upgrade.cost;
 			data.icon = upgrade.icon || data.icon;
 			data.tooltip = upgrade.tooltip || data.tooltip;
-			data.requiredTechnology = upgrade.requiredTechnology || data.requiredTechnology;
+			data.requirements = upgrade.requirements || data.requirements;
 
-			if (!data.requiredTechnology)
+			if (!data.requirements?.Techs)
 				data.phase = this.phaseList[0];
-			else if (this.TemplateLoader.isPhaseTech(data.requiredTechnology))
-				data.phase = this.getActualPhase(data.requiredTechnology);
 			else
-				data.phase = this.getPhaseOfTechnology(data.requiredTechnology, civCode);
+			{
+				let highestPhaseIndex = 0;
+				for (const tech of data.requirements.Techs._string.split(" "))
+				{
+					if (tech[0] === "!")
+						continue;
+
+					const phaseIndex = this.phaseList.indexOf(
+						this.TemplateLoader.isPhaseTech(tech) ? this.getActualPhase(tech) :
+							this.getPhaseOfTechnology(tech, civCode));
+					if (phaseIndex > highestPhaseIndex)
+						highestPhaseIndex = phaseIndex;
+				}
+				data.phase = this.phaseList[highestPhaseIndex];
+			}
 
 			newUpgrades.push(data);
 		}
@@ -294,13 +319,13 @@ class TemplateParser
 				return this.phaseList[phaseIdx - 1];
 		}
 
-		let techReqs = this.getTechnology(techName, civCode).reqs;
+		const techReqs = this.getTechnology(techName, civCode).reqs;
 		if (!techReqs)
 			return false;
 
-		for (let option of techReqs)
+		for (const option of techReqs)
 			if (option.techs)
-				for (let tech of option.techs)
+				for (const tech of option.techs)
 				{
 					if (basename(tech).startsWith("phase"))
 						return tech;
@@ -346,15 +371,18 @@ class TemplateParser
 
 	derivePhaseList(technologyList, civCode)
 	{
+		// Wipe all cached phase data. It contains the previous civ's SpecificNames which wouldn't be reloaded otherwise.
+		this.phases = {};
+
 		// Load all of a civ's specific phase technologies
-		for (let techcode of technologyList)
+		for (const techcode of technologyList)
 			if (this.TemplateLoader.isPhaseTech(techcode))
 				this.getTechnology(techcode, civCode);
 
 		this.phaseList = UnravelPhases(this.phases);
 
 		// Make sure all required generic phases are loaded and parsed
-		for (let phasecode of this.phaseList)
+		for (const phasecode of this.phaseList)
 			this.getTechnology(phasecode, civCode);
 	}
 
@@ -363,11 +391,11 @@ class TemplateParser
 		if (!reqsA || !reqsB)
 			return false;
 
-		let finalReqs = clone(reqsA);
+		const finalReqs = clone(reqsA);
 
-		for (let option of reqsB)
-			for (let type in option)
-				for (let opt in finalReqs)
+		for (const option of reqsB)
+			for (const type in option)
+				for (const opt in finalReqs)
 				{
 					if (!finalReqs[opt][type])
 						finalReqs[opt][type] = [];

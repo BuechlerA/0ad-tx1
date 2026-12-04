@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,15 +18,19 @@
 #ifndef INCLUDED_SHADERDEFINES
 #define INCLUDED_SHADERDEFINES
 
-#include "graphics/ShaderProgramPtr.h"
-#include "ps/CStr.h"
+#include "maths/Vector4D.h"
 #include "ps/CStrIntern.h"
+#include "ps/containers/StaticVector.h"
 
+#include <cstddef>
 #include <map>
+#include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
-class CVector4D;
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class IShaderProgram; }
 
 /**
  * Represents a mapping of name strings to value, for use with
@@ -99,12 +103,17 @@ public:
 		// Name/value pair
 		using Item = std::pair<CStrIntern, value_t>;
 
-		// Sorted by name; no duplicated names
-		std::vector<Item> items;
+		// Sorted by name; no duplicated names. We can use the StaticVector
+		// because we shouldn't have too many shader parameters of a single
+		// type.
+		using ItemsContainers = PS::StaticVector<Item, 32>;
+		ItemsContainers items;
 
 		size_t hash;
 
 		void RecalcHash();
+
+		static bool NameLess(const Item& a, const Item& b);
 	};
 
 	struct SItemsHash
@@ -178,7 +187,9 @@ public:
 	/**
 	 * Bind the collection of uniforms onto the given shader.
 	 */
-	void BindUniforms(const CShaderProgramPtr& shader) const;
+	void BindUniforms(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IShaderProgram* shader) const;
 };
 
 // Add here the types of queries we can make in the renderer
@@ -204,31 +215,6 @@ public:
 	RenderQuery GetItem(size_t i) const { return m_Items[i]; }
 private:
 	std::vector<RenderQuery> m_Items;
-};
-
-
-enum DEFINE_CONDITION_TYPES
-{
-	DCOND_DISTANCE
-};
-
-class CShaderConditionalDefines
-{
-public:
-	struct CondDefine
-	{
-		CStrIntern m_DefName;
-		CStrIntern m_DefValue;
-		int m_CondType;
-		std::vector<float> m_CondArgs;
-	};
-
-	void Add(const char* defname, const char* defvalue, int type, std::vector<float> &args);
-	size_t GetSize() const { return m_Defines.size(); }
-	const CondDefine& GetItem(size_t i) const { return m_Defines[i]; }
-
-private:
-	std::vector<CondDefine> m_Defines;
 };
 
 #endif // INCLUDED_SHADERDEFINES

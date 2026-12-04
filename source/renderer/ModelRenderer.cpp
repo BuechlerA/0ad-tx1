@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,30 +17,52 @@
 
 #include "precompiled.h"
 
+#include "graphics/Camera.h"
 #include "graphics/Color.h"
 #include "graphics/LightEnv.h"
 #include "graphics/Material.h"
 #include "graphics/Model.h"
 #include "graphics/ModelDef.h"
+#include "graphics/SColor.h"
+#include "graphics/ShaderDefines.h"
 #include "graphics/ShaderManager.h"
+#include "graphics/ShaderTechnique.h"
+#include "graphics/ShaderTechniquePtr.h"
+#include "graphics/Texture.h"
 #include "graphics/TextureManager.h"
-#include "lib/allocators/DynamicArena.h"
+#include "lib/alignment.h"
 #include "lib/allocators/STLAllocators.h"
+#include "lib/debug.h"
 #include "lib/hash.h"
-#include "lib/ogl.h"
+#include "maths/Matrix3D.h"
+#include "maths/Vector2D.h"
 #include "maths/Vector3D.h"
-#include "maths/Vector4D.h"
 #include "ps/CLogger.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
+#include "ps/memory/LinearAllocator.h"
 #include "ps/Profile.h"
 #include "renderer/MikktspaceWrap.h"
 #include "renderer/ModelRenderer.h"
 #include "renderer/ModelVertexRenderer.h"
-#include "renderer/Renderer.h"
 #include "renderer/RenderModifiers.h"
+#include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/SkyManager.h"
 #include "renderer/TimeManager.h"
+#include "renderer/VertexArray.h"
 #include "renderer/WaterManager.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <utility>
 
 ///////////////////////////////////////////////////////////////////////////////////////////////
 // ModelRenderer implementation
@@ -114,7 +136,7 @@ void ModelRenderer::BuildColor4ub(
 
 	CModelDefPtr mdef = model->GetModelDef();
 	size_t numVertices = mdef->GetNumVertices();
-	const CLightEnv& lightEnv = g_Renderer.GetLightEnv();
+	const CLightEnv& lightEnv = g_Renderer.GetSceneRenderer().GetLightEnv();
 	CColor shadingColor = model->GetShadingColor();
 
 	for (size_t j = 0; j < numVertices; ++j)
@@ -141,13 +163,14 @@ void ModelRenderer::BuildUV(
 		const VertexArrayIterator<float[2]>& UV,
 		int UVset)
 {
-	size_t numVertices = mdef->GetNumVertices();
-	SModelVertex* vertices = mdef->GetVertices();
+	const size_t numVertices = mdef->GetNumVertices();
+	const size_t numberOfUVPerVertex = mdef->GetNumUVsPerVertex();
 
 	for (size_t j = 0; j < numVertices; ++j)
 	{
-		UV[j][0] = vertices[j].m_UVs[UVset * 2];
-		UV[j][1] = 1.0 - vertices[j].m_UVs[UVset * 2 + 1];
+		const CVector2D& uv = mdef->GetUVCoordinates()[j * numberOfUVPerVertex + UVset];
+		UV[j][0] = uv.X;
+		UV[j][1] = 1.0 - uv.Y;
 	}
 }
 
@@ -192,7 +215,7 @@ struct ShaderModelRenderer::ShaderModelRendererInternals
 	ModelVertexRendererPtr vertexRenderer;
 
 	/// List of submitted models for rendering in this frame
-	std::vector<CModel*> submissions[CRenderer::CULL_MAX];
+	std::vector<CModel*> submissions[CSceneRenderer::CULL_MAX];
 };
 
 
@@ -217,6 +240,7 @@ void ShaderModelRenderer::Submit(int cullGroup, CModel* model)
 	const void* key = m->vertexRenderer.get();
 	if (!rdata || rdata->GetKey() != key)
 	{
+		model->InvalidatePosition();
 		rdata = m->vertexRenderer->CreateModelData(key, model);
 		model->SetRenderData(rdata);
 		model->SetDirty(~0u);
@@ -227,30 +251,42 @@ void ShaderModelRenderer::Submit(int cullGroup, CModel* model)
 
 
 // Call update for all submitted models and enter the rendering phase
-void ShaderModelRenderer::PrepareModels()
+void ShaderModelRenderer::PrepareModels(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-	for (int cullGroup = 0; cullGroup < CRenderer::CULL_MAX; ++cullGroup)
+	for (int cullGroup = 0; cullGroup < CSceneRenderer::CULL_MAX; ++cullGroup)
 	{
-		for (size_t i = 0; i < m->submissions[cullGroup].size(); ++i)
+		for (CModel* model : m->submissions[cullGroup])
 		{
-			CModel* model = m->submissions[cullGroup][i];
-
 			model->ValidatePosition();
 
 			CModelRData* rdata = static_cast<CModelRData*>(model->GetRenderData());
 			ENSURE(rdata->GetKey() == m->vertexRenderer.get());
+		}
 
-			m->vertexRenderer->UpdateModelData(model, rdata, rdata->m_UpdateFlags);
+		m->vertexRenderer->UpdateModelsData(deviceCommandContext, m->submissions[cullGroup]);
+
+		for (CModel* model : m->submissions[cullGroup])
+		{
+			CModelRData* rdata = static_cast<CModelRData*>(model->GetRenderData());
 			rdata->m_UpdateFlags = 0;
 		}
 	}
 }
 
+void ShaderModelRenderer::UploadModels(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
+{
+	for (int cullGroup = 0; cullGroup < CSceneRenderer::CULL_MAX; ++cullGroup)
+	{
+		m->vertexRenderer->UploadModelsData(deviceCommandContext, m->submissions[cullGroup]);
+	}
+}
 
 // Clear the submissions list
 void ShaderModelRenderer::EndFrame()
 {
-	for (int cullGroup = 0; cullGroup < CRenderer::CULL_MAX; ++cullGroup)
+	for (int cullGroup = 0; cullGroup < CSceneRenderer::CULL_MAX; ++cullGroup)
 		m->submissions[cullGroup].clear();
 }
 
@@ -328,8 +364,7 @@ struct SMRMaterialBucketKeyHash
 struct SMRTechBucket
 {
 	CShaderTechniquePtr tech;
-	CModel** models;
-	size_t numModels;
+	std::span<CModel*> models;
 
 	// Model list is stored as pointers, not as a std::vector,
 	// so that sorting lists of this struct is fast
@@ -343,13 +378,15 @@ struct SMRCompareTechBucket
 	}
 };
 
-void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShaderDefines& context, int cullGroup, int flags)
+void ShaderModelRenderer::Render(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	const RenderModifierPtr& modifier, const CShaderDefines& context, int cullGroup, int flags)
 {
 	if (m->submissions[cullGroup].empty())
 		return;
 
 	CMatrix3D worldToCam;
-	g_Renderer.GetViewCamera().GetOrientation().GetInverse(worldToCam);
+	g_Renderer.GetSceneRenderer().GetViewCamera().GetOrientation().GetInverse(worldToCam);
 
 	/*
 	 * Rendering approach:
@@ -404,10 +441,9 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 	 * list in each, rebinding the GL state whenever it changes.
 	 */
 
-	using Arena = Allocators::DynamicArena<256 * KiB>;
+	PS::Memory::ScopedLinearAllocator scopedLinearAllocator{g_Renderer.GetLinearAllocator()};
 
-	Arena arena;
-	using ModelListAllocator = ProxyAllocator<CModel*, Arena>;
+	using ModelListAllocator = ProxyAllocator<CModel*, PS::Memory::ScopedLinearAllocator>;
 	using ModelList_t = std::vector<CModel*, ModelListAllocator>;
 	using MaterialBuckets_t = std::unordered_map<
 		SMRMaterialBucketKey,
@@ -416,9 +452,9 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 		std::equal_to<SMRMaterialBucketKey>,
 		ProxyAllocator<
 			std::pair<const SMRMaterialBucketKey, ModelList_t>,
-			Arena> >;
+			PS::Memory::ScopedLinearAllocator>>;
 
-	MaterialBuckets_t materialBuckets((MaterialBuckets_t::allocator_type(arena)));
+	MaterialBuckets_t materialBuckets((MaterialBuckets_t::allocator_type(scopedLinearAllocator)));
 
 	{
 		PROFILE3("bucketing by material");
@@ -426,40 +462,14 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 		for (size_t i = 0; i < m->submissions[cullGroup].size(); ++i)
 		{
 			CModel* model = m->submissions[cullGroup][i];
-
-			uint32_t condFlags = 0;
-
-			const CShaderConditionalDefines& condefs = model->GetMaterial().GetConditionalDefines();
-			for (size_t j = 0; j < condefs.GetSize(); ++j)
-			{
-				const CShaderConditionalDefines::CondDefine& item = condefs.GetItem(j);
-				int type = item.m_CondType;
-				switch (type)
-				{
-					case DCOND_DISTANCE:
-					{
-						CVector3D modelpos = model->GetTransform().GetTranslation();
-						float dist = worldToCam.Transform(modelpos).Z;
-
-						float dmin = item.m_CondArgs[0];
-						float dmax = item.m_CondArgs[1];
-
-						if ((dmin < 0 || dist >= dmin) && (dmax < 0 || dist < dmax))
-							condFlags |= (1 << j);
-
-						break;
-					}
-				}
-			}
-
-			CShaderDefines defs = model->GetMaterial().GetShaderDefines(condFlags);
-			SMRMaterialBucketKey key(model->GetMaterial().GetShaderEffect(), defs);
+			const CShaderDefines& defines = model->GetMaterial().GetShaderDefines();
+			SMRMaterialBucketKey key(model->GetMaterial().GetShaderEffect(), defines);
 
 			MaterialBuckets_t::iterator it = materialBuckets.find(key);
 			if (it == materialBuckets.end())
 			{
 				std::pair<MaterialBuckets_t::iterator, bool> inserted = materialBuckets.insert(
-					std::make_pair(key, ModelList_t(ModelList_t::allocator_type(arena))));
+					std::make_pair(key, ModelList_t(ModelList_t::allocator_type(scopedLinearAllocator))));
 				inserted.first->second.reserve(32);
 				inserted.first->second.push_back(model);
 			}
@@ -470,25 +480,27 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 		}
 	}
 
-	using SortByDistItemsAllocator = ProxyAllocator<SMRSortByDistItem, Arena>;
-	std::vector<SMRSortByDistItem, SortByDistItemsAllocator> sortByDistItems((SortByDistItemsAllocator(arena)));
+	using SortByDistItemsAllocator = ProxyAllocator<SMRSortByDistItem, PS::Memory::ScopedLinearAllocator>;
+	std::vector<SMRSortByDistItem, SortByDistItemsAllocator> sortByDistItems((SortByDistItemsAllocator(scopedLinearAllocator)));
 
-	using SortByTechItemsAllocator = ProxyAllocator<CShaderTechniquePtr, Arena>;
-	std::vector<CShaderTechniquePtr, SortByTechItemsAllocator> sortByDistTechs((SortByTechItemsAllocator(arena)));
+	using SortByTechItemsAllocator = ProxyAllocator<CShaderTechniquePtr, PS::Memory::ScopedLinearAllocator>;
+	std::vector<CShaderTechniquePtr, SortByTechItemsAllocator> sortByDistTechs((SortByTechItemsAllocator(scopedLinearAllocator)));
 		// indexed by sortByDistItems[i].techIdx
 		// (which stores indexes instead of CShaderTechniquePtr directly
 		// to avoid the shared_ptr copy cost when sorting; maybe it'd be better
 		// if we just stored raw CShaderTechnique* and assumed the shader manager
 		// will keep it alive long enough)
 
-	using TechBucketsAllocator =  ProxyAllocator<SMRTechBucket, Arena>;
-	std::vector<SMRTechBucket, TechBucketsAllocator> techBuckets((TechBucketsAllocator(arena)));
+	using TechBucketsAllocator =  ProxyAllocator<SMRTechBucket, PS::Memory::ScopedLinearAllocator>;
+	std::vector<SMRTechBucket, TechBucketsAllocator> techBuckets((TechBucketsAllocator(scopedLinearAllocator)));
 
 	{
 		PROFILE3("processing material buckets");
 		for (MaterialBuckets_t::iterator it = materialBuckets.begin(); it != materialBuckets.end(); ++it)
 		{
-			CShaderTechniquePtr tech = g_Renderer.GetShaderManager().LoadEffect(it->first.effect, context, it->first.defines);
+			CShaderDefines defines = context;
+			defines.SetMany(it->first.defines);
+			CShaderTechniquePtr tech = g_Renderer.GetShaderManager().LoadEffect(it->first.effect, defines);
 
 			// Skip invalid techniques (e.g. from data file errors)
 			if (!tech)
@@ -526,7 +538,7 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 				std::sort(it->second.begin(), it->second.end(), SMRBatchModel());
 
 				// Add a tech bucket pointing at this model list
-				SMRTechBucket techBucket = { tech, &it->second[0], it->second.size() };
+				SMRTechBucket techBucket{tech, it->second};
 				techBuckets.push_back(techBucket);
 			}
 		}
@@ -542,7 +554,7 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 	// (This exists primarily because techBuckets wants a CModel**;
 	// we could avoid the cost of copying into this list by adding
 	// a stride length into techBuckets and not requiring contiguous CModel*s)
-	std::vector<CModel*, ModelListAllocator> sortByDistModels((ModelListAllocator(arena)));
+	std::vector<CModel*, ModelListAllocator> sortByDistModels((ModelListAllocator(scopedLinearAllocator)));
 
 	if (!sortByDistItems.empty())
 	{
@@ -570,7 +582,8 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 				if (techIdx != currentTechIdx)
 				{
 					// Start of a new run - push the old run into a new tech bucket
-					SMRTechBucket techBucket = { sortByDistTechs[currentTechIdx], &sortByDistModels[start], end - start };
+					SMRTechBucket techBucket{sortByDistTechs[currentTechIdx],
+						{sortByDistModels.data() + start, end - start}};
 					techBuckets.push_back(techBucket);
 					start = end;
 					currentTechIdx = techIdx;
@@ -578,10 +591,13 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 			}
 
 			// Add the tech bucket for the final run
-			SMRTechBucket techBucket = { sortByDistTechs[currentTechIdx], &sortByDistModels[start], sortByDistItems.size() - start };
+			SMRTechBucket techBucket{sortByDistTechs[currentTechIdx],
+				{sortByDistModels.data() + start, sortByDistItems.size() - start}};
 			techBuckets.push_back(techBucket);
 		}
 	}
+
+	const double time = g_Renderer.GetTimeManager().GetGlobalTime();
 
 	{
 		PROFILE3("rendering bucketed submissions");
@@ -591,19 +607,19 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 		// This vector keeps track of texture changes during rendering. It is kept outside the
 		// loops to avoid excessive reallocations. The token allocation of 64 elements
 		// should be plenty, though it is reallocated below (at a cost) if necessary.
-		using TextureListAllocator = ProxyAllocator<CTexture*, Arena>;
-		std::vector<CTexture*, TextureListAllocator> currentTexs((TextureListAllocator(arena)));
+		using TextureListAllocator = ProxyAllocator<CTexture*, PS::Memory::ScopedLinearAllocator>;
+		std::vector<CTexture*, TextureListAllocator> currentTexs((TextureListAllocator(scopedLinearAllocator)));
 		currentTexs.reserve(64);
 
 		// texBindings holds the identifier bindings in the shader, which can no longer be defined
 		// statically in the ShaderRenderModifier class. texBindingNames uses interned strings to
 		// keep track of when bindings need to be reevaluated.
-		using BindingListAllocator = ProxyAllocator<CShaderProgram::Binding, Arena>;
-		std::vector<CShaderProgram::Binding, BindingListAllocator> texBindings((BindingListAllocator(arena)));
+		using BindingListAllocator = ProxyAllocator<int32_t, PS::Memory::ScopedLinearAllocator>;
+		std::vector<int32_t, BindingListAllocator> texBindings((BindingListAllocator(scopedLinearAllocator)));
 		texBindings.reserve(64);
 
-		using BindingNamesListAllocator = ProxyAllocator<CStrIntern, Arena>;
-		std::vector<CStrIntern, BindingNamesListAllocator> texBindingNames((BindingNamesListAllocator(arena)));
+		using BindingNamesListAllocator = ProxyAllocator<CStrIntern, PS::Memory::ScopedLinearAllocator>;
+		std::vector<CStrIntern, BindingNamesListAllocator> texBindingNames((BindingNamesListAllocator(scopedLinearAllocator)));
 		texBindingNames.reserve(64);
 
 		while (idxTechStart < techBuckets.size())
@@ -621,14 +637,18 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 			// For each of the technique's passes, render all the models in this run
 			for (int pass = 0; pass < currentTech->GetNumPasses(); ++pass)
 			{
-				currentTech->BeginPass(pass);
+				deviceCommandContext->SetGraphicsPipelineState(
+					currentTech->GetGraphicsPipelineState(pass));
+				deviceCommandContext->BeginPass();
 
-				const CShaderProgramPtr& shader = currentTech->GetShader(pass);
-				int streamflags = shader->GetStreamFlags();
+				Renderer::Backend::IShaderProgram* shader = currentTech->GetShader(pass);
 
-				modifier->BeginPass(shader);
+				modifier->BeginPass(deviceCommandContext, shader);
 
-				m->vertexRenderer->BeginPass(streamflags);
+				// TODO: Use a more generic approach to handle bound queries.
+				bool boundTime = false;
+				bool boundWaterTexture = false;
+				bool boundSkyCube = false;
 
 				// When the shader technique changes, textures need to be
 				// rebound, so ensure there are no remnants from the last pass.
@@ -642,12 +662,8 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 
 				for (size_t idx = idxTechStart; idx < idxTechEnd; ++idx)
 				{
-					CModel** models = techBuckets[idx].models;
-					size_t numModels = techBuckets[idx].numModels;
-					for (size_t i = 0; i < numModels; ++i)
+					for (CModel* model : techBuckets[idx].models)
 					{
-						CModel* model = models[i];
-
 						if (flags && !(model->GetFlags() & flags))
 							continue;
 
@@ -659,12 +675,12 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 						if (currentTexs.size() != samplersNum)
 						{
 							currentTexs.resize(samplersNum, NULL);
-							texBindings.resize(samplersNum, CShaderProgram::Binding());
+							texBindings.resize(samplersNum, -1);
 							texBindingNames.resize(samplersNum, CStrIntern());
 
 							// ensure they are definitely empty
-							std::fill(texBindings.begin(), texBindings.end(), CShaderProgram::Binding());
-							std::fill(currentTexs.begin(), currentTexs.end(), (CTexture*)NULL);
+							std::fill(texBindings.begin(), texBindings.end(), -1);
+							std::fill(currentTexs.begin(), currentTexs.end(), nullptr);
 							std::fill(texBindingNames.begin(), texBindingNames.end(), CStrIntern());
 						}
 
@@ -675,17 +691,19 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 
 							// check that the handles are current
 							// and reevaluate them if necessary
-							if (texBindingNames[s] != samp.Name || !texBindings[s].Active())
+							if (texBindingNames[s] != samp.Name || texBindings[s] < 0)
 							{
-								texBindings[s] = shader->GetTextureBinding(samp.Name);
+								texBindings[s] = shader->GetBindingSlot(samp.Name);
 								texBindingNames[s] = samp.Name;
 							}
 
 							// same with the actual sampler bindings
 							CTexture* newTex = samp.Sampler.get();
-							if (texBindings[s].Active() && newTex != currentTexs[s])
+							if (texBindings[s] >= 0 && newTex != currentTexs[s])
 							{
-								shader->BindTexture(texBindings[s], newTex->GetHandle());
+								newTex->UploadBackendTextureIfNeeded(deviceCommandContext);
+								deviceCommandContext->SetTexture(
+									texBindings[s], newTex->GetBackendTexture());
 								currentTexs[s] = newTex;
 							}
 						}
@@ -695,7 +713,7 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 						if (newModeldef != currentModeldef)
 						{
 							currentModeldef = newModeldef;
-							m->vertexRenderer->PrepareModelDef(shader, streamflags, *currentModeldef);
+							m->vertexRenderer->PrepareModelDef(deviceCommandContext, *currentModeldef);
 						}
 
 						// Bind all uniforms when any change
@@ -703,7 +721,7 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 						if (newStaticUniforms != currentStaticUniforms)
 						{
 							currentStaticUniforms = newStaticUniforms;
-							currentStaticUniforms.BindUniforms(shader);
+							currentStaticUniforms.BindUniforms(deviceCommandContext, shader);
 						}
 
 						const CShaderRenderQueries& renderQueries = model->GetMaterial().GetRenderQueries();
@@ -713,43 +731,58 @@ void ShaderModelRenderer::Render(const RenderModifierPtr& modifier, const CShade
 							CShaderRenderQueries::RenderQuery rq = renderQueries.GetItem(q);
 							if (rq.first == RQUERY_TIME)
 							{
-								CShaderProgram::Binding binding = shader->GetUniformBinding(rq.second);
-								if (binding.Active())
+								if (!boundTime)
 								{
-									double time = g_Renderer.GetTimeManager().GetGlobalTime();
-									shader->Uniform(binding, time, 0.0f, 0.0f, 0.0f);
+									deviceCommandContext->SetUniform(
+										shader->GetBindingSlot(rq.second), time);
+									boundTime = true;
 								}
 							}
 							else if (rq.first == RQUERY_WATER_TEX)
 							{
-								WaterManager* WaterMgr = g_Renderer.GetWaterManager();
-								double time = WaterMgr->m_WaterTexTimer;
-								double period = 1.6;
-								int curTex = static_cast<int>(time * 60.0 / period) % 60;
-
-								if (WaterMgr->m_RenderWater && WaterMgr->WillRenderFancyWater())
-									shader->BindTexture(str_waterTex, WaterMgr->m_NormalMap[curTex]);
-								else
-									shader->BindTexture(str_waterTex, g_Renderer.GetTextureManager().GetErrorTexture());
+								if (!boundWaterTexture)
+								{
+									const double period = 1.6;
+									const WaterManager& waterManager = g_Renderer.GetSceneRenderer().GetWaterManager();
+									if (waterManager.m_RenderWater && waterManager.WillRenderFancyWater())
+									{
+										const CTexturePtr& waterTexture = waterManager.m_NormalMap[waterManager.GetCurrentTextureIndex(period)];
+										waterTexture->UploadBackendTextureIfNeeded(deviceCommandContext);
+										deviceCommandContext->SetTexture(
+											shader->GetBindingSlot(str_waterTex),
+											waterTexture->GetBackendTexture());
+									}
+									else
+									{
+										deviceCommandContext->SetTexture(
+											shader->GetBindingSlot(str_waterTex),
+											g_Renderer.GetTextureManager().GetErrorTexture()->GetBackendTexture());
+									}
+									boundWaterTexture = true;
+								}
 							}
 							else if (rq.first == RQUERY_SKY_CUBE)
 							{
-								shader->BindTexture(str_skyCube, g_Renderer.GetSkyManager()->GetSkyCube());
+								if (!boundSkyCube)
+								{
+									deviceCommandContext->SetTexture(
+										shader->GetBindingSlot(str_skyCube),
+										g_Renderer.GetSceneRenderer().GetSkyManager().GetSkyCube());
+									boundSkyCube = true;
+								}
 							}
 						}
 
-						modifier->PrepareModel(shader, model);
+						modifier->PrepareModel(deviceCommandContext, model);
 
 						CModelRData* rdata = static_cast<CModelRData*>(model->GetRenderData());
 						ENSURE(rdata->GetKey() == m->vertexRenderer.get());
 
-						m->vertexRenderer->RenderModel(shader, streamflags, model, rdata);
+						m->vertexRenderer->RenderModel(deviceCommandContext, shader, model, rdata);
 					}
 				}
 
-				m->vertexRenderer->EndPass(streamflags);
-
-				currentTech->EndPass(pass);
+				deviceCommandContext->EndPass();
 			}
 
 			idxTechStart = idxTechEnd;

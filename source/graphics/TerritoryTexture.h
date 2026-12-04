@@ -1,4 +1,4 @@
-/* Copyright (C) 2011 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -15,13 +15,18 @@
  * along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "lib/ogl.h"
-
+#include "lib/code_annotation.h"
+#include "lib/posix/posix_types.h"
+#include "lib/types.h"
 #include "maths/Matrix3D.h"
 
+#include <cstddef>
+#include <memory>
+
 class CSimulation2;
-template<typename T>
-class Grid;
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class ITexture; }
+template<typename T> class Grid;
 
 /**
  * Maintains the territory boundary texture, used for
@@ -36,33 +41,31 @@ public:
 	~CTerritoryTexture();
 
 	/**
-	 * Recomputes the territory texture if necessary, and binds it to the requested
-	 * texture unit.
-	 * Also switches the current active texture unit, and enables texturing on it.
-	 * The texture is in 32-bit BGRA format.
-	 */
-	void BindTexture(int unit);
-
-	/**
 	 * Recomputes the territory texture if necessary, and returns the texture handle.
 	 * Also potentially switches the current active texture unit, and enables texturing on it.
 	 * The texture is in 32-bit BGRA format.
 	 */
-	GLuint GetTexture();
+	Renderer::Backend::ITexture* GetTexture();
 
 	/**
 	 * Returns a matrix to map (x,y,z) world coordinates onto (u,v) texture
-	 * coordinates, in the form expected by glLoadMatrixf.
-	 * This must only be called after BindTexture.
+	 * coordinates, in the form expected by a matrix uniform.
+	 * This must only be called after UpdateIfNeeded.
 	 */
-	const float* GetTextureMatrix();
+	const CMatrix3D& GetTextureMatrix();
 
 	/**
 	 * Returns a matrix to map (0,0)-(1,1) texture coordinates onto texture
-	 * coordinates, in the form expected by glLoadMatrixf.
-	 * This must only be called after BindTexture.
+	 * coordinates, in the form expected by a matrix uniform.
+	 * This must only be called after UpdateIfNeeded.
 	 */
-	const CMatrix3D* GetMinimapTextureMatrix();
+	const CMatrix3D& GetMinimapTextureMatrix();
+
+	/**
+	 * Updates the texture if needed (territory was changed or the texture
+	 * wasn't created).
+	 */
+	void UpdateIfNeeded(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 private:
 	/**
@@ -71,8 +74,8 @@ private:
 	bool UpdateDirty();
 
 	void DeleteTexture();
-	void ConstructTexture(int unit);
-	void RecomputeTexture(int unit);
+	void ConstructTexture(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
+	void RecomputeTexture(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	void GenerateBitmap(const Grid<u8>& territories, u8* bitmap, ssize_t w, ssize_t h);
 
@@ -80,10 +83,9 @@ private:
 
 	size_t m_DirtyID;
 
-	GLuint m_Texture;
+	std::unique_ptr<Renderer::Backend::ITexture> m_Texture;
 
 	ssize_t m_MapSize; // tiles per side
-	GLsizei m_TextureSize; // texels per side
 
 	CMatrix3D m_TextureMatrix;
 	CMatrix3D m_MinimapTextureMatrix;

@@ -30,7 +30,9 @@
     <Classes datatype="tokens">ConquestCritical CivSpecific</Classes>
     <VisibleClasses datatype="tokens">City Council</VisibleClasses>
     <Icon>structures/tholos.png</Icon>
-    <RequiredTechnology>phase_city</RequiredTechnology>
+    <Requirements>
+      <Techs datatype="tokens">phase_city</Techs>
+    </Requirements>
   </Identity>
   <Loot>
     <wood>80</wood>
@@ -38,15 +40,7 @@
   <Obstruction>
     <Static width="25.0" depth="25.0"/>
   </Obstruction>
-  <ProductionQueue>
-    <BatchTimeModifier>0.7</BatchTimeModifier>
-    <Entities datatype="tokens">
-      units/{civ}/champion_infantry_trumpeter
-      units/{civ}/hero_brennus
-      units/{civ}/hero_viridomarus
-      units/{civ}/hero_vercingetorix
-    </Entities>
-  </ProductionQueue>
+  <ProductionQueue/>
   <Resistance>
     <Entity>
       <Damage>
@@ -58,8 +52,8 @@
   </Resistance>
   <Sound>
     <SoundGroups>
-      <select>interface/select/building/sel_iber_monument.xml</select>
-      <constructed>interface/complete/building/complete_iber_monument.xml</constructed>
+      <select>interface/select/building/sel_tholos.xml</select>
+      <constructed>interface/complete/building/complete_tholos.xml</constructed>
     </SoundGroups>
   </Sound>
   <TerritoryInfluence>
@@ -67,6 +61,15 @@
     <Radius>40</Radius>
     <Weight>40000</Weight>
   </TerritoryInfluence>
+  <Trainer>
+    <BatchTimeModifier>0.7</BatchTimeModifier>
+    <Entities datatype="tokens">
+      units/{civ}/champion_infantry_trumpeter
+      units/{civ}/hero_brennus
+      units/{civ}/hero_viridomarus
+      units/{civ}/hero_vercingetorix
+    </Entities>
+  </Trainer>
   <Vision>
     <Range>40</Range>
   </Vision>

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,21 +18,30 @@
 #ifndef NETCLIENT_H
 #define NETCLIENT_H
 
-#include "network/fsm.h"
-#include "network/NetFileTransfer.h"
+#include "lib/code_annotation.h"
+#include "lib/external_libraries/enet.h"
+#include "lib/types.h"
+#include "network/FSM.h"
 #include "network/NetHost.h"
-#include "scriptinterface/Object.h"
-
+#include "network/NetMessage.h"
 #include "ps/CStr.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptRequest.h"
 
 #include <ctime>
 #include <deque>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <optional>
+#include <string>
 #include <thread>
+#include <vector>
 
 class CGame;
 class CNetClientSession;
 class CNetClientTurnManager;
-class CNetServer;
+class JSTracer;
 class ScriptInterface;
 
 typedef struct _ENetHost ENetHost;
@@ -57,11 +66,9 @@ enum
  * It provides an interface between the GUI, the network (via CNetClientSession),
  * and the game (via CGame and CNetClientTurnManager).
  */
-class CNetClient : public CFsm
+class CNetClient : public CFsm<CNetClient, CNetMessage*>
 {
 	NONCOPYABLE(CNetClient);
-
-	friend class CNetFileReceiveTask_ClientRejoin;
 
 public:
 	/**
@@ -117,7 +124,7 @@ public:
 	 * Set connection data to the remote networked server.
 	 * @param address IP address or host name to connect to
 	 */
-	void SetupServerData(CStr address, u16 port, bool stun);
+	void SetupServerData(CStr address, u16 port);
 
 	/**
 	 * Set up a connection to the remote networked server.
@@ -137,7 +144,7 @@ public:
 	 * @param localNetwork - if true, assume we are trying to connect on the local network.
 	 * @return true on success, false on connection failure
 	 */
-	bool TryToConnect(const CStr& hostJID, bool localNetwork);
+	bool TryToConnectWithSTUN(const CStr& hostJID, bool localNetwork);
 
 	/**
 	 * Destroy the connection to the server.
@@ -231,13 +238,25 @@ public:
 
 	void SendAssignPlayerMessage(const int playerID, const CStr& guid);
 
-	void SendChatMessage(const std::wstring& text);
+	/**
+	 * @param text The message to send.
+	 * @param receivers The GUID of the receiving clients. If empty send it to
+	 *	all clients.
+	 */
+	void SendChatMessage(const std::wstring& text, std::optional<std::vector<std::string>> receivers);
 
 	void SendReadyMessage(const int status);
 
 	void SendClearAllReadyMessage();
 
 	void SendStartGameMessage(const CStr& initAttribs);
+
+	void SendStartSavedGameMessage(const CStr& initAttribs, const CStr& savedState);
+
+	/**
+	 * Call when the client (player or observer) has sent a flare.
+	 */
+	void SendFlareMessage(const CStr& positionX, const CStr& positionY, const CStr& positionZ);
 
 	/**
 	 * Call when the client has rejoined a running match and finished
@@ -269,31 +288,39 @@ private:
 	void SendAuthenticateMessage();
 
 	// Net message / FSM transition handlers
-	static bool OnConnect(void* context, CFsmEvent* event);
-	static bool OnHandshake(void* context, CFsmEvent* event);
-	static bool OnHandshakeResponse(void* context, CFsmEvent* event);
-	static bool OnAuthenticateRequest(void* context, CFsmEvent* event);
-	static bool OnAuthenticate(void* context, CFsmEvent* event);
-	static bool OnChat(void* context, CFsmEvent* event);
-	static bool OnReady(void* context, CFsmEvent* event);
-	static bool OnGameSetup(void* context, CFsmEvent* event);
-	static bool OnPlayerAssignment(void* context, CFsmEvent* event);
-	static bool OnInGame(void* context, CFsmEvent* event);
-	static bool OnGameStart(void* context, CFsmEvent* event);
-	static bool OnJoinSyncStart(void* context, CFsmEvent* event);
-	static bool OnJoinSyncEndCommandBatch(void* context, CFsmEvent* event);
-	static bool OnRejoined(void* context, CFsmEvent* event);
-	static bool OnKicked(void* context, CFsmEvent* event);
-	static bool OnClientTimeout(void* context, CFsmEvent* event);
-	static bool OnClientPerformance(void* context, CFsmEvent* event);
-	static bool OnClientsLoading(void* context, CFsmEvent* event);
-	static bool OnClientPaused(void* context, CFsmEvent* event);
-	static bool OnLoadedGame(void* context, CFsmEvent* event);
+	static bool OnConnect(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnHandshake(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnHandshakeResponse(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnAuthenticateRequest(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnAuthenticate(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnChat(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnReady(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnGameSetup(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnPlayerAssignment(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnInGame(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnGameStart(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnSavedGameStart(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnJoinSyncStart(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnJoinSyncEndCommandBatch(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnFlare(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnRejoined(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnKicked(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnClientTimeout(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnClientPerformance(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnClientsLoading(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnClientPaused(CNetClient* client, CFsmEvent<CNetMessage*>* event);
+	static bool OnLoadedGame(CNetClient* client, CFsmEvent<CNetMessage*>* event);
 
 	/**
 	 * Take ownership of a session object, and use it for all network communication.
 	 */
 	void SetAndOwnSession(CNetClientSession* session);
+
+	/**
+	 * Starts a game with the specified init attributes and saved state. Called
+	 * by the start game and start saved game callbacks.
+	 */
+	void StartGame(const JS::MutableHandleValue initAttributes, const std::string& savedState);
 
 	/**
 	 * Push a message onto the GUI queue listing the current player assignments.
@@ -306,7 +333,6 @@ private:
 	CStr m_HostJID;
 	CStr m_ServerAddress;
 	u16 m_ServerPort;
-	bool m_UseSTUN;
 
 	/**
 	 * Password to join the game.
@@ -345,8 +371,13 @@ private:
 	/// Serialized game state received when joining an in-progress game
 	std::string m_JoinSyncBuffer;
 
+	std::string m_SavedState;
+
 	/// Time when the server was last checked for timeouts and bad latency
 	std::time_t m_LastConnectionCheck;
+
+	/// Record of the server engine version and loaded mods
+	CSrvHandshakeMessage m_ServerHandshake;
 };
 
 /// Global network client for the standard game

@@ -1,46 +1,51 @@
-/* Copyright (C) 2021 Wildfire Games.
-* This file is part of 0 A.D.
-*
-* 0 A.D. is free software: you can redistribute it and/or modify
-* it under the terms of the GNU General Public License as published by
-* the Free Software Foundation, either version 2 of the License, or
-* (at your option) any later version.
-*
-* 0 A.D. is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-* GNU General Public License for more details.
-*
-* You should have received a copy of the GNU General Public License
-* along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
-*/
+/* Copyright (C) 2025 Wildfire Games.
+ * This file is part of 0 A.D.
+ *
+ * 0 A.D. is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * 0 A.D. is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
+ */
 
 #include "precompiled.h"
 
 #include "CameraController.h"
 
-#include "graphics/HFTracer.h"
+#include "graphics/Camera.h"
 #include "graphics/Terrain.h"
-#include "i18n/L10n.h"
+#include "lib/external_libraries/libsdl.h"
 #include "lib/input.h"
-#include "lib/timer.h"
 #include "maths/MathUtil.h"
 #include "maths/Matrix3D.h"
 #include "maths/Quaternion.h"
+#include "maths/Vector3D.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/ConfigDB.h"
 #include "ps/Game.h"
 #include "ps/Globals.h"
 #include "ps/Hotkey.h"
-#include "ps/Pyrogenesis.h"
-#include "ps/TouchInput.h"
 #include "ps/World.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/WaterManager.h"
 #include "simulation2/Simulation2.h"
 #include "simulation2/components/ICmpPosition.h"
 #include "simulation2/components/ICmpRangeManager.h"
-#include "simulation2/helpers/Los.h"
+#include "simulation2/system/Component.h"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <string>
 
 extern int g_xres, g_yres;
 
@@ -53,10 +58,12 @@ CCameraController::CCameraController(CCamera& camera)
 	  m_ConstrainCamera(true),
 	  m_FollowEntity(INVALID_ENTITY),
 	  m_FollowFirstPerson(false),
+	  m_BirdsEyeView(false),
 
 	  // Dummy values (these will be filled in by the config file)
 	  m_ViewScrollSpeed(0),
 	  m_ViewScrollSpeedModifier(1),
+	  m_ViewScrollMouseDetectDistance(3),
 	  m_ViewRotateXSpeed(0),
 	  m_ViewRotateXMin(0),
 	  m_ViewRotateXMax(0),
@@ -66,6 +73,7 @@ CCameraController::CCameraController(CCamera& camera)
 	  m_ViewRotateYDefault(0),
 	  m_ViewRotateSpeedModifier(1),
 	  m_ViewDragSpeed(0),
+	  m_ViewDragInverted(false),
 	  m_ViewZoomSpeed(0),
 	  m_ViewZoomSpeedWheel(0),
 	  m_ViewZoomMin(0),
@@ -85,6 +93,15 @@ CCameraController::CCameraController(CCamera& camera)
 	  m_RotateX(0, 0, 0.001f),
 	  m_RotateY(0, 0, 0.001f)
 {
+	m_ViewDragInvertedConfigHook =
+		std::make_unique<CConfigDBHook>(g_ConfigDB.RegisterHookAndCall("view.drag.inverted", [this]() {
+			m_ViewDragInverted = g_ConfigDB.Get("view.drag.inverted", m_ViewDragInverted);
+		}));
+	m_ViewDragSpeedConfigHook =
+		std::make_unique<CConfigDBHook>(g_ConfigDB.RegisterHookAndCall("view.drag.speed", [this]() {
+			m_ViewDragSpeed = g_ConfigDB.Get("view.drag.speed", m_ViewDragSpeed);
+		}));
+
 	SViewPort vp;
 	vp.m_X = 0;
 	vp.m_Y = 0;
@@ -101,33 +118,33 @@ CCameraController::~CCameraController() = default;
 
 void CCameraController::LoadConfig()
 {
-	CFG_GET_VAL("view.scroll.speed", m_ViewScrollSpeed);
-	CFG_GET_VAL("view.scroll.speed.modifier", m_ViewScrollSpeedModifier);
-	CFG_GET_VAL("view.rotate.x.speed", m_ViewRotateXSpeed);
-	CFG_GET_VAL("view.rotate.x.min", m_ViewRotateXMin);
-	CFG_GET_VAL("view.rotate.x.max", m_ViewRotateXMax);
-	CFG_GET_VAL("view.rotate.x.default", m_ViewRotateXDefault);
-	CFG_GET_VAL("view.rotate.y.speed", m_ViewRotateYSpeed);
-	CFG_GET_VAL("view.rotate.y.speed.wheel", m_ViewRotateYSpeedWheel);
-	CFG_GET_VAL("view.rotate.y.default", m_ViewRotateYDefault);
-	CFG_GET_VAL("view.rotate.speed.modifier", m_ViewRotateSpeedModifier);
-	CFG_GET_VAL("view.drag.speed", m_ViewDragSpeed);
-	CFG_GET_VAL("view.zoom.speed", m_ViewZoomSpeed);
-	CFG_GET_VAL("view.zoom.speed.wheel", m_ViewZoomSpeedWheel);
-	CFG_GET_VAL("view.zoom.min", m_ViewZoomMin);
-	CFG_GET_VAL("view.zoom.max", m_ViewZoomMax);
-	CFG_GET_VAL("view.zoom.default", m_ViewZoomDefault);
-	CFG_GET_VAL("view.zoom.speed.modifier", m_ViewZoomSpeedModifier);
+	m_ViewScrollSpeed = g_ConfigDB.Get("view.scroll.speed", m_ViewScrollSpeed);
+	m_ViewScrollSpeedModifier = g_ConfigDB.Get("view.scroll.speed.modifier", m_ViewScrollSpeedModifier);
+	m_ViewScrollMouseDetectDistance = g_ConfigDB.Get("view.scroll.mouse.detectdistance",
+		m_ViewScrollMouseDetectDistance);
+	m_ViewRotateXSpeed = g_ConfigDB.Get("view.rotate.x.speed", m_ViewRotateXSpeed);
+	m_ViewRotateXMin = g_ConfigDB.Get("view.rotate.x.min", m_ViewRotateXMin);
+	m_ViewRotateXMax = g_ConfigDB.Get("view.rotate.x.max", m_ViewRotateXMax);
+	m_ViewRotateXDefault = g_ConfigDB.Get("view.rotate.x.default", m_ViewRotateXDefault);
+	m_ViewRotateYSpeed = g_ConfigDB.Get("view.rotate.y.speed", m_ViewRotateYSpeed);
+	m_ViewRotateYSpeedWheel = g_ConfigDB.Get("view.rotate.y.speed.wheel", m_ViewRotateYSpeedWheel);
+	m_ViewRotateYDefault = g_ConfigDB.Get("view.rotate.y.default", m_ViewRotateYDefault);
+	m_ViewRotateSpeedModifier = g_ConfigDB.Get("view.rotate.speed.modifier", m_ViewRotateSpeedModifier);
+	m_ViewDragSpeed = g_ConfigDB.Get("view.drag.speed", m_ViewDragSpeed);
+	m_ViewDragInverted = g_ConfigDB.Get("view.drag.inverted", m_ViewDragInverted);
+	m_ViewZoomSpeed = g_ConfigDB.Get("view.zoom.speed", m_ViewZoomSpeed);
+	m_ViewZoomSpeedWheel = g_ConfigDB.Get("view.zoom.speed.wheel", m_ViewZoomSpeedWheel);
+	m_ViewZoomMin = g_ConfigDB.Get("view.zoom.min", m_ViewZoomMin);
+	m_ViewZoomMax = g_ConfigDB.Get("view.zoom.max", m_ViewZoomMax);
+	m_ViewZoomDefault = g_ConfigDB.Get("view.zoom.default", m_ViewZoomDefault);
+	m_ViewZoomSpeedModifier = g_ConfigDB.Get("view.zoom.speed.modifier", m_ViewZoomSpeedModifier);
 
-	CFG_GET_VAL("view.height.smoothness", m_HeightSmoothness);
-	CFG_GET_VAL("view.height.min", m_HeightMin);
+	m_HeightSmoothness = g_ConfigDB.Get("view.height.smoothness", m_HeightSmoothness);
+	m_HeightMin = g_ConfigDB.Get("view.height.min", m_HeightMin);
 
 #define SETUP_SMOOTHNESS(CFG_PREFIX, SMOOTHED_VALUE) \
-	{ \
-		float smoothness = SMOOTHED_VALUE.GetSmoothness(); \
-		CFG_GET_VAL(CFG_PREFIX ".smoothness", smoothness); \
-		SMOOTHED_VALUE.SetSmoothness(smoothness); \
-	}
+	SMOOTHED_VALUE.SetSmoothness( \
+		g_ConfigDB.Get(CFG_PREFIX ".smoothness", SMOOTHED_VALUE.GetSmoothness()));
 
 	SETUP_SMOOTHNESS("view.pos", m_PosX);
 	SETUP_SMOOTHNESS("view.pos", m_PosY);
@@ -137,9 +154,9 @@ void CCameraController::LoadConfig()
 	SETUP_SMOOTHNESS("view.rotate.y", m_RotateY);
 #undef SETUP_SMOOTHNESS
 
-	CFG_GET_VAL("view.near", m_ViewNear);
-	CFG_GET_VAL("view.far", m_ViewFar);
-	CFG_GET_VAL("view.fov", m_ViewFOV);
+	m_ViewNear = g_ConfigDB.Get("view.near", m_ViewNear);
+	m_ViewFar = g_ConfigDB.Get("view.far", m_ViewFar);
+	m_ViewFOV = g_ConfigDB.Get("view.fov", m_ViewFOV);
 
 	// Convert to radians
 	m_RotateX.SetValue(DEGTORAD(m_ViewRotateXDefault));
@@ -167,9 +184,9 @@ void CCameraController::Update(const float deltaRealTime)
 		m_RotateY.AddSmoothly(m_ViewRotateYSpeed * deltaRealTime);
 	if (HotkeyIsPressed("camera.rotate.ccw"))
 		m_RotateY.AddSmoothly(-m_ViewRotateYSpeed * deltaRealTime);
-	if (HotkeyIsPressed("camera.rotate.up"))
+	if (HotkeyIsPressed("camera.rotate.up") && !m_BirdsEyeView)
 		m_RotateX.AddSmoothly(-m_ViewRotateXSpeed * deltaRealTime);
-	if (HotkeyIsPressed("camera.rotate.down"))
+	if (HotkeyIsPressed("camera.rotate.down") && !m_BirdsEyeView)
 		m_RotateX.AddSmoothly(m_ViewRotateXSpeed * deltaRealTime);
 
 	float moveRightward = 0.f;
@@ -177,20 +194,26 @@ void CCameraController::Update(const float deltaRealTime)
 
 	if (HotkeyIsPressed("camera.pan"))
 	{
-		moveRightward += m_ViewDragSpeed * mouse_dx;
-		moveForward += m_ViewDragSpeed * -mouse_dy;
+		if (m_ViewDragInverted) {
+			moveRightward += m_ViewDragSpeed * -mouse_dx;
+			moveForward += m_ViewDragSpeed * mouse_dy;
+		}
+		else {
+			moveRightward += m_ViewDragSpeed * mouse_dx;
+			moveForward += m_ViewDragSpeed * -mouse_dy;
+		}
 	}
 
-	if (g_mouse_active)
+	if (g_mouse_active && m_ViewScrollMouseDetectDistance > 0)
 	{
-		if (g_mouse_x >= g_xres - 2 && g_mouse_x < g_xres)
+		if (g_mouse_x >= g_xres - m_ViewScrollMouseDetectDistance && g_mouse_x < g_xres)
 			moveRightward += m_ViewScrollSpeed * deltaRealTime;
-		else if (g_mouse_x <= 3 && g_mouse_x >= 0)
+		else if (g_mouse_x < m_ViewScrollMouseDetectDistance && g_mouse_x >= 0)
 			moveRightward -= m_ViewScrollSpeed * deltaRealTime;
 
-		if (g_mouse_y >= g_yres - 2 && g_mouse_y < g_yres)
+		if (g_mouse_y >= g_yres - m_ViewScrollMouseDetectDistance && g_mouse_y < g_yres)
 			moveForward -= m_ViewScrollSpeed * deltaRealTime;
-		else if (g_mouse_y <= 3 && g_mouse_y >= 0)
+		else if (g_mouse_y < m_ViewScrollMouseDetectDistance && g_mouse_y >= 0)
 			moveForward += m_ViewScrollSpeed * deltaRealTime;
 	}
 
@@ -279,7 +302,12 @@ void CCameraController::Update(const float deltaRealTime)
 	}
 
 	if (m_ConstrainCamera)
-		m_RotateX.ClampSmoothly(DEGTORAD(m_ViewRotateXMin), DEGTORAD(m_ViewRotateXMax));
+	{
+		if (m_BirdsEyeView)
+			m_RotateX.ClampSmoothly(static_cast<float>(M_PI_2), static_cast<float>(M_PI_2));
+		else
+			m_RotateX.ClampSmoothly(DEGTORAD(m_ViewRotateXMin), DEGTORAD(m_ViewRotateXMax));
+	}
 
 	FocusHeight(true);
 
@@ -290,7 +318,7 @@ void CCameraController::Update(const float deltaRealTime)
 		CCamera targetCam = m_Camera;
 		SetupCameraMatrixSmoothRot(&targetCam.m_Orientation);
 
-		CTerrain* pTerrain = g_Game->GetWorld()->GetTerrain();
+		const CTerrain& terrain = g_Game->GetWorld()->GetTerrain();
 
 		CVector3D pivot = GetSmoothPivot(targetCam);
 		CVector3D delta = targetCam.GetOrientation().GetTranslation() - pivot;
@@ -301,7 +329,7 @@ void CCameraController::Update(const float deltaRealTime)
 		if (cmpRangeManager && cmpRangeManager->GetLosCircular())
 		{
 			// Clamp to a circular region around the center of the map
-			float r = pTerrain->GetMaxX() / 2;
+			const float r = terrain.GetMaxX() / 2.f;
 			CVector3D center(r, desiredPivot.Y, r);
 			float dist = (desiredPivot - center).Length();
 			if (dist > r - CAMERA_EDGE_MARGIN)
@@ -310,8 +338,10 @@ void CCameraController::Update(const float deltaRealTime)
 		else
 		{
 			// Clamp to the square edges of the map
-			desiredPivot.X = Clamp(desiredPivot.X, pTerrain->GetMinX() + CAMERA_EDGE_MARGIN, pTerrain->GetMaxX() - CAMERA_EDGE_MARGIN);
-			desiredPivot.Z = Clamp(desiredPivot.Z, pTerrain->GetMinZ() + CAMERA_EDGE_MARGIN, pTerrain->GetMaxZ() - CAMERA_EDGE_MARGIN);
+			desiredPivot.X = Clamp(desiredPivot.X, terrain.GetMinX() + CAMERA_EDGE_MARGIN,
+				terrain.GetMaxX() - CAMERA_EDGE_MARGIN);
+			desiredPivot.Z = Clamp(desiredPivot.Z, terrain.GetMinZ() + CAMERA_EDGE_MARGIN,
+				terrain.GetMaxZ() - CAMERA_EDGE_MARGIN);
 		}
 
 		// Update the position so that pivot is within the margin
@@ -442,6 +472,9 @@ void CCameraController::SetCamera(const CVector3D& pos, float rotX, float rotY, 
 
 	// Break out of following mode so the camera really moves to the target
 	m_FollowEntity = INVALID_ENTITY;
+
+	// Leave bird's eye view
+	m_BirdsEyeView = false;
 }
 
 void CCameraController::MoveCameraTarget(const CVector3D& target)
@@ -488,6 +521,9 @@ void CCameraController::ResetCameraTarget(const CVector3D& target)
 
 	// Break out of following mode so the camera really moves to the target
 	m_FollowEntity = INVALID_ENTITY;
+
+	// Leave bird's eye view
+	m_BirdsEyeView = false;
 }
 
 void CCameraController::FollowEntity(entity_id_t entity, bool firstPerson)
@@ -522,6 +558,16 @@ void CCameraController::ResetCameraAngleZoom()
 	// Reset orientations to default
 	m_RotateX.SetValueSmoothly(DEGTORAD(m_ViewRotateXDefault));
 	m_RotateY.SetValueSmoothly(DEGTORAD(m_ViewRotateYDefault));
+
+	// Leave bird's eye view
+	m_BirdsEyeView = false;
+}
+
+void CCameraController::ToggleBirdsEyeView()
+{
+	m_BirdsEyeView = !m_BirdsEyeView;
+	float angle = m_BirdsEyeView ? M_PI / 2 : DEGTORAD(m_ViewRotateXDefault);
+	m_RotateX.SetValueSmoothly(angle);
 }
 
 void CCameraController::SetupCameraMatrixSmooth(CMatrix3D* orientation)
@@ -577,17 +623,17 @@ void CCameraController::FocusHeight(bool smooth)
 	const CVector3D pivotPoint = position + forwards * m_Zoom.GetSmoothedValue();
 
 	const float ground = std::max(
-		g_Game->GetWorld()->GetTerrain()->GetExactGroundLevel(nearPoint.X, nearPoint.Z),
-		g_Renderer.GetWaterManager()->m_WaterHeight);
+		g_Game->GetWorld()->GetTerrain().GetExactGroundLevel(nearPoint.X, nearPoint.Z),
+		g_Renderer.GetSceneRenderer().GetWaterManager().m_WaterHeight);
 
 	// filter ground levels for smooth camera movement
-	const float filtered_near_ground = g_Game->GetWorld()->GetTerrain()->GetFilteredGroundLevel(nearPoint.X, nearPoint.Z, near_radius);
-	const float filtered_pivot_ground = g_Game->GetWorld()->GetTerrain()->GetFilteredGroundLevel(pivotPoint.X, pivotPoint.Z, pivot_radius);
+	const float filtered_near_ground = g_Game->GetWorld()->GetTerrain().GetFilteredGroundLevel(nearPoint.X, nearPoint.Z, near_radius);
+	const float filtered_pivot_ground = g_Game->GetWorld()->GetTerrain().GetFilteredGroundLevel(pivotPoint.X, pivotPoint.Z, pivot_radius);
 
 	// filtered maximum visible ground level in view
 	const float filtered_ground = std::max(
 		std::max(filtered_near_ground, filtered_pivot_ground),
-		g_Renderer.GetWaterManager()->m_WaterHeight);
+		g_Renderer.GetSceneRenderer().GetWaterManager().m_WaterHeight);
 
 	// target camera height above pivot point
 	const float pivot_height = -forwards.Y * (m_Zoom.GetSmoothedValue() - m_ViewNear);
@@ -618,6 +664,11 @@ InReaction CCameraController::HandleEvent(const SDL_Event_* ev)
 		if (hotkey == "camera.reset")
 		{
 			ResetCameraAngleZoom();
+			return IN_HANDLED;
+		}
+		else if (hotkey == "camera.togglebirdseyeview")
+		{
+			ToggleBirdsEyeView();
 			return IN_HANDLED;
 		}
 		return IN_PASS;
@@ -653,39 +704,39 @@ InReaction CCameraController::HandleEvent(const SDL_Event_* ev)
 		else if (hotkey == "camera.scroll.speed.increase")
 		{
 			m_ViewScrollSpeed *= m_ViewScrollSpeedModifier;
-			LOGMESSAGERENDER(g_L10n.Translate("Scroll speed increased to %.1f"), m_ViewScrollSpeed);
+			LOGMESSAGERENDER("Scroll speed increased to %.1f", m_ViewScrollSpeed);
 			return IN_HANDLED;
 		}
 		else if (hotkey == "camera.scroll.speed.decrease")
 		{
 			m_ViewScrollSpeed /= m_ViewScrollSpeedModifier;
-			LOGMESSAGERENDER(g_L10n.Translate("Scroll speed decreased to %.1f"), m_ViewScrollSpeed);
+			LOGMESSAGERENDER("Scroll speed decreased to %.1f", m_ViewScrollSpeed);
 			return IN_HANDLED;
 		}
 		else if (hotkey == "camera.rotate.speed.increase")
 		{
 			m_ViewRotateXSpeed *= m_ViewRotateSpeedModifier;
 			m_ViewRotateYSpeed *= m_ViewRotateSpeedModifier;
-			LOGMESSAGERENDER(g_L10n.Translate("Rotate speed increased to X=%.3f, Y=%.3f"), m_ViewRotateXSpeed, m_ViewRotateYSpeed);
+			LOGMESSAGERENDER("Rotate speed increased to X=%.3f, Y=%.3f", m_ViewRotateXSpeed, m_ViewRotateYSpeed);
 			return IN_HANDLED;
 		}
 		else if (hotkey == "camera.rotate.speed.decrease")
 		{
 			m_ViewRotateXSpeed /= m_ViewRotateSpeedModifier;
 			m_ViewRotateYSpeed /= m_ViewRotateSpeedModifier;
-			LOGMESSAGERENDER(g_L10n.Translate("Rotate speed decreased to X=%.3f, Y=%.3f"), m_ViewRotateXSpeed, m_ViewRotateYSpeed);
+			LOGMESSAGERENDER("Rotate speed decreased to X=%.3f, Y=%.3f", m_ViewRotateXSpeed, m_ViewRotateYSpeed);
 			return IN_HANDLED;
 		}
 		else if (hotkey == "camera.zoom.speed.increase")
 		{
 			m_ViewZoomSpeed *= m_ViewZoomSpeedModifier;
-			LOGMESSAGERENDER(g_L10n.Translate("Zoom speed increased to %.1f"), m_ViewZoomSpeed);
+			LOGMESSAGERENDER("Zoom speed increased to %.1f", m_ViewZoomSpeed);
 			return IN_HANDLED;
 		}
 		else if (hotkey == "camera.zoom.speed.decrease")
 		{
 			m_ViewZoomSpeed /= m_ViewZoomSpeedModifier;
-			LOGMESSAGERENDER(g_L10n.Translate("Zoom speed decreased to %.1f"), m_ViewZoomSpeed);
+			LOGMESSAGERENDER("Zoom speed decreased to %.1f", m_ViewZoomSpeed);
 			return IN_HANDLED;
 		}
 		return IN_PASS;

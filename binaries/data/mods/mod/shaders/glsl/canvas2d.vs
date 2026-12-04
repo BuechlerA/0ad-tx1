@@ -1,14 +1,14 @@
 #version 110
 
-uniform mat4 transform;
+#include "canvas2d.h"
 
-attribute vec2 a_vertex;
-attribute vec2 a_uv0;
+#include "common/vertex.h"
 
-varying vec2 v_uv;
+VERTEX_INPUT_ATTRIBUTE(0, vec2, a_vertex);
+VERTEX_INPUT_ATTRIBUTE(1, vec2, a_uv0);
 
 void main()
 {
 	v_uv = a_uv0;
-	gl_Position = transform * vec4(a_vertex, 0.0, 1.0);
+	OUTPUT_VERTEX_POSITION(vec4(mat2(transform.xy, transform.zw) * a_vertex + translation, 0.0, 1.0));
 }

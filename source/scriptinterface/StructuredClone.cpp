@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,28 +17,18 @@
 
 #include "precompiled.h"
 
-#include "ps/Profile.h"
-#include "ScriptExceptions.h"
-#include "ScriptInterface.h"
-#include "ScriptRequest.h"
 #include "StructuredClone.h"
 
-// Ignore warnings in SM headers.
-#if GCC_VERSION || CLANG_VERSION
-# pragma GCC diagnostic push
-# pragma GCC diagnostic ignored "-Wunused-parameter"
-# pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
-#elif MSC_VERSION
-# pragma warning(push, 1)
-#endif
+#include "lib/debug.h"
+#include "ps/Profile.h"
+#include "scriptinterface/ScriptExceptions.h"
+#include "scriptinterface/ScriptRequest.h"
 
-#include "js/StructuredClone.h"
+#include <js/CallArgs.h>
+#include <js/RootingAPI.h>
+#include <js/StructuredClone.h>
 
-#if GCC_VERSION || CLANG_VERSION
-# pragma GCC diagnostic pop
-#elif MSC_VERSION
-# pragma warning(pop)
-#endif
+class ScriptInterface;
 
 Script::StructuredClone Script::WriteStructuredClone(const ScriptRequest& rq, JS::HandleValue v)
 {

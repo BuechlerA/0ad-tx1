@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,16 +19,26 @@
 #define INCLUDED_JSI_GUIPROXY
 
 #include "gui/ObjectBases/IGUIObject.h"
-#include "scriptinterface/ScriptExtraHeaders.h"
+#include "lib/sysdep/compiler.h"
 
+#include <js/GCVector.h>
+#include <js/Id.h>
+#include <js/PropertyDescriptor.h>
+#include <js/Proxy.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
+class JSFunction;
+class JSObject;
 class ScriptInterface;
 class ScriptRequest;
-
-template <typename T>
-class JSI_GUIProxy;
+namespace JS { class CallArgs; }
 
 // See JSI_GuiProxy below
 #if GCC_VERSION
@@ -92,6 +102,7 @@ public:
 	// @return the JSFunction matching @param name. Must call has() first as it can assume existence.
 	virtual JSObject* get(const std::string& name) const = 0;
 	virtual bool setFunction(const ScriptRequest& rq, const std::string& name, JSFunction* function) = 0;
+	virtual std::vector<std::string_view> getPropsNames() const = 0;
 };
 
 /**
@@ -168,44 +179,42 @@ protected:
 	// The following methods are not provided by BaseProxyHandler.
 	// We provide defaults that do nothing (some raise JS exceptions).
 
-	// The JS code will see undefined when querying a property descriptor.
-	virtual bool getOwnPropertyDescriptor(JSContext* UNUSED(cx), JS::HandleObject UNUSED(proxy), JS::HandleId UNUSED(id),
-										  JS::MutableHandle<JS::PropertyDescriptor> UNUSED(desc)) const override
-	{
-		return true;
-	}
+	virtual bool getOwnPropertyDescriptor(JSContext* cx, JS::HandleObject proxy, JS::HandleId id, JS::MutableHandle<mozilla::Maybe<JS::PropertyDescriptor>> desc) const override final;
+
 	// Throw an exception is JS code attempts defining a property.
-	virtual bool defineProperty(JSContext* UNUSED(cx), JS::HandleObject UNUSED(proxy), JS::HandleId UNUSED(id),
-								JS::Handle<JS::PropertyDescriptor> UNUSED(desc), JS::ObjectOpResult& UNUSED(result)) const override
+	virtual bool defineProperty(JSContext*, JS::HandleObject /*proxy*/, JS::HandleId,
+		JS::Handle<JS::PropertyDescriptor>, JS::ObjectOpResult& /*result*/) const override
 	{
 		return false;
 	}
-	// No accessible properties.
-	virtual bool ownPropertyKeys(JSContext* UNUSED(cx), JS::HandleObject UNUSED(proxy), JS::MutableHandleIdVector UNUSED(props)) const override
-	{
-		return true;
-	}
+
+	virtual bool ownPropertyKeys(JSContext* cx, JS::HandleObject proxy, JS::MutableHandleIdVector props) const override final;
+
 	// Nothing to enumerate.
-	virtual bool enumerate(JSContext* UNUSED(cx), JS::HandleObject UNUSED(proxy), JS::MutableHandleIdVector UNUSED(props)) const override
+	virtual bool enumerate(JSContext*, JS::HandleObject /*proxy*/,
+		JS::MutableHandleIdVector /*props*/) const override
 	{
 		return true;
 	}
 	// Throw an exception is JS attempts to query the prototype.
-	virtual bool getPrototypeIfOrdinary(JSContext* UNUSED(cx), JS::HandleObject UNUSED(proxy), bool* UNUSED(isOrdinary), JS::MutableHandleObject UNUSED(protop)) const override
+	virtual bool getPrototypeIfOrdinary(JSContext*, JS::HandleObject /*proxy*/, bool* /*isOrdinary*/,
+		JS::MutableHandleObject /*protop*/) const override
 	{
 		return false;
 	}
 	// Throw an exception - no prototype to set.
-	virtual bool setImmutablePrototype(JSContext* UNUSED(cx), JS::HandleObject UNUSED(proxy), bool* UNUSED(succeeded)) const override
+	virtual bool setImmutablePrototype(JSContext*, JS::HandleObject /*proxy*/,
+		bool* /*succeeded*/) const override
 	{
 		return false;
 	}
 	// We are not extensible.
-	virtual bool preventExtensions(JSContext* UNUSED(cx), JS::HandleObject UNUSED(proxy), JS::ObjectOpResult& UNUSED(result)) const override
+	virtual bool preventExtensions(JSContext*, JS::HandleObject /*proxy*/,
+		JS::ObjectOpResult& /*result*/) const override
 	{
 		return true;
 	}
-	virtual bool isExtensible(JSContext* UNUSED(cx), JS::HandleObject UNUSED(proxy), bool* extensible) const override
+	virtual bool isExtensible(JSContext*, JS::HandleObject /*proxy*/, bool* extensible) const override
 	{
 		*extensible = false;
 		return true;

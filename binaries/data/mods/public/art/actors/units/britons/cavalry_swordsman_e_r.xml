@@ -6,10 +6,12 @@
       <mesh>skeletal/new/m_armor_pants.dae</mesh>
       <props>
         <prop actor="props/units/heads/new/head_celt.xml" attachpoint="head"/>
+        <prop actor="props/units/weapons/sheath_celt_iron_e.xml" attachpoint="sheath_01_R"/>
         <prop actor="props/units/weapons/csword.xml" attachpoint="weapon_R"/>
       </props>
       <textures>
-        <texture file="skeletal/celt_leather_01_spec.png" name="specTex"/>
+        <texture file="skeletal/celt/leather_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
   </group>
@@ -55,12 +57,12 @@
   <group>
     <variant frequency="1" name="padded-1a">
       <textures>
-        <texture file="skeletal/brit_padded_1_a.png" name="baseTex"/>
+        <texture file="skeletal/brit/padded_01_01.png" name="baseTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="padded-1b">
       <textures>
-        <texture file="skeletal/brit_padded_1_b.png" name="baseTex"/>
+        <texture file="skeletal/brit/padded_01_02.png" name="baseTex"/>
       </textures>
     </variant>
   </group>
@@ -75,5 +77,5 @@
     <variant file="biped/gather_meat.xml"/>
     <variant file="biped/rider/death_shield.xml"/>
   </group>
-  <material>player_trans_spec.xml</material>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

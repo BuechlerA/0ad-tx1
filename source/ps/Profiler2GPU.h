@@ -1,4 +1,4 @@
-/* Copyright (C) 2011 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -20,10 +20,13 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
+#include "lib/code_annotation.h"
+
+#include <memory>
+
 class CProfiler2;
-class CProfiler2GPU_ARB_timer_query;
-class CProfiler2GPU_EXT_timer_query;
-class CProfiler2GPU_INTEL_performance_queries;
+class CProfiler2GPUImpl;
+namespace Renderer::Backend { class IDeviceCommandContext; }
 
 /**
  * Used by CProfiler2 for GPU profiling support.
@@ -36,15 +39,12 @@ public:
 	CProfiler2GPU(CProfiler2& profiler);
 	~CProfiler2GPU();
 
-	void FrameStart();
-	void FrameEnd();
-	void RegionEnter(const char* id);
-	void RegionLeave(const char* id);
+	void FrameStart(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
+	void FrameEnd(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
+	void RegionEnter(Renderer::Backend::IDeviceCommandContext* deviceCommandContext, const char* id);
+	void RegionLeave(Renderer::Backend::IDeviceCommandContext* deviceCommandContext, const char* id);
 
 private:
 	CProfiler2& m_Profiler;
-
-	CProfiler2GPU_ARB_timer_query* m_ProfilerARB;
-	CProfiler2GPU_EXT_timer_query* m_ProfilerEXT;
-	CProfiler2GPU_INTEL_performance_queries* m_ProfilerINTEL;
+	std::unique_ptr<CProfiler2GPUImpl> m_Impl;
 };

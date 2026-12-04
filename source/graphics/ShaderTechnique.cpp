@@ -1,4 +1,4 @@
-/* Copyright (C) 2012 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,108 +20,40 @@
 #include "ShaderTechnique.h"
 
 #include "graphics/ShaderProgram.h"
+#include "lib/debug.h"
 
-CShaderPass::CShaderPass() :
-	m_HasAlpha(false), m_HasBlend(false), m_HasColorMask(false), m_HasDepthMask(false), m_HasDepthFunc(false)
+#include <utility>
+
+namespace Renderer::Backend { class IShaderProgram; }
+
+CShaderPass::CShaderPass(
+	std::unique_ptr<Renderer::Backend::IGraphicsPipelineState> pipelineState,
+	const CShaderProgramPtr& shader)
+	: m_Shader(shader), m_PipelineState(std::move(pipelineState))
+{
+	ENSURE(shader);
+}
+
+CShaderTechnique::CShaderTechnique(
+	const VfsPath& path, const CShaderDefines& defines,
+	const PipelineStateDescCallback& callback)
+	: m_Path(path), m_Defines(defines), m_PipelineStateDescCallback(callback)
 {
 }
 
-void CShaderPass::Bind()
+void CShaderTechnique::SetPasses(std::vector<CShaderPass>&& passes)
 {
-	m_Shader->Bind();
-
-#if !CONFIG2_GLES
-	if (m_HasAlpha)
-	{
-		glEnable(GL_ALPHA_TEST);
-		glAlphaFunc(m_AlphaFunc, m_AlphaRef);
-	}
-#endif
-	// TODO: maybe emit some warning if GLSL shaders try to use alpha test;
-	// the test should be done inside the shader itself
-
-	if (m_HasBlend)
-	{
-		glEnable(GL_BLEND);
-		glBlendFunc(m_BlendSrc, m_BlendDst);
-	}
-
-	if (m_HasColorMask)
-		glColorMask(m_ColorMaskR, m_ColorMaskG, m_ColorMaskB, m_ColorMaskA);
-
-	if (m_HasDepthMask)
-		glDepthMask(m_DepthMask);
-
-	if (m_HasDepthFunc)
-		glDepthFunc(m_DepthFunc);
+	ENSURE(!m_ComputePipelineState);
+	m_Passes = std::move(passes);
 }
 
-void CShaderPass::Unbind()
+void CShaderTechnique::SetComputePipelineState(
+	std::unique_ptr<Renderer::Backend::IComputePipelineState> pipelineState,
+	const CShaderProgramPtr& computeShader)
 {
-	m_Shader->Unbind();
-
-#if !CONFIG2_GLES
-	if (m_HasAlpha)
-		glDisable(GL_ALPHA_TEST);
-#endif
-
-	if (m_HasBlend)
-		glDisable(GL_BLEND);
-
-	if (m_HasColorMask)
-		glColorMask(1, 1, 1, 1);
-
-	if (m_HasDepthMask)
-		glDepthMask(1);
-
-	if (m_HasDepthFunc)
-		glDepthFunc(GL_LEQUAL);
-}
-
-void CShaderPass::AlphaFunc(GLenum func, GLclampf ref)
-{
-	m_HasAlpha = true;
-	m_AlphaFunc = func;
-	m_AlphaRef = ref;
-}
-
-void CShaderPass::BlendFunc(GLenum src, GLenum dst)
-{
-	m_HasBlend = true;
-	m_BlendSrc = src;
-	m_BlendDst = dst;
-}
-
-void CShaderPass::ColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a)
-{
-	m_HasColorMask = true;
-	m_ColorMaskR = r;
-	m_ColorMaskG = g;
-	m_ColorMaskB = b;
-	m_ColorMaskA = a;
-}
-
-void CShaderPass::DepthMask(GLboolean mask)
-{
-	m_HasDepthMask = true;
-	m_DepthMask = mask;
-}
-
-void CShaderPass::DepthFunc(GLenum func)
-{
-	m_HasDepthFunc = true;
-	m_DepthFunc = func;
-}
-
-
-CShaderTechnique::CShaderTechnique()
-	: m_SortByDistance(false)
-{
-}
-
-void CShaderTechnique::AddPass(const CShaderPass& pass)
-{
-	m_Passes.push_back(pass);
+	ENSURE(m_Passes.empty());
+	m_ComputePipelineState = std::move(pipelineState);
+	m_ComputeShader = computeShader;
 }
 
 int CShaderTechnique::GetNumPasses() const
@@ -129,22 +61,31 @@ int CShaderTechnique::GetNumPasses() const
 	return m_Passes.size();
 }
 
-void CShaderTechnique::BeginPass(int pass)
+Renderer::Backend::IShaderProgram* CShaderTechnique::GetShader(int pass) const
 {
-	ENSURE(0 <= pass && pass < (int)m_Passes.size());
-	m_Passes[pass].Bind();
+	if (m_ComputeShader)
+	{
+		ENSURE(pass == 0);
+		return m_ComputeShader->GetBackendShaderProgram();
+	}
+	else
+	{
+		ENSURE(0 <= pass && pass < (int)m_Passes.size());
+		return m_Passes[pass].GetPipelineState()->GetShaderProgram();
+	}
 }
 
-void CShaderTechnique::EndPass(int pass)
+Renderer::Backend::IGraphicsPipelineState*
+CShaderTechnique::GetGraphicsPipelineState(int pass) const
 {
-	ENSURE(0 <= pass && pass < (int)m_Passes.size());
-	m_Passes[pass].Unbind();
+	ENSURE(0 <= pass && pass < static_cast<int>(m_Passes.size()));
+	return m_Passes[pass].GetPipelineState();
 }
 
-const CShaderProgramPtr& CShaderTechnique::GetShader(int pass) const
+Renderer::Backend::IComputePipelineState*
+CShaderTechnique::GetComputePipelineState() const
 {
-	ENSURE(0 <= pass && pass < (int)m_Passes.size());
-	return m_Passes[pass].GetShader();
+	return m_ComputePipelineState.get();
 }
 
 bool CShaderTechnique::GetSortByDistance() const
@@ -155,10 +96,4 @@ bool CShaderTechnique::GetSortByDistance() const
 void CShaderTechnique::SetSortByDistance(bool enable)
 {
 	m_SortByDistance = enable;
-}
-
-void CShaderTechnique::Reset()
-{
-	m_SortByDistance = false;
-	m_Passes.clear();
 }

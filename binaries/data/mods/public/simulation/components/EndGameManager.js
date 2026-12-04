@@ -57,17 +57,17 @@ EndGameManager.prototype.SetGameSettings = function(newSettings = {})
  */
 EndGameManager.prototype.MarkPlayerAndAlliesAsWon = function(playerID, victoryString, defeatString)
 {
-	let state = QueryPlayerIDInterface(playerID).GetState();
-	if (state != "active")
+	const cmpPlayer = QueryPlayerIDInterface(playerID);
+	if (!cmpPlayer.IsActive())
 	{
-		warn("Can't mark player " + playerID + " as won, since the state is " + state);
+		warn("Can't mark player " + playerID + " as won, since the state is " + cmpPlayer.GetState());
 		return;
 	}
 
 	let winningPlayers = [playerID];
 	if (this.alliedVictory)
-		winningPlayers = QueryPlayerIDInterface(playerID).GetMutualAllies(playerID).filter(
-			player => QueryPlayerIDInterface(player).GetState() == "active");
+		winningPlayers = QueryPlayerIDInterface(playerID, IID_Diplomacy).GetMutualAllies(playerID).filter(
+			player => QueryPlayerIDInterface(player).IsActive());
 
 	this.MarkPlayersAsWon(winningPlayers, victoryString, defeatString);
 };
@@ -85,25 +85,24 @@ EndGameManager.prototype.MarkPlayerAndAlliesAsWon = function(playerID, victorySt
 EndGameManager.prototype.MarkPlayersAsWon = function(winningPlayers, victoryString, defeatString)
 {
 	this.skipAlliedVictoryCheck = true;
-	for (let playerID of winningPlayers)
+	for (const playerID of winningPlayers)
 	{
-		let cmpPlayer = QueryPlayerIDInterface(playerID);
-		let state = cmpPlayer.GetState();
-		if (state != "active")
+		const cmpPlayer = QueryPlayerIDInterface(playerID);
+		if (!cmpPlayer.IsActive())
 		{
-			warn("Can't mark player " + playerID + " as won, since the state is " + state);
+			warn("Can't mark player " + playerID + " as won, since the state is " + cmpPlayer.GetState());
 			continue;
 		}
-		cmpPlayer.SetState("won", undefined);
+		cmpPlayer.Win(undefined);
 	}
 
-	let defeatedPlayers = Engine.QueryInterface(SYSTEM_ENTITY, IID_PlayerManager).GetActivePlayers().filter(
+	const defeatedPlayers = Engine.QueryInterface(SYSTEM_ENTITY, IID_PlayerManager).GetActivePlayers().filter(
 		playerID => winningPlayers.indexOf(playerID) == -1);
 
-	for (let playerID of defeatedPlayers)
-		QueryPlayerIDInterface(playerID).SetState("defeated", undefined);
+	for (const playerID of defeatedPlayers)
+		QueryPlayerIDInterface(playerID).Defeat(undefined);
 
-	let cmpGUIInterface = Engine.QueryInterface(SYSTEM_ENTITY, IID_GuiInterface);
+	const cmpGUIInterface = Engine.QueryInterface(SYSTEM_ENTITY, IID_GuiInterface);
 	cmpGUIInterface.PushNotification({
 		"type": "won",
 		"players": [winningPlayers[0]],
@@ -137,19 +136,19 @@ EndGameManager.prototype.AlliedVictoryCheck = function()
 	if (this.skipAlliedVictoryCheck || this.endlessGame)
 		return;
 
-	let cmpGuiInterface = Engine.QueryInterface(SYSTEM_ENTITY, IID_GuiInterface);
+	const cmpGuiInterface = Engine.QueryInterface(SYSTEM_ENTITY, IID_GuiInterface);
 	cmpGuiInterface.DeleteTimeNotification(this.lastManStandingMessage);
 
 	// Proceed if only allies are remaining
-	let allies = [];
-	let numPlayers = Engine.QueryInterface(SYSTEM_ENTITY, IID_PlayerManager).GetNumPlayers();
+	const allies = [];
+	const numPlayers = Engine.QueryInterface(SYSTEM_ENTITY, IID_PlayerManager).GetNumPlayers();
 	for (let playerID = 1; playerID < numPlayers; ++playerID)
 	{
-		let cmpPlayer = QueryPlayerIDInterface(playerID);
-		if (cmpPlayer.GetState() != "active")
+		const cmpPlayer = QueryPlayerIDInterface(playerID);
+		if (!cmpPlayer.IsActive())
 			continue;
 
-		if (allies.length && !cmpPlayer.IsMutualAlly(allies[0]))
+		if (allies.length && !QueryPlayerIDInterface(playerID, IID_Diplomacy).IsMutualAlly(allies[0]))
 			return;
 
 		allies.push(playerID);
@@ -160,12 +159,8 @@ EndGameManager.prototype.AlliedVictoryCheck = function()
 
 	if (this.alliedVictory || allies.length == 1)
 	{
-		for (let playerID of allies)
-		{
-			let cmpPlayer = QueryPlayerIDInterface(playerID);
-			if (cmpPlayer)
-				cmpPlayer.SetState("won", undefined);
-		}
+		for (const playerID of allies)
+			QueryPlayerIDInterface(playerID)?.Win(undefined);
 
 		cmpGuiInterface.PushNotification({
 			"type": "won",

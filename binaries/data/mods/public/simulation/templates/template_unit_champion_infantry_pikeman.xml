@@ -4,8 +4,8 @@
     <Melee>
       <AttackName>Pike</AttackName>
       <Damage>
-        <Hack>4</Hack>
-        <Pierce>6</Pierce>
+        <Hack>8</Hack>
+        <Pierce>15</Pierce>
       </Damage>
       <MaxRange>8</MaxRange>
       <PrepareTime>1000</PrepareTime>
@@ -13,7 +13,7 @@
       <Bonuses>
         <BonusCavMelee>
           <Classes>Cavalry</Classes>
-          <Multiplier>3.0</Multiplier>
+          <Multiplier>2.5</Multiplier>
         </BonusCavMelee>
       </Bonuses>
       <PreferredClasses datatype="tokens">Human</PreferredClasses>
@@ -24,17 +24,14 @@
   </Health>
   <Identity>
     <GenericName>Champion Pikeman</GenericName>
-    <Tooltip>Counters: 3× vs Cavalry.</Tooltip>
+    <Tooltip>Counters: 2.5× vs Cavalry.</Tooltip>
     <VisibleClasses datatype="tokens">Melee Pikeman</VisibleClasses>
-    <Formations datatype="tokens">
-      special/formations/syntagma
-    </Formations>
   </Identity>
   <Resistance>
     <Entity>
       <Damage>
-        <Hack op="add">8</Hack>
-        <Pierce op="add">8</Pierce>
+        <Hack op="add">5</Hack>
+        <Pierce op="add">5</Pierce>
         <Crush>20</Crush>
       </Damage>
     </Entity>
@@ -44,7 +41,13 @@
       <attack_melee>attack/weapon/pike_attack.xml</attack_melee>
     </SoundGroups>
   </Sound>
+  <UnitAI>
+    <Formations datatype="tokens">
+      special/formations/syntagma
+    </Formations>
+  </UnitAI>
   <UnitMotion>
     <WalkSpeed op="mul">0.9</WalkSpeed>
+    <Acceleration op="mul">0.9</Acceleration>
   </UnitMotion>
 </Entity>

@@ -1,4 +1,4 @@
-/* Copyright (C) 2019 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,13 +19,18 @@
 
 #include "TouchInput.h"
 
-#include <cinttypes>
-
 #include "graphics/Camera.h"
 #include "graphics/GameView.h"
-#include "lib/timer.h"
+#include "lib/debug.h"
 #include "lib/external_libraries/libsdl.h"
+#include "lib/sysdep/os.h"
+#include "lib/timer.h"
+#include "maths/Matrix3D.h"
 #include "ps/Game.h"
+
+#include <SDL_events.h>
+#include <SDL_mouse.h>
+#include <cinttypes>
 
 // When emulation is enabled:
 // Left-click to put finger 0 down.
@@ -137,8 +142,7 @@ void CTouchInput::OnFingerMotion(int id, int x, int y)
 	if (m_State == STATE_PANNING && id == 0)
 	{
 		CCamera& camera = *(g_Game->GetView()->GetCamera());
-		CVector3D origin, dir;
-		camera.BuildCameraRay(x, y, origin, dir);
+		auto [origin, dir] = camera.BuildCameraRay(x, y);
 		dir *= m_PanDist / dir.Y;
 		camera.GetOrientation().Translate(m_PanFocus - dir - origin);
 		camera.UpdateFrustum();
@@ -151,8 +155,7 @@ void CTouchInput::OnFingerMotion(int id, int x, int y)
 		float zoomDist = (newDist - oldDist) * -0.005f * m_PanDist;
 
 		CCamera& camera = *(g_Game->GetView()->GetCamera());
-		CVector3D origin, dir;
-		camera.BuildCameraRay(m_Pos[0].X, m_Pos[0].Y, origin, dir);
+		CVector3D dir{camera.BuildCameraRay(m_Pos[0].X, m_Pos[0].Y).direction};
 		dir *= zoomDist;
 		camera.GetOrientation().Translate(dir);
 		camera.UpdateFrustum();
@@ -184,10 +187,8 @@ void CTouchInput::Frame()
 	}
 }
 
-InReaction CTouchInput::HandleEvent(const SDL_Event_* ev)
+InReaction CTouchInput::HandleEvent([[maybe_unused]] const SDL_Event_* ev)
 {
-	UNUSED2(ev); // may be unused depending on #ifs
-
 	if (!IsEnabled())
 		return IN_PASS;
 

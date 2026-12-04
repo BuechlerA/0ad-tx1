@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -21,19 +21,39 @@
 
 #include "gui/CGUI.h"
 #include "gui/CGUISetting.h"
-#include "gui/ObjectBases/IGUIObject.h"
+#include "gui/SGUIStyle.h"
 #include "gui/Scripting/JSInterface_GUIProxy.h"
 #include "js/Conversions.h"
+#include "lib/debug.h"
+#include "lib/secure_crt.h"
+#include "maths/Size2D.h"
+#include "maths/Vector2D.h"
 #include "ps/CLogger.h"
-#include "ps/Profile.h"
+#include "ps/Profiler2.h"
 #include "scriptinterface/Object.h"
-#include "scriptinterface/ScriptContext.h"
-#include "scriptinterface/ScriptExtraHeaders.h"
-#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptInterface.h"
 #include "soundmanager/ISoundManager.h"
 
 #include <algorithm>
+#include <js/CallAndConstruct.h>
+#include <js/ComparisonOperators.h>
+#include <js/CompilationAndEvaluation.h>
+#include <js/CompileOptions.h>
+#include <js/GCAPI.h>
+#include <js/GCVector.h>
+#include <js/SourceText.h>
+#include <js/TracingAPI.h>
+#include <js/Value.h>
+#include <js/ValueArray.h>
+#include <jsapi.h>
+#include <string>
+#include <string_view>
+#include <tuple>
 #include <unordered_map>
+#include <utility>
+
+class JSObject;
+namespace mozilla { union Utf8Unit; }
 
 const CStr IGUIObject::EventNameMouseEnter = "MouseEnter";
 const CStr IGUIObject::EventNameMouseMove = "MouseMove";
@@ -61,7 +81,7 @@ IGUIObject::IGUIObject(CGUI& pGUI)
 IGUIObject::~IGUIObject()
 {
 	if (!m_ScriptHandlers.empty())
-		JS_RemoveExtraGCRootsTracer(ScriptRequest(m_pGUI.GetScriptInterface()).cx, Trace, this);
+		JS_RemoveExtraGCRootsTracer(m_pGUI.GetScriptInterface()->GetGeneralJSContext(), Trace, this);
 
 	// m_Children is deleted along all other GUI Objects in the CGUI destructor
 }
@@ -128,17 +148,40 @@ void IGUIObject::SettingChanged(const CStr& Setting, const bool SendMessage)
 			RecurseObject(nullptr, &IGUIObject::ResetStates);
 	}
 	else if (Setting == "style")
-		m_pGUI.SetObjectStyle(this, m_Style);
+		m_pGUI.SetObjectStyle(*this, m_Style);
 
 	if (SendMessage)
 	{
 		SGUIMessage msg(GUIM_SETTINGS_UPDATED, Setting);
 		HandleMessage(msg);
+
+		// inform to parents until get to the root object
+		// for now only size and hidden settings are bubbled up
+		if (GetParent() && (Setting == "size" || Setting == "hidden"))
+		{
+			EGUIMessageType type = Setting == "size" ? GUIM_CHILD_RESIZED : GUIM_CHILD_TOGGLE_VISIBILITY;
+			SGUIMessage msg(type, GetName());
+			msg.Skip(true);
+
+			IGUIObject* parent = GetParent();
+			while (parent)
+			{
+				parent->HandleMessage(msg);
+
+				if (!msg.skipped)
+					break;
+
+				parent = parent->GetParent();
+			}
+		}
 	}
 }
 
 bool IGUIObject::IsMouseOver() const
 {
+	if (m_VisibleArea)
+		return m_VisibleArea.PointInside(m_pGUI.GetMousePos());
+
 	return m_CachedActualSize.PointInside(m_pGUI.GetMousePos());
 }
 
@@ -231,10 +274,11 @@ void IGUIObject::UpdateCachedSize()
 
 CRect IGUIObject::GetComputedSize()
 {
+	// Ensure the size is up to date before we use it.
+	m_Settings.at("size")->DispatchDelayedSettingChange();
 	UpdateCachedSize();
 	return m_CachedActualSize;
 }
-
 
 bool IGUIObject::ApplyStyle(const CStr& StyleName)
 {
@@ -291,6 +335,7 @@ void IGUIObject::RegisterScriptHandler(const CStr& eventName, const CStr& Code, 
 	JS::CompileOptions options(rq.cx);
 	options.setFileAndLine(CodeName.c_str(), 0);
 	options.setIsRunOnce(false);
+	options.setForceStrictMode();
 
 	JS::SourceText<mozilla::Utf8Unit> src;
 	ENSURE(src.init(rq.cx, Code.c_str(), Code.length(), JS::SourceOwnership::Borrowed));
@@ -309,7 +354,7 @@ void IGUIObject::RegisterScriptHandler(const CStr& eventName, const CStr& Code, 
 void IGUIObject::SetScriptHandler(const CStr& eventName, JS::HandleObject Function)
 {
 	if (m_ScriptHandlers.empty())
-		JS_AddExtraGCRootsTracer(ScriptRequest(m_pGUI.GetScriptInterface()).cx, Trace, this);
+		JS_AddExtraGCRootsTracer(m_pGUI.GetScriptInterface()->GetGeneralJSContext(), Trace, this);
 
 	m_ScriptHandlers[eventName] = JS::Heap<JSObject*>(Function);
 
@@ -327,7 +372,7 @@ void IGUIObject::UnsetScriptHandler(const CStr& eventName)
 	m_ScriptHandlers.erase(it);
 
 	if (m_ScriptHandlers.empty())
-		JS_RemoveExtraGCRootsTracer(ScriptRequest(m_pGUI.GetScriptInterface()).cx, Trace, this);
+		JS_RemoveExtraGCRootsTracer(m_pGUI.GetScriptInterface()->GetGeneralJSContext(), Trace, this);
 
 	std::unordered_map<CStr, std::vector<IGUIObject*>>::iterator it2 = m_pGUI.m_EventObjects.find(eventName);
 	if (it2 == m_pGUI.m_EventObjects.end())
@@ -361,6 +406,8 @@ InReaction IGUIObject::SendMouseEvent(EGUIMessageType type, const CStr& eventNam
 	PROFILE2_ATTR("object: %s", m_Name.c_str());
 
 	SGUIMessage msg(type);
+	if (type == GUIM_MOUSE_WHEEL_UP || type == GUIM_MOUSE_WHEEL_DOWN || type == GUIM_MOUSE_WHEEL_LEFT || type == GUIM_MOUSE_WHEEL_RIGHT)
+		msg.Skip();
 	HandleMessage(msg);
 
 	ScriptRequest rq(m_pGUI.GetScriptInterface());
@@ -370,15 +417,32 @@ InReaction IGUIObject::SendMouseEvent(EGUIMessageType type, const CStr& eventNam
 
 	const CVector2D& mousePos = m_pGUI.GetMousePos();
 
-	Script::CreateObject(
-		rq,
-		&mouse,
-		"x", mousePos.X,
-		"y", mousePos.Y,
-		"buttons", m_pGUI.GetMouseButtons());
-	JS::RootedValueVector paramData(rq.cx);
-	ignore_result(paramData.append(mouse));
-	ScriptEvent(eventName, paramData);
+	std::map<CStr, JS::Heap<JSObject*> >::iterator it = m_ScriptHandlers.find(eventName);
+	if (it != m_ScriptHandlers.end())
+	{
+		Script::CreateObject(
+			rq,
+			&mouse,
+			"x", mousePos.X,
+			"y", mousePos.Y,
+			"buttons", m_pGUI.GetMouseButtons());
+		JS::RootedValueVector paramData(rq.cx);
+		std::ignore = paramData.append(mouse);
+		ScriptEvent(eventName, paramData);
+
+		if (type == GUIM_MOUSE_WHEEL_UP || type == GUIM_MOUSE_WHEEL_DOWN || type == GUIM_MOUSE_WHEEL_LEFT || type == GUIM_MOUSE_WHEEL_RIGHT)
+			msg.Skip(false);
+	}
+
+	// inform to parents until get to the root object
+	// for now only wheel events are inform to parents
+	if ((type == GUIM_MOUSE_WHEEL_UP || type == GUIM_MOUSE_WHEEL_DOWN || type == GUIM_MOUSE_WHEEL_LEFT || type == GUIM_MOUSE_WHEEL_RIGHT) && msg.skipped)
+	{
+		if (GetParent())
+			msg.Skip(GetParent()->SendMouseEvent(type, eventName) == IN_PASS);
+		else
+			msg.Skip(false);
+	}
 
 	return msg.skipped ? IN_PASS : IN_HANDLED;
 }
@@ -461,7 +525,7 @@ CStr IGUIObject::GetPresentableName() const
 	if (m_Name.length() <= 12)
 		return m_Name;
 
-	if (m_Name.substr(0, 10) == "__internal")
+	if (std::string_view{m_Name}.substr(0, 10) == "__internal")
 		return CStr("[unnamed object]");
 	else
 		return m_Name;
@@ -498,4 +562,31 @@ void IGUIObject::TraceMember(JSTracer* trc)
 
 	for (std::pair<const CStr, JS::Heap<JSObject*>>& handler : m_ScriptHandlers)
 		JS::TraceEdge(trc, &handler.second, "IGUIObject::m_ScriptHandlers");
+}
+
+void IGUIObject::DrawInArea(CCanvas2D& canvas, CRect& area)
+{
+	bool isInsideBoundaries = false;
+	RecurseObject(nullptr, &IGUIObject::SetIsInsideBoundaries, isInsideBoundaries);
+	if (!area.IntersectWith(m_CachedActualSize))
+		return;
+
+	CRect intersection = area.Intersection(m_CachedActualSize);
+
+	m_VisibleArea = intersection;
+
+	Draw(canvas);
+
+	isInsideBoundaries = true;
+	RecurseObject(nullptr, &IGUIObject::SetIsInsideBoundaries, isInsideBoundaries);
+}
+
+bool IGUIObject::IsHiddenOrGhostOrOutOfBoundaries() const {
+	return !m_IsInsideBoundaries || IsHiddenOrGhost();
+}
+
+void IGUIObject::DispatchDelayedSettingChanges()
+{
+	for (const auto& setting : m_Settings)
+		setting.second->DispatchDelayedSettingChange();
 }

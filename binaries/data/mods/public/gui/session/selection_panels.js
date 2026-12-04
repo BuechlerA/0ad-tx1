@@ -55,6 +55,8 @@ g_SelectionPanels.Alert = {
 			case "end":
 				endOfAlert();
 				return;
+			default:
+				error("Unknown value for alert action: " + data.item);
 			}
 		};
 
@@ -63,11 +65,25 @@ g_SelectionPanels.Alert = {
 		case "raise":
 			data.icon.sprite = "stretched:session/icons/bell_level1.png";
 			data.button.tooltip = translate("Raise an alert!");
+			if (data.unitEntStates.every(state => MatchesClassList(["Civilian"], state.alertRaiser?.classes)))
+				data.button.tooltip += "\n" + bodyFont(translate("Alert nearby Civilians to seek refuge."));
+			else if (data.unitEntStates.every(state => MatchesClassList(["Trader"], state.alertRaiser?.classes)))
+				data.button.tooltip += "\n" + bodyFont(translate("Alert nearby Traders to seek refuge."));
+			else
+				data.button.tooltip += "\n" + bodyFont(translate("Alert nearby vulnerable units to seek refuge."));
 			break;
 		case "end":
-			data.button.tooltip = translate("End of alert.");
 			data.icon.sprite = "stretched:session/icons/bell_level0.png";
+			data.button.tooltip = translate("End the alert.");
+			if (data.unitEntStates.every(state => MatchesClassList(["Civilian"], state.alertRaiser?.classes)))
+				data.button.tooltip += "\n" + bodyFont(translate("Unload nearby Civilians."));
+			else if (data.unitEntStates.every(state => MatchesClassList(["Trader"], state.alertRaiser?.classes)))
+				data.button.tooltip += "\n" + bodyFont(translate("Unload nearby Traders."));
+			else
+				data.button.tooltip += "\n" + bodyFont(translate("Unload nearby vulnerable units."));
 			break;
+		default:
+			error("Unknown value for alert action: " + data.item);
 		}
 		data.button.enabled = controlsPlayer(data.player);
 
@@ -108,11 +124,11 @@ g_SelectionPanels.Command = {
 	},
 	"getItems": function(unitEntStates)
 	{
-		let commands = [];
+		const commands = [];
 
-		for (let command in g_EntityCommands)
+		for (const command in g_EntityCommands)
 		{
-			let info = getCommandInfo(command, unitEntStates);
+			const info = getCommandInfo(command, unitEntStates);
 			if (info)
 			{
 				info.name = command;
@@ -138,14 +154,16 @@ g_SelectionPanels.Command = {
 
 		data.icon.sprite = "stretched:session/icons/" + data.item.icon;
 
-		let size = data.button.size;
-		// relative to the center ( = 50%)
-		size.rleft = 50;
-		size.rright = 50;
-		// offset from the center calculation, count on square buttons, so size.bottom is the width too
-		size.left = (data.i - data.numberOfItems / 2) * (size.bottom + 1);
-		size.right = size.left + size.bottom;
-		data.button.size = size;
+		const left = (data.i - data.numberOfItems / 2) * (data.button.size.bottom + 1);
+		Object.assign(data.button.size, {
+			// relative to the center ( = 50%)
+			"rleft": 50,
+			"rright": 50,
+			// offset from the center calculation, count on square buttons, so size.bottom is the width too
+			"left": left,
+			"right": left + data.button.size.bottom
+		});
+
 		return true;
 	}
 };
@@ -162,12 +180,12 @@ g_SelectionPanels.Construction = {
 	},
 	"setupButton": function(data)
 	{
-		let template = GetTemplateData(data.item, data.player);
+		const template = GetTemplateData(data.item, data.player);
 		if (!template)
 			return false;
 
-		let technologyEnabled = Engine.GuiInterfaceCall("IsTechnologyResearched", {
-			"tech": template.requiredTechnology,
+		const requirementsMet = Engine.GuiInterfaceCall("AreRequirementsMet", {
+			"requirements": template.requirements,
 			"player": data.player
 		});
 
@@ -179,11 +197,11 @@ g_SelectionPanels.Construction = {
 			});
 
 		data.button.onPress = function() { startBuildingPlacement(data.item, data.playerState); };
-		let showTemplateFunc = () => { showTemplateDetails(data.item, data.playerState.civ); };
+		const showTemplateFunc = () => { showTemplateDetails(data.item, data.playerState.civ); };
 		data.button.onPressRight = showTemplateFunc;
 		data.button.onPressRightDisabled = showTemplateFunc;
 
-		let tooltips = [
+		const tooltips = [
 			getEntityNamesFormatted,
 			getVisibleEntityClassesFormatted,
 			getAurasTooltip,
@@ -195,21 +213,21 @@ g_SelectionPanels.Construction = {
 			getGarrisonTooltip(template),
 			getTurretsTooltip(template),
 			getPopulationBonusTooltip(template),
-			showTemplateViewerOnRightClickTooltip(template)
+			getTemplateViewerOnRightClickTooltip(template)
 		);
 
 
-		let limits = getEntityLimitAndCount(data.playerState, data.item);
+		const limits = getEntityLimitAndCount(data.playerState, data.item);
 		tooltips.push(
 			formatLimitString(limits.entLimit, limits.entCount, limits.entLimitChangers),
 			formatMatchLimitString(limits.matchLimit, limits.matchCount, limits.type),
-			getRequiredTechnologyTooltip(technologyEnabled, template.requiredTechnology, GetSimState().players[data.player].civ),
+			getRequirementsTooltip(requirementsMet, template.requirements, GetSimState().players[data.player].civ),
 			getNeededResourcesTooltip(neededResources));
 
 		data.button.tooltip = tooltips.filter(tip => tip).join("\n");
 
 		let modifier = "";
-		if (!technologyEnabled || limits.canBeAddedCount == 0)
+		if (!requirementsMet || limits.canBeAddedCount == 0)
 		{
 			data.button.enabled = false;
 			modifier += "color:0 0 0 127:grayscale:";
@@ -242,22 +260,22 @@ g_SelectionPanels.Formation = {
 		if (unitEntStates.some(state => !hasClass(state, "Unit")))
 			return [];
 
-		if (unitEntStates.every(state => !state.identity || !state.identity.hasSomeFormation))
+		if (unitEntStates.every(state => !state.unitAI || !state.unitAI.formations.length))
 			return [];
 
 		if (!g_AvailableFormations.has(unitEntStates[0].player))
 			g_AvailableFormations.set(unitEntStates[0].player, Engine.GuiInterfaceCall("GetAvailableFormations", unitEntStates[0].player));
 
-		return g_AvailableFormations.get(unitEntStates[0].player).filter(formation => unitEntStates.some(state => !!state.identity && state.identity.formations.indexOf(formation) != -1));
+		return g_AvailableFormations.get(unitEntStates[0].player).filter(formation => unitEntStates.some(state => !!state.unitAI && state.unitAI.formations.includes(formation)));
 	},
 	"setupButton": function(data)
 	{
 		if (!g_FormationsInfo.has(data.item))
 			g_FormationsInfo.set(data.item, Engine.GuiInterfaceCall("GetFormationInfoFromTemplate", { "templateName": data.item }));
 
-		let formationOk = canMoveSelectionIntoFormation(data.item);
-		let unitIds = data.unitEntStates.map(state => state.id);
-		let formationSelected = Engine.GuiInterfaceCall("IsFormationSelected", {
+		const formationOk = canMoveSelectionIntoFormation(data.item);
+		const unitIds = data.unitEntStates.map(state => state.id);
+		const formationSelected = Engine.GuiInterfaceCall("IsFormationSelected", {
 			"ents": unitIds,
 			"formationTemplate": data.item
 		});
@@ -268,10 +286,12 @@ g_SelectionPanels.Formation = {
 
 		data.button.onMouseRightPress = () => g_AutoFormation.setDefault(data.item);
 
-		let formationInfo = g_FormationsInfo.get(data.item);
+		const formationInfo = g_FormationsInfo.get(data.item);
 		let tooltip = translate(formationInfo.name);
+		if (formationInfo.tooltip)
+			tooltip += "\n" + bodyFont(translate(formationInfo.tooltip));
 
-		let isDefaultFormation = g_AutoFormation.isDefault(data.item);
+		const isDefaultFormation = g_AutoFormation.isDefault(data.item);
 		if (data.item === NULL_FORMATION)
 			tooltip += "\n" + (isDefaultFormation ?
 				translate("Default formation is disabled.") :
@@ -281,12 +301,12 @@ g_SelectionPanels.Formation = {
 				translate("This is the default formation, used for movement orders.") :
 				translate("Right-click to set this as the default formation."));
 
-		if (!formationOk && formationInfo.tooltip)
-			tooltip += "\n" + coloredText(translate(formationInfo.tooltip), "red");
+		if (!formationOk && formationInfo.disabledTooltip)
+			tooltip += "\n" + objectionFont(translate(formationInfo.disabledTooltip));
 		data.button.tooltip = tooltip;
 
 		data.button.enabled = formationOk && controlsPlayer(data.player);
-		let grayscale = formationOk ? "" : "grayscale:";
+		const grayscale = formationOk ? "" : "grayscale:";
 		data.guiSelection.hidden = !formationSelected;
 		data.countDisplay.hidden = !isDefaultFormation;
 		data.icon.sprite = "stretched:" + grayscale + "session/icons/" + formationInfo.icon;
@@ -308,9 +328,9 @@ g_SelectionPanels.Garrison = {
 		if (unitEntStates.every(state => !state.garrisonHolder))
 			return [];
 
-		let groups = new EntityGroups();
+		const groups = new EntityGroups();
 
-		for (let state of unitEntStates)
+		for (const state of unitEntStates)
 			if (state.garrisonHolder)
 				groups.add(state.garrisonHolder.entities);
 
@@ -318,9 +338,9 @@ g_SelectionPanels.Garrison = {
 	},
 	"setupButton": function(data)
 	{
-		let entState = GetEntityState(data.item.ents[0]);
+		const entState = GetEntityState(data.item.ents[0]);
 
-		let template = GetTemplateData(entState.template);
+		const template = GetTemplateData(entState.template);
 		if (!template)
 			return false;
 
@@ -328,9 +348,9 @@ g_SelectionPanels.Garrison = {
 			unloadTemplate(template.selectionGroupName || entState.template, entState.player);
 		};
 
-		data.countDisplay.caption = data.item.ents.length || "";
+		data.countDisplay.caption = data.item.ents.length > 1 ? data.item.ents.length : "";
 
-		let canUngarrison = controlsPlayer(data.player) || controlsPlayer(entState.player);
+		const canUngarrison = controlsPlayer(data.player) || controlsPlayer(entState.player);
 
 		data.button.enabled = canUngarrison;
 
@@ -365,8 +385,8 @@ g_SelectionPanels.Gate = {
 	"rowLength": 10,
 	"getItems": function(unitEntStates)
 	{
-		let hideLocked = unitEntStates.every(state => !state.gate || !state.gate.locked);
-		let hideUnlocked = unitEntStates.every(state => !state.gate || state.gate.locked);
+		const hideLocked = unitEntStates.every(state => !state.gate || !state.gate.locked);
+		const hideUnlocked = unitEntStates.every(state => !state.gate || state.gate.locked);
 
 		if (hideLocked && hideUnlocked)
 			return [];
@@ -407,8 +427,8 @@ g_SelectionPanels.Pack = {
 	"rowLength": 10,
 	"getItems": function(unitEntStates)
 	{
-		let checks = {};
-		for (let state of unitEntStates)
+		const checks = {};
+		for (const state of unitEntStates)
 		{
 			if (!state.pack)
 				continue;
@@ -426,7 +446,7 @@ g_SelectionPanels.Pack = {
 				checks.packCancelButton = true;
 		}
 
-		let items = [];
+		const items = [];
 		if (checks.packButton)
 			items.push({
 				"packing": false,
@@ -528,17 +548,15 @@ g_SelectionPanels.Queue = {
 	},
 	"resizePanel": function(numberOfItems, rowLength)
 	{
-		let numRows = Math.ceil(numberOfItems / rowLength);
-		let panel = Engine.GetGUIObjectByName("unitQueuePanel");
-		let size = panel.size;
-		let buttonSize = Engine.GetGUIObjectByName("unitQueueButton[0]").size.bottom;
-		let margin = 4;
-		size.top = size.bottom - numRows * buttonSize - (numRows + 2) * margin;
-		panel.size = size;
+		const numRows = Math.ceil(numberOfItems / rowLength);
+		const panel = Engine.GetGUIObjectByName("unitQueuePanel");
+		const buttonSize = Engine.GetGUIObjectByName("unitQueueButton[0]").size.bottom;
+		const margin = 4;
+		panel.size.top = panel.size.bottom - numRows * buttonSize - (numRows + 2) * margin;
 	},
 	"setupButton": function(data)
 	{
-		let queuedItem = data.item.queuedItem;
+		const queuedItem = data.item.queuedItem;
 
 		// Differentiate between units and techs
 		let template;
@@ -558,21 +576,25 @@ g_SelectionPanels.Queue = {
 			tooltips.push(translate("The auto-queue will try to train this item later."));
 		if (queuedItem.neededSlots)
 		{
-			tooltips.push(coloredText(translate("Insufficient population capacity:"), "red"));
+			tooltips.push(objectionFont(translate("Insufficient population capacity:")));
 			tooltips.push(sprintf(translate("%(population)s %(neededSlots)s"), {
 				"population": resourceIcon("population"),
 				"neededSlots": queuedItem.neededSlots
 			}));
 		}
-		tooltips.push(showTemplateViewerOnRightClickTooltip(template));
+		tooltips.push(getTemplateViewerOnRightClickTooltip(template));
 		data.button.tooltip = tooltips.join("\n");
 
 		data.countDisplay.caption = queuedItem.count > 1 ? queuedItem.count : "";
 
+		const progressSlider = Engine.GetGUIObjectByName("unitQueueProgressSlider[" + data.i + "]");
 		if (data.item.ghost)
 		{
 			data.button.enabled = false;
-			Engine.GetGUIObjectByName("unitQueueProgressSlider[" + data.i + "]").sprite="color:0 150 250 50";
+			progressSlider.sprite = "color:0 150 250 50";
+
+			// Buttons are assumed to be square, so left/right offsets can be used for top/bottom.
+			progressSlider.size.top = progressSlider.size.left;
 		}
 		else
 		{
@@ -581,19 +603,28 @@ g_SelectionPanels.Queue = {
 				Engine.GetGUIObjectByName("queueTimeRemaining").caption =
 					Engine.FormatMillisecondsIntoDateStringGMT(queuedItem.timeRemaining, translateWithContext("countdown format", "m:ss"));
 
-			const guiObject = Engine.GetGUIObjectByName("unitQueueProgressSlider[" + data.i + "]");
-			guiObject.sprite = "queueProgressSlider";
-			const size = guiObject.size;
+			progressSlider.sprite = "queueProgressSlider";
 
 			// Buttons are assumed to be square, so left/right offsets can be used for top/bottom.
-			size.top = size.left + Math.round(queuedItem.progress * (size.right - size.left));
-			guiObject.size = size;
+			progressSlider.size.top = progressSlider.size.left + Math.round(queuedItem.progress * (progressSlider.size.right - progressSlider.size.left));
 
 			data.button.enabled = controlsPlayer(data.player);
+
+			Engine.GetGUIObjectByName("unitQueuePausedIcon[" + data.i + "]").hidden = !queuedItem.paused;
+			if (queuedItem.paused)
+				// Translation: String displayed when the research is paused. E.g. by being garrisoned or when not the first item in the queue.
+				data.button.tooltip += "\n" + translate("This item is paused.");
 		}
 
 		if (template.icon)
-			data.icon.sprite = (data.item.ghost ? "grayscale:" : "") + "stretched:session/portraits/" + template.icon;
+		{
+			let modifier = "stretched:";
+			if (queuedItem.paused)
+				modifier += "color:0 0 0 127:grayscale:";
+			else if (data.item.ghost)
+				modifier += "grayscale:";
+			data.icon.sprite = modifier + "session/portraits/" + template.icon;
+		}
 
 
 		const showTemplateFunc = () => { showTemplateDetails(data.item.queuedItem.unitTemplate || data.item.queuedItem.technologyTemplate, data.playerState.civ); };
@@ -615,26 +646,34 @@ g_SelectionPanels.Research = {
 	{
 		let ret = [];
 		if (unitEntStates.length == 1)
-			return !unitEntStates[0].production || !unitEntStates[0].production.technologies ? ret :
-				unitEntStates[0].production.technologies.map(tech => ({
-					"tech": tech,
-					"techCostMultiplier": unitEntStates[0].production.techCostMultiplier,
-					"researchFacilityId": unitEntStates[0].id,
-					"isUpgrading": !!unitEntStates[0].upgrade && unitEntStates[0].upgrade.isUpgrading
-				}));
-
-		let sortedEntStates = unitEntStates.sort((a, b) =>
-			(!b.upgrade || !b.upgrade.isUpgrading) - (!a.upgrade || !a.upgrade.isUpgrading) ||
-		 	(!a.production ? 0 : a.production.queue.length) - (!b.production ? 0 : b.production.queue.length)
-		 );
-
-		for (let state of sortedEntStates)
 		{
-			if (!state.production || !state.production.technologies)
+			const entState = unitEntStates[0];
+			if (!entState?.researcher?.technologies)
+				return ret;
+			if (!entState.production)
+				warn("Researcher without ProductionQueue found: " + entState.id + ".");
+			return entState.researcher.technologies.map(tech => ({
+				"tech": tech,
+				"techCostMultiplier": entState.researcher.techCostMultiplier,
+				"researchFacilityId": entState.id,
+				"isUpgrading": !!entState.upgrade && entState.upgrade.isUpgrading
+			}));
+		}
+
+		const sortedEntStates = unitEntStates.sort((a, b) =>
+			(!b.upgrade || !b.upgrade.isUpgrading) - (!a.upgrade || !a.upgrade.isUpgrading) ||
+			(!a.production ? 0 : a.production.queue.length) - (!b.production ? 0 : b.production.queue.length)
+		);
+
+		for (const state of sortedEntStates)
+		{
+			if (!state.researcher || !state.researcher.technologies)
 				continue;
+			if (!state.production)
+				warn("Researcher without ProductionQueue found: " + state.id + ".");
 
 			// Remove the techs we already have in ret (with the same name and techCostMultiplier)
-			let filteredTechs = state.production.technologies.filter(
+			const filteredTechs = state.researcher.technologies.filter(
 				tech => tech != null && !ret.some(
 					item =>
 						(item.tech == tech ||
@@ -643,14 +682,14 @@ g_SelectionPanels.Research = {
 							item.tech.bottom == tech.bottom &&
 							item.tech.top == tech.top) &&
 						Object.keys(item.techCostMultiplier).every(
-							k => item.techCostMultiplier[k] == state.production.techCostMultiplier[k])
+							k => item.techCostMultiplier[k] == state.researcher.techCostMultiplier[k])
 				));
 
 			if (filteredTechs.length + ret.length <= this.getMaxNumberOfItems() &&
 			    getNumberOfRightPanelButtons() <= this.getMaxNumberOfItems() * (filteredTechs.some(tech => !!tech.pair) ? 1 : 2))
 				ret = ret.concat(filteredTechs.map(tech => ({
 					"tech": tech,
-					"techCostMultiplier": state.production.techCostMultiplier,
+					"techCostMultiplier": state.researcher.techCostMultiplier,
 					"researchFacilityId": state.id,
 					"isUpgrading": !!state.upgrade && state.upgrade.isUpgrading
 				})));
@@ -680,17 +719,17 @@ g_SelectionPanels.Research = {
 			Engine.GetGUIObjectByName("unitResearchButton[" + data.i + "]").hidden = true;
 
 		// Set up the tech connector
-		let pair = Engine.GetGUIObjectByName("unitResearchPair[" + data.i + "]");
+		const pair = Engine.GetGUIObjectByName("unitResearchPair[" + data.i + "]");
 		pair.hidden = data.item.tech.pair == null;
 		setPanelObjectPosition(pair, data.i, data.rowLength);
 
 		// Handle one or two techs (tech pair)
-		let player = data.player;
-		let playerState = GetSimState().players[player];
-		for (let tech of data.item.tech.pair ? [data.item.tech.bottom, data.item.tech.top] : [data.item.tech])
+		const player = data.player;
+		const playerState = GetSimState().players[player];
+		for (const tech of data.item.tech.pair ? [data.item.tech.bottom, data.item.tech.top] : [data.item.tech])
 		{
 			// Don't change the object returned by GetTechnologyData
-			let template = clone(GetTechnologyData(tech, playerState.civ));
+			const template = clone(GetTechnologyData(tech, playerState.civ));
 			if (!template)
 				return false;
 
@@ -704,40 +743,40 @@ g_SelectionPanels.Research = {
 				continue;
 			}
 
-			for (let res in template.cost)
-				template.cost[res] *= data.item.techCostMultiplier[res];
+			for (const res in template.cost)
+				template.cost[res] *= data.item.techCostMultiplier[res] !== undefined ? data.item.techCostMultiplier[res] : 1;
 
-			let neededResources = Engine.GuiInterfaceCall("GetNeededResources", {
+			const neededResources = Engine.GuiInterfaceCall("GetNeededResources", {
 				"cost": template.cost,
 				"player": player
 			});
 
-			let requirementsPassed = Engine.GuiInterfaceCall("CheckTechnologyRequirements", {
+			const requirementsPassed = Engine.GuiInterfaceCall("CheckTechnologyRequirements", {
 				"tech": tech,
 				"player": player
 			});
 
-			let button = Engine.GetGUIObjectByName("unitResearchButton[" + position + "]");
-			let icon = Engine.GetGUIObjectByName("unitResearchIcon[" + position + "]");
+			const button = Engine.GetGUIObjectByName("unitResearchButton[" + position + "]");
+			const icon = Engine.GetGUIObjectByName("unitResearchIcon[" + position + "]");
 
-			let tooltips = [
+			const tooltips = [
 				getEntityNamesFormatted,
 				getEntityTooltip,
 				getEntityCostTooltip,
-				showTemplateViewerOnRightClickTooltip
+				getTemplateViewerOnRightClickTooltip
 			].map(func => func(template));
 
 			if (!requirementsPassed)
 			{
 				let tip = template.requirementsTooltip;
-				let reqs = template.reqs;
-				for (let req of reqs)
+				const reqs = template.reqs;
+				for (const req of reqs)
 				{
 					if (!req.entities)
 						continue;
 
-					let entityCounts = [];
-					for (let entity of req.entities)
+					const entityCounts = [];
+					for (const entity of req.entities)
 					{
 						let current = 0;
 						switch (entity.check)
@@ -750,9 +789,11 @@ g_SelectionPanels.Research = {
 							current = playerState.typeCountsByClass[entity.class] ?
 								Object.keys(playerState.typeCountsByClass[entity.class]).length : 0;
 							break;
+						default:
+							error("Unknow value in entity requirement check: " + entity.check);
 						}
 
-						let remaining = entity.number - current;
+						const remaining = entity.number - current;
 						if (remaining < 1)
 							continue;
 
@@ -766,7 +807,7 @@ g_SelectionPanels.Research = {
 						"entityCounts": entityCounts.join(translateWithContext("Separator for a list of entity counts", ", "))
 					});
 				}
-				tooltips.push(tip);
+				tooltips.push(objectionFont(tip));
 			}
 			tooltips.push(getNeededResourcesTooltip(neededResources));
 			button.tooltip = tooltips.filter(tip => tip).join("\n");
@@ -775,7 +816,7 @@ g_SelectionPanels.Research = {
 				addResearchToQueue(data.item.researchFacilityId, t);
 			})(tech);
 
-			let showTemplateFunc =  (t => function() {
+			const showTemplateFunc = (t => function() {
 				showTemplateDetails(
 					t,
 					GetTemplateData(data.unitEntStates.find(state => state.id == data.item.researchFacilityId).template).nativeCiv);
@@ -787,7 +828,7 @@ g_SelectionPanels.Research = {
 			if (data.item.tech.pair)
 			{
 				// On mouse enter, show a cross over the other icon
-				let unchosenIcon = Engine.GetGUIObjectByName("unitResearchUnchosenIcon[" + (position + data.rowLength) % (2 * data.rowLength) + "]");
+				const unchosenIcon = Engine.GetGUIObjectByName("unitResearchUnchosenIcon[" + (position + data.rowLength) % (2 * data.rowLength) + "]");
 				button.onMouseEnter = function() {
 					unchosenIcon.hidden = false;
 				};
@@ -815,7 +856,7 @@ g_SelectionPanels.Research = {
 			{
 				button.enabled = false;
 				modifier += "color:0 0 0 127:grayscale:";
-				button.tooltip += "\n" + coloredText(translate("Cannot research while upgrading."), "red");
+				button.tooltip += "\n" + objectionFont(translate("Cannot research while upgrading."));
 
 			}
 
@@ -846,20 +887,20 @@ g_SelectionPanels.Selection = {
 	},
 	"setupButton": function(data)
 	{
-		let entState = GetEntityState(data.item.ents[0]);
-		let template = GetTemplateData(entState.template);
+		const entState = GetEntityState(data.item.ents[0]);
+		const template = GetTemplateData(entState.template);
 		if (!template)
 			return false;
 
-		for (let ent of data.item.ents)
+		for (const ent of data.item.ents)
 		{
-			let state = GetEntityState(ent);
+			const state = GetEntityState(ent);
 
 			if (state.resourceCarrying && state.resourceCarrying.length !== 0)
 			{
 				if (!data.carried)
 					data.carried = {};
-				let carrying = state.resourceCarrying[0];
+				const carrying = state.resourceCarrying[0];
 				if (data.carried[carrying.type])
 					data.carried[carrying.type] += carrying.amount;
 				else
@@ -870,8 +911,8 @@ g_SelectionPanels.Selection = {
 			{
 				if (!data.carried)
 					data.carried = {};
-				let amount = state.trader.goods.amount;
-				let type = state.trader.goods.type;
+				const amount = state.trader.goods.amount;
+				const type = state.trader.goods.type;
 				let totalGain = amount.traderGain;
 				if (amount.market1Gain)
 					totalGain += amount.market1Gain;
@@ -884,7 +925,7 @@ g_SelectionPanels.Selection = {
 			}
 		}
 
-		let unitOwner = GetEntityState(data.item.ents[0]).player;
+		const unitOwner = GetEntityState(data.item.ents[0]).player;
 		let tooltip = getEntityNames(template);
 		if (data.carried)
 			tooltip += "\n" + Object.keys(data.carried).map(res =>
@@ -899,10 +940,15 @@ g_SelectionPanels.Selection = {
 		data.guiSelection.sprite = "color:" + g_DiplomacyColors.getPlayerColor(unitOwner, 160);
 		data.guiSelection.hidden = !g_IsObserver;
 
-		data.countDisplay.caption = data.item.ents.length || "";
+		data.countDisplay.caption = data.item.ents.length > 1 ? data.item.ents.length : "";
 
-		data.button.onPress = function() { changePrimarySelectionGroup(data.item.key, false); };
-		data.button.onPressRight = function() { changePrimarySelectionGroup(data.item.key, true); };
+		data.button.onPress = function() {
+			if (Engine.HotkeyIsPressed("session.deselectgroup"))
+				removeFromSelectionGroup(data.item.key);
+			else
+				makePrimarySelectionGroup(data.item.key);
+		};
+		data.button.onPressRight = function() { removeFromSelectionGroup(data.item.key); };
 
 		if (template.icon)
 			data.icon.sprite = "stretched:session/portraits/" + template.icon;
@@ -926,11 +972,10 @@ g_SelectionPanels.Stance = {
 	},
 	"setupButton": function(data)
 	{
-		let unitIds = data.unitEntStates.map(state => state.id);
+		const unitIds = data.unitEntStates.map(state => state.id);
 		data.button.onPress = function() { performStance(unitIds, data.item); };
 
-		data.button.tooltip = getStanceDisplayName(data.item) + "\n" +
-			"[font=\"sans-13\"]" + getStanceTooltip(data.item) + "[/font]";
+		data.button.tooltip = getStanceDisplayName(data.item) + "\n" + bodyFont(getStanceTooltip(data.item));
 
 		data.guiSelection.hidden = !Engine.GuiInterfaceCall("IsStanceSelected", {
 			"ents": unitIds,
@@ -956,20 +1001,20 @@ g_SelectionPanels.Training = {
 	},
 	"setupButton": function(data)
 	{
-		let template = GetTemplateData(data.item, data.player);
+		const template = GetTemplateData(data.item, data.player);
 		if (!template)
 			return false;
 
-		let technologyEnabled = Engine.GuiInterfaceCall("IsTechnologyResearched", {
-			"tech": template.requiredTechnology,
+		const requirementsMet = Engine.GuiInterfaceCall("AreRequirementsMet", {
+			"requirements": template.requirements,
 			"player": data.player
 		});
 
-		let unitIds = data.unitEntStates.map(status => status.id);
-		let [buildingsCountToTrainFullBatch, fullBatchSize, remainderBatch] =
+		const unitIds = data.unitEntStates.map(status => status.id);
+		const [buildingsCountToTrainFullBatch, fullBatchSize, remainderBatch] =
 			getTrainingStatus(unitIds, data.item, data.playerState);
 
-		let trainNum = buildingsCountToTrainFullBatch * fullBatchSize + remainderBatch;
+		const trainNum = buildingsCountToTrainFullBatch * fullBatchSize + remainderBatch;
 
 		let neededResources;
 		if (template.cost)
@@ -983,7 +1028,7 @@ g_SelectionPanels.Training = {
 				addTrainingToQueue(unitIds, data.item, data.playerState);
 		};
 
-		let showTemplateFunc = () => { showTemplateDetails(data.item, data.playerState.civ); };
+		const showTemplateFunc = () => { showTemplateDetails(data.item, data.playerState.civ); };
 		data.button.onPressRight = showTemplateFunc;
 		data.button.onPressRightDisabled = showTemplateFunc;
 
@@ -998,7 +1043,7 @@ g_SelectionPanels.Training = {
 			getEntityTooltip(template),
 			getEntityCostTooltip(template, data.player, unitIds[0], buildingsCountToTrainFullBatch, fullBatchSize, remainderBatch)
 		];
-		let limits = getEntityLimitAndCount(data.playerState, data.item);
+		const limits = getEntityLimitAndCount(data.playerState, data.item);
 		tooltips.push(formatLimitString(limits.entLimit, limits.entCount, limits.entLimitChangers),
 			formatMatchLimitString(limits.matchLimit, limits.matchCount, limits.type));
 
@@ -1015,16 +1060,16 @@ g_SelectionPanels.Training = {
 				getResourceDropsiteTooltip
 			].map(func => func(template)));
 
-		tooltips.push(showTemplateViewerOnRightClickTooltip());
+		tooltips.push(getTemplateViewerOnRightClickTooltip());
 		tooltips.push(
 			formatBatchTrainingString(buildingsCountToTrainFullBatch, fullBatchSize, remainderBatch),
-			getRequiredTechnologyTooltip(technologyEnabled, template.requiredTechnology, GetSimState().players[data.player].civ),
+			getRequirementsTooltip(requirementsMet, template.requirements, GetSimState().players[data.player].civ),
 			getNeededResourcesTooltip(neededResources));
 
 		data.button.tooltip = tooltips.filter(tip => tip).join("\n");
 
 		let modifier = "";
-		if (!technologyEnabled || limits.canBeAddedCount == 0)
+		if (!requirementsMet || limits.canBeAddedCount == 0)
 		{
 			data.button.enabled = false;
 			modifier = "color:0 0 0 127:grayscale:";
@@ -1040,13 +1085,13 @@ g_SelectionPanels.Training = {
 		{
 			data.button.enabled = false;
 			modifier = "color:0 0 0 127:grayscale:";
-			data.button.tooltip += "\n" + coloredText(translate("Cannot train while upgrading."), "red");
+			data.button.tooltip += "\n" + objectionFont(translate("Cannot train while upgrading."));
 		}
 
 		if (template.icon)
 			data.icon.sprite = modifier + "stretched:session/portraits/" + template.icon;
 
-		let index = data.i + getNumberOfRightPanelButtons();
+		const index = data.i + getNumberOfRightPanelButtons();
 		setPanelObjectPosition(data.button, index, data.rowLength);
 
 		return true;
@@ -1069,29 +1114,27 @@ g_SelectionPanels.Upgrade = {
 	},
 	"setupButton": function(data)
 	{
-		let template = GetTemplateData(data.item.entity);
+		const template = GetTemplateData(data.item.entity);
 		if (!template)
 			return false;
 
-		let progressOverlay = Engine.GetGUIObjectByName("unitUpgradeProgressSlider[" + data.i + "]");
+		const progressOverlay = Engine.GetGUIObjectByName("unitUpgradeProgressSlider[" + data.i + "]");
 		progressOverlay.hidden = true;
 
-		let technologyEnabled = true;
-
-		if (data.item.requiredTechnology)
-			technologyEnabled = Engine.GuiInterfaceCall("IsTechnologyResearched", {
-				"tech": data.item.requiredTechnology,
+		const requirementsMet = !data.item.requirements ||
+			Engine.GuiInterfaceCall("AreRequirementsMet", {
+				"requirements": data.item.requirements,
 				"player": data.player
 			});
 
-		let limits = getEntityLimitAndCount(data.playerState, data.item.entity);
-		let upgradingEntStates = data.unitEntStates.filter(state => state.upgrade.template == data.item.entity);
+		const limits = getEntityLimitAndCount(data.playerState, data.item.entity);
+		const upgradingEntStates = data.unitEntStates.filter(state => state.upgrade.template == data.item.entity);
 
-		let upgradableEntStates = data.unitEntStates.filter(state =>
+		const upgradableEntStates = data.unitEntStates.filter(state =>
 			!state.upgrade.progress &&
 			(!state.production || !state.production.queue || !state.production.queue.length));
 
-		let neededResources = data.item.cost && Engine.GuiInterfaceCall("GetNeededResources", {
+		const neededResources = data.item.cost && Engine.GuiInterfaceCall("GetNeededResources", {
 			"cost": multiplyEntityCosts(data.item, upgradableEntStates.length),
 			"player": data.player
 		});
@@ -1100,12 +1143,12 @@ g_SelectionPanels.Upgrade = {
 		let modifier = "";
 		if (!upgradingEntStates.length && upgradableEntStates.length)
 		{
-			let primaryName = g_SpecificNamesPrimary ? template.name.specific : template.name.generic;
+			const primaryName = g_SpecificNamesPrimary ? template.name.specific : template.name.generic;
 			let secondaryName;
 			if (g_ShowSecondaryNames)
 				secondaryName = g_SpecificNamesPrimary ? template.name.generic : template.name.specific;
 
-			let tooltips = [];
+			const tooltips = [];
 			if (g_ShowSecondaryNames)
 			{
 				if (data.item.tooltip)
@@ -1137,19 +1180,20 @@ g_SelectionPanels.Upgrade = {
 				getEntityCostTooltip(data.item, undefined, undefined, data.unitEntStates.length),
 				formatLimitString(limits.entLimit, limits.entCount, limits.entLimitChangers),
 				formatMatchLimitString(limits.matchLimit, limits.matchCount, limits.type),
-				getRequiredTechnologyTooltip(technologyEnabled, data.item.requiredTechnology, GetSimState().players[data.player].civ),
+				getRequirementsTooltip(requirementsMet, data.item.requirements, GetSimState().players[data.player].civ),
 				getNeededResourcesTooltip(neededResources),
-				showTemplateViewerOnRightClickTooltip());
+				getTemplateViewerOnRightClickTooltip()
+			);
 
 			tooltip = tooltips.filter(tip => tip).join("\n");
 
 			data.button.onPress = function() {
 				upgradeEntity(
-				    data.item.entity,
-				    upgradableEntStates.map(state => state.id));
+					data.item.entity,
+					upgradableEntStates.map(state => state.id));
 			};
 
-			if (!technologyEnabled || limits.canBeAddedCount == 0 &&
+			if (!requirementsMet || limits.canBeAddedCount == 0 &&
 				!upgradableEntStates.some(state => hasSameRestrictionCategory(data.item.entity, state.template)))
 			{
 				data.button.enabled = false;
@@ -1170,20 +1214,19 @@ g_SelectionPanels.Upgrade = {
 			data.countDisplay.caption = upgradingEntStates.length > 1 ? upgradingEntStates.length : "";
 
 			let progress = 0;
-			for (let state of upgradingEntStates)
+			for (const state of upgradingEntStates)
 				progress = Math.max(progress, state.upgrade.progress || 1);
-			let progressOverlaySize = progressOverlay.size;
+
 			// TODO This is bad: we assume the progressOverlay is square
-			progressOverlaySize.top = progressOverlaySize.bottom + Math.round((1 - progress) * (progressOverlaySize.left - progressOverlaySize.right));
-			progressOverlay.size = progressOverlaySize;
+			progressOverlay.size.top = progressOverlay.size.bottom + Math.round((1 - progress) * (progressOverlay.size.left - progressOverlay.size.right));
 			progressOverlay.hidden = false;
 		}
 		else
 		{
-			tooltip = coloredText(translatePlural(
+			tooltip = objectionFont(translatePlural(
 				"Cannot upgrade when the entity is training, researching or already upgrading.",
 				"Cannot upgrade when all entities are training, researching or already upgrading.",
-				data.unitEntStates.length), "red");
+				data.unitEntStates.length));
 
 			data.button.onPress = function() {};
 
@@ -1193,7 +1236,7 @@ g_SelectionPanels.Upgrade = {
 		data.button.enabled = controlsPlayer(data.player);
 		data.button.tooltip = tooltip;
 
-		let showTemplateFunc = () => { showTemplateDetails(data.item.entity, data.playerState.civ); };
+		const showTemplateFunc = () => { showTemplateDetails(data.item.entity, data.playerState.civ); };
 		data.button.onPressRight = showTemplateFunc;
 		data.button.onPressRightDisabled = showTemplateFunc;
 
@@ -1208,7 +1251,7 @@ g_SelectionPanels.Upgrade = {
 function initSelectionPanels()
 {
 
-	let unitBarterPanel = Engine.GetGUIObjectByName("unitBarterPanel");
+	const unitBarterPanel = Engine.GetGUIObjectByName("unitBarterPanel");
 	if (BarterButtonManager.IsAvailable(unitBarterPanel))
 		g_SelectionPanelBarterButtonManager = new BarterButtonManager(unitBarterPanel);
 }
@@ -1221,19 +1264,19 @@ function initSelectionPanels()
  *
  * @param {string} [civCode] - The template name of the entity that researches the selected technology.
  */
-function showTemplateDetails(templateName, civCode)
+async function showTemplateDetails(templateName, civCode)
 {
 	if (inputState != INPUT_NORMAL)
 		return;
 	g_PauseControl.implicitPause();
 
-	Engine.PushGuiPage(
+	await Engine.OpenChildPage(
 		"page_viewer.xml",
 		{
 			"templateName": templateName,
 			"civ": civCode
-		},
-		resumeGame);
+		});
+	resumeGame();
 }
 
 /**
@@ -1242,7 +1285,7 @@ function showTemplateDetails(templateName, civCode)
  *
  * Note that the panel needs to appear in the list to get rendered.
  */
-let g_PanelsOrder = [
+const g_PanelsOrder = [
 	// LEFT PANE
 	"Barter", // Must always be visible on markets
 	"Garrison", // More important than Formation, as you want to see the garrisoned units in ships

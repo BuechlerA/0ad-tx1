@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -21,10 +21,26 @@
 
 #include "gui/CGUI.h"
 #include "gui/CGUIScrollBarVertical.h"
+#include "gui/CGUIText.h"
+#include "gui/IGUIScrollBar.h"
+#include "gui/SGUIMessage.h"
 #include "gui/SettingTypes/CGUIColor.h"
 #include "gui/SettingTypes/CGUIList.h"
+#include "gui/SettingTypes/CGUIString.h"
 #include "lib/external_libraries/libsdl.h"
 #include "lib/timer.h"
+#include "maths/Size2D.h"
+#include "maths/Vector2D.h"
+#include "ps/XMB/XMBData.h"
+
+#include <SDL_events.h>
+#include <SDL_keycode.h>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <utility>
+
+class CCanvas2D;
 
 const CStr CList::EventNameSelectionChange = "SelectionChange";
 const CStr CList::EventNameHoverChange = "HoverChange";
@@ -63,10 +79,6 @@ CList::CList(CGUI& pGUI)
 	auto bar = std::make_unique<CGUIScrollBarVertical>(pGUI);
 	bar->SetRightAligned(true);
 	AddScrollBar(std::move(bar));
-}
-
-CList::~CList()
-{
 }
 
 void CList::SetupText()
@@ -155,7 +167,8 @@ void CList::UpdateCachedSize()
 void CList::HandleMessage(SGUIMessage& Message)
 {
 	IGUIObject::HandleMessage(Message);
-	IGUIScrollBarOwner::HandleMessage(Message);
+	if (m_ScrollBar)
+		IGUIScrollBarOwner::HandleMessage(Message);
 	//IGUITextOwner::HandleMessage(Message); <== placed it after the switch instead!
 
 	m_Modified = false;
@@ -368,7 +381,9 @@ void CList::DrawList(CCanvas2D& canvas, const int& selected, const CGUISpriteIns
 				cliparea.left = GetScrollBar(0).GetOuterRect().right;
 		}
 
-		DrawText(canvas, i, textColor, rect.TopLeft() - CVector2D(0.f, scroll - m_ItemsYPositions[i]), cliparea);
+		const CGUIColor& finalTextColor = (drawSelected && static_cast<size_t>(selected) == i && *m_TextColorSelected) ? m_TextColorSelected : textColor;
+
+		DrawText(canvas, i, finalTextColor, rect.TopLeft() - CVector2D(0.f, scroll - m_ItemsYPositions[i]), cliparea);
 	}
 
 	// Draw scrollbars on top of the content

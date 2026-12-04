@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,35 +19,48 @@
 
 #include "ActorViewer.h"
 
-#include "View.h"
-
+#include "graphics/Camera.h"
+#include "graphics/Canvas2D.h"
 #include "graphics/ColladaManager.h"
+#include "graphics/Color.h"
 #include "graphics/LOSTexture.h"
+#include "graphics/MeshManager.h"
 #include "graphics/MiniMapTexture.h"
+#include "graphics/MiniPatch.h"
 #include "graphics/Model.h"
-#include "graphics/ModelDef.h"
+#include "graphics/ModelAbstract.h"
 #include "graphics/ObjectManager.h"
+#include "graphics/Overlay.h"
 #include "graphics/ParticleManager.h"
 #include "graphics/Patch.h"
 #include "graphics/SkeletonAnimManager.h"
 #include "graphics/Terrain.h"
-#include "graphics/TerrainTextureEntry.h"
 #include "graphics/TerrainTextureManager.h"
 #include "graphics/TerritoryTexture.h"
 #include "graphics/Unit.h"
 #include "graphics/UnitManager.h"
-#include "graphics/Overlay.h"
-#include "maths/MathUtil.h"
-#include "ps/Filesystem.h"
+#include "lib/debug.h"
+#include "lib/posix/posix_types.h"
+#include "maths/BoundingBoxAligned.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector3D.h"
+#include "maths/Matrix3D.h"
+#include "maths/Vector3D.h"
 #include "ps/CLogger.h"
-#include "ps/GameSetup/Config.h"
+#include "ps/CStr.h"
+#include "ps/Filesystem.h"
 #include "ps/ProfileViewer.h"
+#include "ps/VideoMode.h"
 #include "renderer/Renderer.h"
 #include "renderer/RenderingOptions.h"
 #include "renderer/Scene.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/SkyManager.h"
 #include "renderer/WaterManager.h"
-#include "scriptinterface/ScriptContext.h"
+#include "renderer/backend/IDevice.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IFramebuffer.h"
+#include "scriptinterface/ScriptInterface.h"
 #include "simulation2/Simulation2.h"
 #include "simulation2/components/ICmpAttack.h"
 #include "simulation2/components/ICmpOwnership.h"
@@ -57,7 +70,18 @@
 #include "simulation2/components/ICmpUnitMotion.h"
 #include "simulation2/components/ICmpVisual.h"
 #include "simulation2/components/ICmpWaterManager.h"
+#include "simulation2/helpers/Position.h"
 #include "simulation2/helpers/Render.h"
+#include "simulation2/system/Component.h"
+#include "tools/atlas/GameInterface/View.h"
+
+#include <cstddef>
+#include <memory>
+#include <vector>
+
+class CTerrainTextureEntry;
+
+extern int g_xres, g_yres;
 
 struct ActorViewerImpl : public Scene
 {
@@ -70,11 +94,11 @@ public:
 		MeshManager(ColladaManager),
 		SkeletonAnimManager(ColladaManager),
 		UnitManager(),
-		Simulation2(&UnitManager, g_ScriptContext, &Terrain),
+		Simulation2{&UnitManager, *g_ScriptContext, &Terrain},
 		ObjectManager(MeshManager, SkeletonAnimManager, Simulation2),
 		LOSTexture(Simulation2),
 		TerritoryTexture(Simulation2),
-		MiniMapTexture(Simulation2)
+		MiniMapTexture(g_VideoMode.GetBackendDevice(), Simulation2)
 	{
 		UnitManager.SetObjectManager(ObjectManager);
 	}
@@ -97,8 +121,6 @@ public:
 	bool AxesMarkerEnabled;
 	int PropPointsMode; // 0 disabled, 1 for point markers, 2 for point markers + axes
 
-	SColor4ub Background;
-
 	CTerrain Terrain;
 
 	CColladaManager ColladaManager;
@@ -113,7 +135,8 @@ public:
 
 	SOverlayLine SelectionBoxOverlay;
 	SOverlayLine AxesMarkerOverlays[3];
-	std::vector<CModel::Prop> Props;
+
+	std::vector<CModelAbstract*> PropModels;
 	std::vector<SOverlayLine> PropPointOverlays;
 
 	// Simplistic implementation of the Scene interface
@@ -154,16 +177,16 @@ public:
 			}
 
 			// add prop point overlays
-			if (PropPointsMode > 0 && Props.size() > 0)
+			if (PropPointsMode > 0 && PropModels.size() > 0)
 			{
 				PropPointOverlays.clear(); // doesn't clear capacity, but should be ok since the number of prop points is usually pretty limited
-				for (size_t i = 0; i < Props.size(); ++i)
+				for (size_t i = 0; i < PropModels.size(); ++i)
 				{
-					CModel::Prop& prop = Props[i];
-					if (prop.m_Model) // should always be the case
+					CModelAbstract* model = PropModels[i];
+					if (model) // should always be the case
 					{
 						// prop point positions are automatically updated during animations etc. by CModel::ValidatePosition
-						const CMatrix3D& propCoordSystem = prop.m_Model->GetTransform();
+						const CMatrix3D& propCoordSystem = model->GetTransform();
 
 						SOverlayLine pointGimbal;
 						pointGimbal.m_Color = CColor(1.f, 0.f, 1.f, 1.f);
@@ -226,7 +249,7 @@ public:
 
 void ActorViewerImpl::UpdatePropList()
 {
-	Props.clear();
+	PropModels.clear();
 
 	CmpPtr<ICmpVisual> cmpVisual(Simulation2, Entity);
 	if (cmpVisual)
@@ -250,9 +273,9 @@ void ActorViewerImpl::UpdatePropListRecursive(CModelAbstract* modelAbstract)
 		std::vector<CModel::Prop>& modelProps = model->GetProps();
 		for (CModel::Prop& modelProp : modelProps)
 		{
-			Props.push_back(modelProp);
+			PropModels.push_back(modelProp.m_Model.get());
 			if (modelProp.m_Model)
-				UpdatePropListRecursive(modelProp.m_Model);
+				UpdatePropListRecursive(modelProp.m_Model.get());
 		}
 	}
 }
@@ -267,7 +290,6 @@ ActorViewer::ActorViewer()
 	m.SelectionBoxEnabled = false;
 	m.AxesMarkerEnabled = false;
 	m.PropPointsMode = 0;
-	m.Background = SColor4ub(0, 0, 0, 255);
 
 	// Create a tiny empty piece of terrain, just so we can put shadows
 	// on it without having to think too hard
@@ -298,7 +320,14 @@ ActorViewer::ActorViewer()
 	}
 
 	// Prepare the simulation
-	m.Simulation2.LoadDefaultScripts();
+	try
+	{
+		m.Simulation2.LoadDefaultScripts();
+	}
+	catch (const CSimulation2::LoadScriptError& e)
+	{
+		LOGERROR("%s", e.what());
+	}
 	m.Simulation2.ResetState();
 
 	// Set player data
@@ -356,7 +385,7 @@ void ActorViewer::SetActor(const CStrW& name, const CStr& animation, player_id_t
 		}
 
 		// Clear particles associated with deleted entity
-		g_Renderer.GetParticleManager().ClearUnattachedEmitters();
+		g_Renderer.GetSceneRenderer().GetParticleManager().ClearUnattachedEmitters();
 
 		// If there's no actor to display, return with nothing loaded
 		if (id.empty())
@@ -448,25 +477,19 @@ void ActorViewer::SetEnabled(bool enabled)
 		m.OldShadows = g_RenderingOptions.GetShadows();
 		SetShadowsEnabled(m.ShadowsEnabled);
 
-		m.OldSky = g_Renderer.GetSkyManager()->GetRenderSky();
-		g_Renderer.GetSkyManager()->SetRenderSky(false);
+		m.OldSky = g_Renderer.GetSceneRenderer().GetSkyManager().IsSkyVisible();
+		g_Renderer.GetSceneRenderer().GetSkyManager().SetSkyVisible(false);
 
-		m.OldWater = g_Renderer.GetWaterManager()->m_RenderWater;
-		g_Renderer.GetWaterManager()->m_RenderWater = m.WaterEnabled;
+		m.OldWater = g_Renderer.GetSceneRenderer().GetWaterManager().m_RenderWater;
+		g_Renderer.GetSceneRenderer().GetWaterManager().m_RenderWater = m.WaterEnabled;
 	}
 	else
 	{
 		// Restore the old renderer state
 		SetShadowsEnabled(m.OldShadows);
-		g_Renderer.GetSkyManager()->SetRenderSky(m.OldSky);
-		g_Renderer.GetWaterManager()->m_RenderWater = m.OldWater;
+		g_Renderer.GetSceneRenderer().GetSkyManager().SetSkyVisible(m.OldSky);
+		g_Renderer.GetSceneRenderer().GetWaterManager().m_RenderWater = m.OldWater;
 	}
-}
-
-void ActorViewer::SetBackgroundColor(const SColor4ub& color)
-{
-	m.Background = color;
-	m.Terrain.SetBaseColor(color);
 }
 
 void ActorViewer::SetWalkEnabled(bool enabled)    { m.WalkEnabled = enabled; }
@@ -483,6 +506,10 @@ void ActorViewer::SetWaterEnabled(bool enabled)
 void ActorViewer::SetShadowsEnabled(bool enabled) {
 	g_RenderingOptions.SetShadows(enabled);
 	m.ShadowsEnabled = enabled;
+}
+void ActorViewer::ToggleShadows()
+{
+	SetShadowsEnabled(!m.ShadowsEnabled);
 }
 void ActorViewer::SetBoundingBoxesEnabled(bool enabled) { m.SelectionBoxEnabled = enabled; }
 void ActorViewer::SetAxesMarkerEnabled(bool enabled)    { m.AxesMarkerEnabled = enabled; }
@@ -507,14 +534,12 @@ float ActorViewer::GetRepeatTimeByAttackType(const std::string& type) const
 
 void ActorViewer::Render()
 {
-	m.Terrain.MakeDirty(RENDERDATA_UPDATE_COLOR);
+	// TODO: ActorViewer should reuse CRenderer code and not duplicate it.
 
-	g_Renderer.SetClearColor(m.Background);
+	CSceneRenderer& sceneRenderer = g_Renderer.GetSceneRenderer();
 
 	// Set simulation context for rendering purposes
-	g_Renderer.SetSimulation(&m.Simulation2);
-
-	g_Renderer.BeginFrame();
+	sceneRenderer.SetSimulation(&m.Simulation2);
 
 	// Find the centre of the interesting region, in the middle of the patch
 	// and half way up the model (assuming there is one)
@@ -530,18 +555,40 @@ void ActorViewer::Render()
 	camera.m_Orientation.Translate(centre.X, centre.Y, centre.Z);
 	camera.UpdateFrustum();
 
-	g_Renderer.SetSceneCamera(camera, camera);
+	sceneRenderer.SetSceneCamera(camera, camera);
 
-	g_Renderer.RenderScene(m);
+	g_Renderer.BeginFrame();
 
-	glDisable(GL_DEPTH_TEST);
-	g_Logger->Render();
-	g_ProfileViewer.RenderProfile();
-	glEnable(GL_DEPTH_TEST);
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext =
+		g_Renderer.GetDeviceCommandContext();
+
+	sceneRenderer.PrepareScene(deviceCommandContext, m);
+
+	Renderer::Backend::IFramebuffer* backbuffer =
+		deviceCommandContext->GetDevice()->GetCurrentBackbuffer(
+			Renderer::Backend::AttachmentLoadOp::DONT_CARE,
+			Renderer::Backend::AttachmentStoreOp::STORE,
+			Renderer::Backend::AttachmentLoadOp::CLEAR,
+			Renderer::Backend::AttachmentStoreOp::DONT_CARE);
+	deviceCommandContext->BeginFramebufferPass(backbuffer);
+
+	Renderer::Backend::IDeviceCommandContext::Rect viewportRect{};
+	viewportRect.width = backbuffer->GetWidth();
+	viewportRect.height = backbuffer->GetHeight();
+	deviceCommandContext->SetViewports(1, &viewportRect);
+
+	sceneRenderer.RenderScene(deviceCommandContext);
+	sceneRenderer.RenderSceneOverlays(deviceCommandContext);
+
+	{
+		CCanvas2D canvas(g_xres, g_yres, g_VideoMode.GetScale(), deviceCommandContext);
+		g_Logger->Render(canvas);
+		g_ProfileViewer.RenderProfile(canvas);
+	}
+
+	deviceCommandContext->EndFramebufferPass();
 
 	g_Renderer.EndFrame();
-
-	ogl_WarnIfError();
 }
 
 void ActorViewer::Update(float simFrameLength, float realFrameLength)

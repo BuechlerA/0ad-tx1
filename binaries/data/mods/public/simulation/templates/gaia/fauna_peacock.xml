@@ -12,6 +12,9 @@
     <SpecificName>Pavo cristatus</SpecificName>
     <Icon>gaia/fauna_peacock.png</Icon>
   </Identity>
+  <Loot>
+    <xp>2</xp>
+  </Loot>
   <Position>
     <Anchor>upright</Anchor>
   </Position>
@@ -40,6 +43,7 @@
   </UnitAI>
   <UnitMotion>
     <WalkSpeed op="mul">0.3</WalkSpeed>
+    <Acceleration op="mul">0.3</Acceleration>
   </UnitMotion>
   <VisualActor>
     <Actor>fauna/peacock.xml</Actor>

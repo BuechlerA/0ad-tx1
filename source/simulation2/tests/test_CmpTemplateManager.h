@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,36 +17,48 @@
 
 #include "lib/self_test.h"
 
-#include "simulation2/system/ComponentManager.h"
-
-#include "simulation2/components/ICmpTemplateManager.h"
-#include "simulation2/components/ICmpTest.h"
-#include "simulation2/MessageTypes.h"
-#include "simulation2/system/ParamNode.h"
-#include "simulation2/system/SimContext.h"
-#include "simulation2/Simulation2.h"
-
 #include "graphics/Terrain.h"
-#include "ps/Filesystem.h"
+#include "lib/file/file_system.h"
+#include "lib/file/vfs/vfs.h"
+#include "lib/path.h"
 #include "ps/CLogger.h"
+#include "ps/Filesystem.h"
 #include "ps/XML/Xeromyces.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptInterface.h"
 #include "scriptinterface/ScriptRequest.h"
+#include "simulation2/Simulation2.h"
+#include "simulation2/components/ICmpTemplateManager.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
+
+#include <cstdio>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 class TestCmpTemplateManager : public CxxTest::TestSuite
 {
+	std::optional<CXeromycesEngine> xeromycesEngine;
 public:
 	void setUp()
 	{
 		g_VFS = CreateVfs();
 		TS_ASSERT_OK(g_VFS->Mount(L"", DataDir() / "mods" / "_test.sim" / "", VFS_MOUNT_MUST_EXIST));
 		TS_ASSERT_OK(g_VFS->Mount(L"cache", DataDir() / "_testcache" / "", 0, VFS_MAX_PRIORITY));
-		CXeromyces::Startup();
+		xeromycesEngine.emplace();
 	}
 
 	void tearDown()
 	{
-		CXeromyces::Terminate();
+		xeromycesEngine.reset();
 		g_VFS.reset();
 		DeleteDirectory(DataDir()/"_testcache");
 	}
@@ -54,7 +66,7 @@ public:
 	void test_LoadTemplate()
 	{
 		CSimContext context;
-		CComponentManager man(context, g_ScriptContext);
+		CComponentManager man(context, *g_ScriptContext);
 		man.LoadComponentTypes();
 
 		entity_id_t ent1 = 1, ent2 = 2;
@@ -88,7 +100,7 @@ public:
 	void test_LoadTemplate_scriptcache()
 	{
 		CSimContext context;
-		CComponentManager man(context, g_ScriptContext);
+		CComponentManager man(context, *g_ScriptContext);
 		man.LoadComponentTypes();
 
 		entity_id_t ent1 = 1, ent2 = 2;
@@ -148,7 +160,7 @@ public:
 	void test_LoadTemplate_errors()
 	{
 		CSimContext context;
-		CComponentManager man(context, g_ScriptContext);
+		CComponentManager man(context, *g_ScriptContext);
 		man.LoadComponentTypes();
 
 		entity_id_t ent1 = 1, ent2 = 2;
@@ -180,7 +192,7 @@ public:
 	void test_LoadTemplate_multiple()
 	{
 		CSimContext context;
-		CComponentManager man(context, g_ScriptContext);
+		CComponentManager man(context, *g_ScriptContext);
 		man.LoadComponentTypes();
 
 		entity_id_t ent1 = 1, ent2 = 2;
@@ -226,21 +238,20 @@ public:
 		TS_ASSERT_OK(g_VFS->Mount(L"", DataDir() / "mods" / "mod" / "", VFS_MOUNT_MUST_EXIST));
 		TS_ASSERT_OK(g_VFS->Mount(L"", DataDir() / "mods" / "public" / "", VFS_MOUNT_MUST_EXIST));
 		TS_ASSERT_OK(g_VFS->Mount(L"cache", DataDir()/"_testcache" / "", 0, VFS_MAX_PRIORITY));
-		CXeromyces::Startup();
 	}
 
 	void tearDown()
 	{
-		CXeromyces::Terminate();
 		g_VFS.reset();
 		DeleteDirectory(DataDir()/"_testcache");
 	}
 
 	// This just attempts loading every public entity, to check there's no validation errors
-	void test_load_all_DISABLED() // disabled since it's a bit slow and noisy
+	void DISABLED_test_load_all() // disabled since it's a bit slow and noisy
 	{
+		CXeromycesEngine xeromycesEngine;
 		CTerrain dummy;
-		CSimulation2 sim(NULL, g_ScriptContext, &dummy);
+		CSimulation2 sim{nullptr, *g_ScriptContext, &dummy};
 		sim.LoadDefaultScripts();
 		sim.ResetState();
 

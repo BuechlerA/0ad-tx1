@@ -41,9 +41,9 @@ Engine.RegisterGlobal = function(name, value)
 
 Engine.DestroyEntity = function(ent)
 {
-	for (let cid in g_Components[ent])
+	for (const cid in g_Components[ent])
 	{
-		let cmp = g_Components[ent][cid];
+		const cmp = g_Components[ent][cid];
 		if (cmp && cmp.Deinit)
 			cmp.Deinit();
 	}
@@ -86,7 +86,7 @@ global.DeleteMock = function(ent, iid)
 
 global.ConstructComponent = function(ent, name, template)
 {
-	let cmp = new g_ComponentTypes[name].ctor();
+	const cmp = new g_ComponentTypes[name].ctor();
 
 	Object.defineProperties(cmp, {
 		"entity": {
@@ -100,10 +100,16 @@ global.ConstructComponent = function(ent, name, template)
 			"configurable": false,
 			"enumerable": false,
 			"writable": false
+		},
+		"_cmpName": {
+			"value": name,
+			"configurable": false,
+			"enumerable": false,
+			"writable": false
 		}
 	});
 
-	cmp.Init();
+	cmp.Init?.();
 
 	if (!g_Components[ent])
 		g_Components[ent] = {};
@@ -120,8 +126,8 @@ global.Spy = function(obj, func)
 {
 	this._called = 0;
 	this._callargs = [];
-	let og_func = obj[func];
-	let spy = (...args) => {
+	const og_func = obj[func];
+	const spy = (...args) => {
 		++this._called;
 		this._callargs.push(args);
 		return og_func.apply(obj, args);
@@ -134,4 +140,27 @@ global.Spy = function(obj, func)
 	};
 
 	return this;
+};
+
+global.SerializationCycle = function(cmp)
+{
+	let data;
+	if (typeof cmp.Serialize === "function")
+		data = cmp.Serialize();
+	else
+	{
+		data = {};
+		for (const att of cmp)
+			if (Object.hasOwn(cmp, att))
+				data[att] = cmp[att];
+	}
+
+	const newCmp = ConstructComponent(cmp.entity, cmp._cmpName, cmp.template);
+	if (typeof newCmp.Deserialize === "function")
+		newCmp.Deserialize(data);
+	else
+		for (const att in data)
+			newCmp[att] = data[att];
+
+	return newCmp;
 };

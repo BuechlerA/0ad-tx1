@@ -5,7 +5,7 @@
 	},
 	"Environment": {
 		"SunColor": { "r": 1.023, "g": 0.923, "b": 0.714 },
-		"SunElevation": 0.90,
+		"SunElevation": 0.8,
 		"SunRotation": -0.909,
 		"AmbientColor": { "r": 0.4, "g": 0.4, "b": 0.4 },
 		"Water": {
@@ -59,24 +59,24 @@
 		"water": "aegean_sand_02_wet"
 	},
 	"Gaia": {
-		"chicken": "gaia/fauna_chicken",
+		"startingAnimal": "gaia/fauna_chicken",
 		"mainHuntableAnimal": "gaia/fauna_deer",
 		"fish": "gaia/fish/generic",
 		"secondaryHuntableAnimal": "gaia/fauna_sheep",
-		"stoneLarge": "gaia/rock/mediterranean_large",
-		"stoneSmall": "gaia/rock/mediterranean_small",
+		"stoneLarge": "gaia/rock/aegean_large",
+		"stoneSmall": "gaia/rock/aegean_small",
 		"metalLarge": "gaia/ore/aegean_anatolian_01",
-		"metalSmall": "gaia/ore/temperate_small"
+		"metalSmall": "gaia/ore/aegean_anatolian_small_01"
 	},
 	"Decoratives": {
-		"grass": "gaia/tree/bush_temperate",
+		"grass": "actor|props/flora/bush_medit_sm.xml",
 		"grassShort": "actor|props/flora/bush_medit_sm.xml",
 		"reeds": "actor|props/flora/reeds_pond_lush_b.xml",
 		"lillies": "actor|props/flora/water_lillies.xml",
 		"rockLarge": "actor|geology/stone_granite_large.xml",
 		"rockMedium": "actor|geology/stone_granite_med.xml",
-		"bushMedium": "gaia/tree/bush_temperate",
-		"bushSmall": "actor|props/flora/bush_medit_sm.xml",
+		"bushMedium": "actor|flora/bushes/medit_scrub_01.xml",
+		"bushSmall": "actor|flora/trees/lavender_bush_01.xml",
 		"tree": "actor|flora/trees/cypress_mediterranean_wild.xml"
 	},
 	"ResourceCounts": {

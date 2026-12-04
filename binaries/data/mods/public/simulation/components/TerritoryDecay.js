@@ -35,6 +35,11 @@ TerritoryDecay.prototype.IsConnected = function()
 	if (!cmpPlayer)
 		return true;// something without ownership can't decay
 
+	const playerID = cmpPlayer.GetPlayerID();
+	const cmpDiplomacy = QueryPlayerIDInterface(playerID, IID_Diplomacy);
+	if (!cmpDiplomacy)
+		return true;
+
 	const decayTerritory = ApplyValueModificationsToEntity("TerritoryDecay/Territory", this.template.Territory, this.entity);
 
 	var cmpTerritoryManager = Engine.QueryInterface(SYSTEM_ENTITY, IID_TerritoryManager);
@@ -43,11 +48,11 @@ TerritoryDecay.prototype.IsConnected = function()
 	if (tileOwner == 0)
 	{
 		this.connectedNeighbours[0] = 1;
-		return cmpPlayer.GetPlayerID() == 0 || decayTerritory.indexOf("neutral") === -1;
+		return playerID == 0 || decayTerritory.indexOf("neutral") === -1;
 	}
 
 	var tileConnected = cmpTerritoryManager.IsConnected(pos.x, pos.y);
-	if (tileConnected && !cmpPlayer.IsMutualAlly(tileOwner))
+	if (tileConnected && !cmpDiplomacy.IsMutualAlly(tileOwner))
 	{
 		this.connectedNeighbours[tileOwner] = 1;
 		return decayTerritory.indexOf("enemy") === -1;
@@ -58,7 +63,7 @@ TerritoryDecay.prototype.IsConnected = function()
 
 	// Special-case: if the tile is unconnected, non-own territory, decay towards gaia.
 	// TODO: this is not great, see #4749
-	if (cmpPlayer.GetPlayerID() != tileOwner)
+	if (playerID != tileOwner)
 	{
 		this.connectedNeighbours[0] = 1;
 		return false;
@@ -66,9 +71,9 @@ TerritoryDecay.prototype.IsConnected = function()
 
 	this.connectedNeighbours = cmpTerritoryManager.GetNeighbours(pos.x, pos.y, true);
 
-	let numPlayers = Engine.QueryInterface(SYSTEM_ENTITY, IID_PlayerManager).GetNumPlayers();
+	const numPlayers = Engine.QueryInterface(SYSTEM_ENTITY, IID_PlayerManager).GetNumPlayers();
 	for (var i = 1; i < numPlayers; ++i)
-		if (this.connectedNeighbours[i] > 0 && cmpPlayer.IsMutualAlly(i))
+		if (this.connectedNeighbours[i] > 0 && cmpDiplomacy.IsMutualAlly(i))
 		{
 			// don't decay if connected to a connected ally; disable blinking
 			cmpTerritoryManager.SetTerritoryBlinking(pos.x, pos.y, false);
@@ -103,7 +108,7 @@ TerritoryDecay.prototype.GetConnectedNeighbours = function()
 
 TerritoryDecay.prototype.UpdateDecayState = function()
 {
-	let decaying = !this.IsConnected() && this.GetDecayRate() > 0;
+	const decaying = !this.IsConnected() && this.GetDecayRate() > 0;
 	if (decaying === this.decaying)
 		return;
 	this.decaying = decaying;
@@ -112,13 +117,13 @@ TerritoryDecay.prototype.UpdateDecayState = function()
 
 TerritoryDecay.prototype.UpdateOwner = function()
 {
-	let cmpOwnership = Engine.QueryInterface(this.entity, IID_Ownership);
-	let cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
+	const cmpOwnership = Engine.QueryInterface(this.entity, IID_Ownership);
+	const cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
 	if (!cmpOwnership || !cmpPosition || !cmpPosition.IsInWorld())
 		return;
-	let cmpTerritoryManager = Engine.QueryInterface(SYSTEM_ENTITY, IID_TerritoryManager);
-	let pos = cmpPosition.GetPosition2D();
-	let tileOwner = cmpTerritoryManager.GetOwner(pos.x, pos.y);
+	const cmpTerritoryManager = Engine.QueryInterface(SYSTEM_ENTITY, IID_TerritoryManager);
+	const pos = cmpPosition.GetPosition2D();
+	const tileOwner = cmpTerritoryManager.GetOwner(pos.x, pos.y);
 	if (tileOwner != cmpOwnership.GetOwner())
 		cmpOwnership.SetOwner(tileOwner);
 };
@@ -131,7 +136,7 @@ TerritoryDecay.prototype.OnTerritoriesChanged = function(msg)
 		this.UpdateDecayState();
 };
 
-TerritoryDecay.prototype.OnTerritoryPositionChanged = function(msg)
+TerritoryDecay.prototype.OnPositionChanged = function(msg)
 {
 	if (this.territoryOwnership)
 		this.UpdateOwner();
@@ -151,7 +156,7 @@ TerritoryDecay.prototype.OnOwnershipChanged = function(msg)
 	// Update the list of TerritoryDecay components in the manager
 	if (msg.from == INVALID_PLAYER || msg.to == INVALID_PLAYER)
 	{
-		let cmpTerritoryDecayManager = Engine.QueryInterface(SYSTEM_ENTITY, IID_TerritoryDecayManager);
+		const cmpTerritoryDecayManager = Engine.QueryInterface(SYSTEM_ENTITY, IID_TerritoryDecayManager);
 		if (msg.from == INVALID_PLAYER)
 			cmpTerritoryDecayManager.Add(this.entity);
 		else

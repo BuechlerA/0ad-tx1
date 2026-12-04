@@ -5,6 +5,7 @@ Engine.LoadComponentScript("interfaces/Auras.js");
 Engine.LoadComponentScript("interfaces/Builder.js");
 Engine.LoadComponentScript("interfaces/BuildingAI.js");
 Engine.LoadComponentScript("interfaces/Capturable.js");
+Engine.LoadComponentScript("interfaces/Diplomacy.js");
 Engine.LoadComponentScript("interfaces/Garrisonable.js");
 Engine.LoadComponentScript("interfaces/Resistance.js");
 Engine.LoadComponentScript("interfaces/Formation.js");
@@ -14,6 +15,7 @@ Engine.LoadComponentScript("interfaces/Pack.js");
 Engine.LoadComponentScript("interfaces/ResourceSupply.js");
 Engine.LoadComponentScript("interfaces/ResourceGatherer.js");
 Engine.LoadComponentScript("interfaces/Timer.js");
+Engine.LoadComponentScript("interfaces/Turretable.js");
 Engine.LoadComponentScript("interfaces/UnitAI.js");
 Engine.LoadComponentScript("Formation.js");
 Engine.LoadComponentScript("UnitAI.js");
@@ -36,7 +38,7 @@ function TestTargetEntityRenaming(init_state, post_state, setup)
 		"IsInTargetRange": () => false
 	});
 
-	let unitAI = ConstructComponent(player_ent, "UnitAI", {
+	const unitAI = ConstructComponent(player_ent, "UnitAI", {
 		"FormationController": "false",
 		"DefaultStance": "aggressive",
 		"FleeDistance": 10
@@ -94,6 +96,7 @@ TestTargetEntityRenaming(
 			"MoveToTargetRange": () => true,
 			"GetRunMultiplier": () => 1,
 			"SetSpeedMultiplier": () => {},
+			"GetAcceleration": () => 1,
 			"StopMoving": () => {}
 		});
 
@@ -142,7 +145,7 @@ function TestFormationExiting(mode)
 		"GetNumPlayers": function() { return 2; },
 	});
 
-	AddMock(playerEntity, IID_Player, {
+	AddMock(playerEntity, IID_Diplomacy, {
 		"IsAlly": function() { return false; },
 		"IsEnemy": function() { return true; },
 		"GetEnemies": function() { return [2]; },
@@ -168,8 +171,11 @@ function TestFormationExiting(mode)
 
 	AddMock(unit, IID_UnitMotion, {
 		"GetWalkSpeed": () => 1,
+		"GetAcceleration": () => 1,
+		"SetSpeedMultiplier": () => {},
 		"MoveToFormationOffset": (target, x, z) => {},
 		"MoveToTargetRange": (target, min, max) => true,
+		"PossiblyAtDestination": () => false,
 		"SetMemberOfFormation": () => {},
 		"StopMoving": () => {},
 		"SetFacePointAfterMove": () => {},
@@ -213,8 +219,7 @@ function TestFormationExiting(mode)
 			"GetHitpoints": function() { return 0; },
 		});
 
-	let controllerFormation = ConstructComponent(controller, "Formation", {
-		"FormationName": "Line Closed",
+	const controllerFormation = ConstructComponent(controller, "Formation", {
 		"FormationShape": "square",
 		"ShiftRows": "false",
 		"SortingClasses": "",
@@ -224,13 +229,14 @@ function TestFormationExiting(mode)
 		"SpeedMultiplier": 1,
 		"Sloppiness": 0
 	});
-	let controllerAI = ConstructComponent(controller, "UnitAI", {
+	const controllerAI = ConstructComponent(controller, "UnitAI", {
 		"FormationController": "true",
 		"DefaultStance": "aggressive"
 	});
 
 	AddMock(controller, IID_Position, {
 		"JumpTo": function(x, z) { this.x = x; this.z = z; },
+		"TurnTo": function() {},
 		"GetTurretParent": function() { return INVALID_ENTITY; },
 		"GetPosition": function() { return new Vector3D(this.x, 0, this.z); },
 		"GetPosition2D": function() { return new Vector2D(this.x, this.z); },
@@ -243,10 +249,17 @@ function TestFormationExiting(mode)
 		"GetWalkSpeed": () => 1,
 		"StopMoving": () => {},
 		"SetSpeedMultiplier": () => {},
+		"SetAcceleration": (accel) => {},
+		"SetPassabilityClassName": (name) => {},
 		"MoveToPointRange": () => true,
 		"SetFacePointAfterMove": () => {},
 		"GetFacePointAfterMove": () => true,
 		"GetPassabilityClassName": () => "default"
+	});
+
+	AddMock(SYSTEM_ENTITY, IID_Pathfinder, {
+		"GetClearance": () => 1,
+		"GetPassabilityClass": () => 16
 	});
 
 	controllerAI.OnCreate();
@@ -316,7 +329,7 @@ function TestMoveIntoFormationWhileAttacking()
 		"IsInTargetRange": (ent, target, min, max) => true
 	});
 
-	AddMock(playerEntity, IID_Player, {
+	AddMock(playerEntity, IID_Diplomacy, {
 		"IsAlly": function() { return false; },
 		"IsEnemy": function() { return true; },
 		"GetEnemies": function() { return [2]; },
@@ -348,8 +361,11 @@ function TestMoveIntoFormationWhileAttacking()
 
 		AddMock(unit + i, IID_UnitMotion, {
 			"GetWalkSpeed": () => 1,
+			"GetAcceleration": () => 1,
+			"SetSpeedMultiplier": () => {},
 			"MoveToFormationOffset": (target, x, z) => {},
 			"MoveToTargetRange": (target, min, max) => true,
+			"PossiblyAtDestination": () => false,
 			"SetMemberOfFormation": () => {},
 			"StopMoving": () => {},
 			"SetFacePointAfterMove": () => {},
@@ -385,8 +401,7 @@ function TestMoveIntoFormationWhileAttacking()
 		"GetHitpoints": function() { return 40; },
 	});
 
-	let controllerFormation = ConstructComponent(controller, "Formation", {
-		"FormationName": "Line Closed",
+	const controllerFormation = ConstructComponent(controller, "Formation", {
 		"FormationShape": "square",
 		"ShiftRows": "false",
 		"SortingClasses": "",
@@ -396,7 +411,7 @@ function TestMoveIntoFormationWhileAttacking()
 		"SpeedMultiplier": 1,
 		"Sloppiness": 0
 	});
-	let controllerAI = ConstructComponent(controller, "UnitAI", {
+	const controllerAI = ConstructComponent(controller, "UnitAI", {
 		"FormationController": "true",
 		"DefaultStance": "aggressive"
 	});
@@ -404,6 +419,7 @@ function TestMoveIntoFormationWhileAttacking()
 	AddMock(controller, IID_Position, {
 		"GetTurretParent": () => INVALID_ENTITY,
 		"JumpTo": function(x, z) { this.x = x; this.z = z; },
+		"TurnTo": function() {},
 		"GetPosition": function(){ return new Vector3D(this.x, 0, this.z); },
 		"GetPosition2D": function(){ return new Vector2D(this.x, this.z); },
 		"GetRotation": () => ({ "y": 0 }),
@@ -414,11 +430,18 @@ function TestMoveIntoFormationWhileAttacking()
 	AddMock(controller, IID_UnitMotion, {
 		"GetWalkSpeed": () => 1,
 		"SetSpeedMultiplier": (speed) => {},
+		"SetAcceleration": (accel) => {},
+		"SetPassabilityClassName": (name) => {},
 		"MoveToPointRange": (x, z, minRange, maxRange) => {},
 		"StopMoving": () => {},
 		"SetFacePointAfterMove": () => {},
 		"GetFacePointAfterMove": () => true,
 		"GetPassabilityClassName": () => "default"
+	});
+
+	AddMock(SYSTEM_ENTITY, IID_Pathfinder, {
+		"GetClearance": () => 1,
+		"GetPassabilityClass": () => 16
 	});
 
 	AddMock(controller, IID_Attack, {
@@ -432,16 +455,16 @@ function TestMoveIntoFormationWhileAttacking()
 
 	controllerAI.Attack(enemy, []);
 
-	for (let ent of unitAIs)
+	for (const ent of unitAIs)
 		TS_ASSERT_EQUALS(unitAI.fsmStateName, "INDIVIDUAL.COMBAT.ATTACKING");
 
 	controllerAI.MoveIntoFormation({ "name": "Circle" });
 
 	// let all units be in position
-	for (let ent of unitAIs)
-		controllerFormation.SetWaitingOnController(ent);
+	for (const ent of unitAIs)
+		controllerFormation.SetFinishedEntity(ent);
 
-	for (let ent of unitAIs)
+	for (const ent of unitAIs)
 		TS_ASSERT_EQUALS(unitAI.fsmStateName, "INDIVIDUAL.COMBAT.ATTACKING");
 
 	controllerFormation.Disband();
@@ -457,7 +480,7 @@ TestMoveIntoFormationWhileAttacking();
 function TestWalkAndFightTargets()
 {
 	const ent = 10;
-	let unitAI = ConstructComponent(ent, "UnitAI", {
+	const unitAI = ConstructComponent(ent, "UnitAI", {
 		"FormationController": "false",
 		"DefaultStance": "aggressive",
 		"FleeDistance": 10
@@ -496,7 +519,7 @@ function TestWalkAndFightTargets()
 		}?.[target])
 	});
 
-	let runTest = function(ents, res)
+	const runTest = function(ents, res)
 	{
 		result = undefined;
 		AddMock(SYSTEM_ENTITY, IID_RangeManager, {

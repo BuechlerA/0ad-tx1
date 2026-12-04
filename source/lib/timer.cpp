@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -25,24 +25,26 @@
  */
 
 #include "precompiled.h"
-#include "lib/timer.h"
 
-#include <cfloat>
-#include <cmath>
-#include <cstdarg>
-#include <mutex>
-#include <numeric>
-#include <sstream>	// std::stringstream
+#include "timer.h"
 
 #include "lib/module_init.h"
-#include "lib/posix/posix_time.h"
-#include "lib/sysdep/cpu.h"
+#include "lib/posix/posix_types.h"
+#include "lib/status.h"
+#include "lib/sysdep/os.h"
+#include "lib/utf8.h"
+
+#include <algorithm>
+#include <ctime>
+#include <mutex>
+#include <sstream>
 
 #if OS_WIN
 #include "lib/sysdep/os/win/win.h"
 #endif
 #if OS_UNIX
 # include <unistd.h>
+# include <time.h>
 #endif
 
 #if OS_UNIX || OS_WIN
@@ -51,7 +53,7 @@
 # define HAVE_GETTIMEOFDAY 0
 #endif
 
-#if (defined(_POSIX_TIMERS) && _POSIX_TIMERS > 0)
+#if (defined(_POSIX_TIMERS) && _POSIX_TIMERS > 0) || OS_MACOSX
 # define HAVE_CLOCK_GETTIME 1
 #else
 # define HAVE_CLOCK_GETTIME 0
@@ -111,7 +113,7 @@ void timer_Init()
 	ENSURE(gettimeofday(&start, 0) == 0);
 #endif
 
-	static ModuleInitState initState;
+	static ModuleInitState initState{ 0 };
 	ModuleInit(&initState, InitResolution);
 	ENSURE(resolution != 0.0);
 }
@@ -140,12 +142,12 @@ double timer_Time()
 	ENSURE(start.tv_sec || start.tv_nsec);	// must have called timer_LatchStartTime first
 	struct timespec cur;
 	ENSURE(clock_gettime(CLOCK_MONOTONIC, &cur) == 0);
-	t = (cur.tv_sec - start.tv_sec) + (cur.tv_nsec - start.tv_nsec) * resolution;
+	t = (cur.tv_sec - start.tv_sec) + (cur.tv_nsec - start.tv_nsec) * 1e-9;
 #elif HAVE_GETTIMEOFDAY
 	ENSURE(start.tv_sec || start.tv_usec);	// must have called timer_LatchStartTime first
 	struct timeval cur;
 	ENSURE(gettimeofday(&cur, 0) == 0);
-	t = (cur.tv_sec - start.tv_sec) + (cur.tv_usec - start.tv_usec) * resolution;
+	t = (cur.tv_sec - start.tv_sec) + (cur.tv_usec - start.tv_usec) * 1e-6;
 #else
 # error "timer_Time: add timer implementation for this platform!"
 #endif

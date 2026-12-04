@@ -127,19 +127,19 @@
 			<Orientation y="0.47873"/>
 		</Entity>
 		<Entity uid="16">
-			<Template>units/athen/ship_trireme</Template>
+			<Template>units/athen/ship_arrow</Template>
 			<Player>1</Player>
 			<Position x="1045.23035" z="1415.70093"/>
 			<Orientation y="3.13906"/>
 		</Entity>
 		<Entity uid="17">
-			<Template>units/athen/ship_bireme</Template>
+			<Template>units/athen/ship_scout</Template>
 			<Player>1</Player>
 			<Position x="1010.28541" z="1608.42688"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="18">
-			<Template>units/athen/ship_bireme</Template>
+			<Template>units/athen/ship_scout</Template>
 			<Player>1</Player>
 			<Position x="1024.91858" z="1620.42847"/>
 			<Orientation y="2.35621"/>
@@ -174,13 +174,13 @@
 			<Orientation y="2.94697"/>
 		</Entity>
 		<Entity uid="24">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1669.30787" z="349.50202"/>
 			<Orientation y="0.07084"/>
 		</Entity>
 		<Entity uid="26">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1622.85975" z="409.13166"/>
 			<Orientation y="-2.32274"/>
@@ -4165,19 +4165,19 @@
 			<Orientation y="0.41747"/>
 		</Entity>
 		<Entity uid="785">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="362.63465" z="1619.95777"/>
 			<Orientation y="-2.59231"/>
 		</Entity>
 		<Entity uid="786">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="603.97718" z="1131.88746"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="787">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="169.76301" z="1143.8606"/>
 			<Orientation y="-0.88958"/>
@@ -4201,7 +4201,7 @@
 			<Orientation y="1.06208"/>
 		</Entity>
 		<Entity uid="797">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1335.95777" z="1502.03394"/>
 			<Orientation y="2.35621"/>

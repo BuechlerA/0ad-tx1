@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,21 +17,39 @@
 
 #include "precompiled.h"
 
+#include "scriptinterface/ScriptConversions.h"
+
+#include "gui/CGUISprite.h"
 #include "gui/ObjectBases/IGUIObject.h"
+#include "gui/Scripting/JSInterface_GUIProxy.h"
 #include "gui/SettingTypes/CGUIColor.h"
 #include "gui/SettingTypes/CGUIList.h"
 #include "gui/SettingTypes/CGUISeries.h"
-#include "gui/SettingTypes/CGUISize.h"
-#include "gui/Scripting/JSInterface_GUIProxy.h"
+#include "gui/SettingTypes/CGUIString.h"
+#include "gui/SettingTypes/EAlign.h"
+#include "gui/SettingTypes/EScrollOrientation.h"
+#include "lib/code_generation.h"
 #include "lib/external_libraries/libsdl.h"
+#include "maths/Rect.h"
 #include "maths/Size2D.h"
 #include "maths/Vector2D.h"
-#include "ps/Hotkey.h"
 #include "ps/CLogger.h"
+#include "ps/Hotkey.h"
 #include "scriptinterface/Object.h"
-#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptExceptions.h"
+#include "scriptinterface/ScriptRequest.h"
 
+#include <js/CallArgs.h>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <jsapi.h>
+#include <SDL_events.h>
 #include <string>
+#include <vector>
+
+struct CColor;
 
 #define SET(obj, name, value) STMT(JS::RootedValue v_(rq.cx); Script::ToJSVal(rq, &v_, (value)); JS_SetProperty(rq.cx, obj, (name), v_))
 	// ignore JS_SetProperty return value, because errors should be impossible
@@ -130,7 +148,8 @@ template<> void Script::ToJSVal<SDL_Event_>(const ScriptRequest& rq, JS::Mutable
 	ret.setObject(*obj);
 }
 
-template<> void Script::ToJSVal<IGUIObject*>(const ScriptRequest& UNUSED(rq), JS::MutableHandleValue ret, IGUIObject* const& val)
+template<> void Script::ToJSVal<IGUIObject*>(const ScriptRequest&, JS::MutableHandleValue ret,
+	IGUIObject* const& val)
 {
 	if (val == nullptr)
 		ret.setNull();
@@ -191,16 +210,6 @@ template<> void Script::ToJSVal<CRect>(const ScriptRequest& rq, JS::MutableHandl
 		"right", val.right,
 		"top", val.top,
 		"bottom", val.bottom);
-}
-
-template<> void Script::ToJSVal<CGUISize>(const ScriptRequest& rq, JS::MutableHandleValue ret, const CGUISize& val)
-{
-	val.ToJSVal(rq, ret);
-}
-
-template<> bool Script::FromJSVal<CGUISize>(const ScriptRequest& rq, JS::HandleValue v, CGUISize& out)
-{
-	return out.FromJSVal(rq, v);
 }
 
 template<> void Script::ToJSVal<CGUIList>(const ScriptRequest& rq, JS::MutableHandleValue ret, const CGUIList& val)
@@ -307,6 +316,49 @@ template<> bool Script::FromJSVal<EAlign>(const ScriptRequest& rq, JS::HandleVal
 		LOGERROR("Invalid alignment (should be 'left', 'right' or 'center')");
 		return false;
 	}
+	return true;
+}
+
+template<> void Script::ToJSVal<EScrollOrientation>(const ScriptRequest& rq, JS::MutableHandleValue ret, const EScrollOrientation& val)
+{
+	std::string word;
+	switch (val)
+	{
+	case EScrollOrientation::HORIZONTAL:
+		word = "horizontal";
+		break;
+	case EScrollOrientation::VERTICAL:
+		word = "vertical";
+		break;
+	case EScrollOrientation::BOTH:
+		word = "both";
+		break;
+	default:
+		word = "error";
+		ScriptException::Raise(rq, "Invalid scroll orientation (should be 'vertical', 'horizontal' or 'both')");
+		break;
+	}
+	ToJSVal(rq, ret, word);
+}
+
+template <> bool Script::FromJSVal<EScrollOrientation>(const ScriptRequest& rq, JS::HandleValue v, EScrollOrientation& out)
+{
+	std::string word;
+	FromJSVal(rq, v, word);
+
+	if (word == "horizontal")
+		out = EScrollOrientation::HORIZONTAL;
+	else if (word == "vertical")
+		out = EScrollOrientation::VERTICAL;
+	else if (word == "both")
+		out = EScrollOrientation::BOTH;
+	else
+	{
+		out = EScrollOrientation::VERTICAL;
+		LOGERROR("Invalid scroll orientation (should be 'vertical', 'horizontal' or 'both')");
+		return false;
+	}
+
 	return true;
 }
 

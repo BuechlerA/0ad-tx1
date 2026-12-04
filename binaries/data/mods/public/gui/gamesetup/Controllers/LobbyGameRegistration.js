@@ -21,7 +21,7 @@ class LobbyGameRegistrationController
 		// Events
 		setupWindow.registerClosePageHandler(this.onClosePage.bind(this));
 		netMessages.registerNetMessageHandler("start", this.onGameStart.bind(this));
-		playerAssignmentsController.registerPlayerAssignmentsChangeHandler(this.sendImmediately.bind(this));
+		playerAssignmentsController.registerPlayerAssignmentsChangeHandler(this.onSettingsChange.bind(this));
 
 		g_GameSettings.map.watch(() => this.onSettingsChange(), ["map", "type"]);
 		g_GameSettings.mapSize.watch(() => this.onSettingsChange(), ["size"]);
@@ -40,14 +40,13 @@ class LobbyGameRegistrationController
 	onGameStart()
 	{
 		this.sendImmediately();
-		let clients = this.formatClientsForStanza();
+		const clients = this.formatClientsForStanza();
 		Engine.SendChangeStateGame(clients.connectedPlayers, clients.list);
 	}
 
 	onClosePage()
 	{
-		if (g_IsController && Engine.HasXmppClient())
-			Engine.SendUnregisterGame();
+		Engine.SendUnregisterGame();
 	}
 
 	/**
@@ -55,9 +54,6 @@ class LobbyGameRegistrationController
 	 */
 	sendDelayed()
 	{
-		if (!g_IsController || !Engine.HasXmppClient())
-			return;
-
 		// Already sending an update - do nothing.
 		if (this.timer !== undefined)
 			return;
@@ -70,9 +66,6 @@ class LobbyGameRegistrationController
 	 */
 	sendImmediately()
 	{
-		if (!g_IsController || !Engine.HasXmppClient())
-			return;
-
 		// Wait until a map has been selected.
 		if (!g_GameSettings.map.map)
 			return;
@@ -85,9 +78,9 @@ class LobbyGameRegistrationController
 			this.timer = undefined;
 		}
 
-		let clients = this.formatClientsForStanza();
+		const clients = this.formatClientsForStanza();
 
-		let stanza = {
+		const stanza = {
 			"name": this.serverName,
 			"hostUsername": Engine.LobbyGetNick(),
 			"hostJID": "", // Overwritten by C++, placeholder.
@@ -120,11 +113,11 @@ class LobbyGameRegistrationController
 	formatClientsForStanza()
 	{
 		let connectedPlayers = 0;
-		let playerData = [];
+		const playerData = [];
 
-		for (let guid in g_PlayerAssignments)
+		for (const guid in g_PlayerAssignments)
 		{
-			let pData = { "Name": g_PlayerAssignments[guid].name };
+			const pData = { "Name": g_PlayerAssignments[guid].name };
 
 			if (g_PlayerAssignments[guid].player != -1)
 				++connectedPlayers;
@@ -144,4 +137,4 @@ class LobbyGameRegistrationController
 /**
  * Send the current game settings to the lobby bot if the settings didn't change for this number of milliseconds.
  */
-LobbyGameRegistrationController.prototype.Timeout = 2000;
+LobbyGameRegistrationController.prototype.Timeout = 500;

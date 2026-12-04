@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -21,10 +21,14 @@
 
 #if CONFIG2_AUDIO
 
+#include "lib/path.h"
 #include "lib/timer.h"
+#include "maths/Vector3D.h"
+#include "soundmanager/ISoundManager.h"
 #include "soundmanager/SoundManager.h"
 #include "soundmanager/data/SoundData.h"
-#include "ps/CLogger.h"
+
+#include <algorithm>
 
 CSoundBase::CSoundBase()
 {
@@ -57,9 +61,8 @@ void CSoundBase::ReleaseOpenAL()
 	}
 }
 
-void CSoundBase::Attach(CSoundData* itemData)
+void CSoundBase::Attach(CSoundData* /*itemData*/)
 {
-	UNUSED2(itemData);
 }
 
 void CSoundBase::ResetVars()
@@ -177,7 +180,7 @@ void CSoundBase::SetDirection(const CVector3D& direction)
 	if ( m_ALSource )
 	{
 		std::lock_guard<std::mutex> lock(m_ItemMutex);
-		alSourcefv(m_ALSource, AL_DIRECTION, direction.GetFloatArray());
+		alSourcefv(m_ALSource, AL_DIRECTION, direction.AsFloatArray().data());
 		AL_CHECK;
 	}
 }
@@ -212,7 +215,7 @@ void CSoundBase::SetLocation (const CVector3D& position)
 	if ( m_ALSource != 0 )
 	{
 		std::lock_guard<std::mutex> lock(m_ItemMutex);
-		alSourcefv(m_ALSource,AL_POSITION, position.GetFloatArray());
+		alSourcefv(m_ALSource,AL_POSITION, position.AsFloatArray().data());
 		AL_CHECK;
 	}
 }

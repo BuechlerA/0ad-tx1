@@ -1,4 +1,4 @@
-/* Copyright (C) 2018 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -28,70 +28,18 @@
 #include "precompiled.h"
 #include "lib/sysdep/vm.h"
 
+#include "lib/alignment.h"	// CACHE_ALIGNED
+#include "lib/bits.h"	// round_down
+#include "lib/module_init.h"
+#include "lib/sysdep/numa.h"
 #include "lib/sysdep/os/win/wutil.h"
+#include "lib/timer.h"
+
+#include <atomic>
 #include <excpt.h>
 
-#include "lib/timer.h"
-#include "lib/bits.h"	// round_down
-#include "lib/alignment.h"	// CACHE_ALIGNED
-#include "lib/module_init.h"
-#include "lib/sysdep/cpu.h"    // cpu_AtomicAdd
-#include "lib/sysdep/numa.h"
-#include "lib/sysdep/arch/x86_x64/x86_x64.h"	// x86_x64::ApicId
-#include "lib/sysdep/arch/x86_x64/apic.h"	// ProcessorFromApicId
-#include "lib/sysdep/os/win/wversion.h"
-#include "lib/sysdep/os/win/winit.h"
-WINIT_REGISTER_CRITICAL_INIT(wvm_Init);
-
-
-//-----------------------------------------------------------------------------
-// functions not supported by 32-bit Windows XP
-
-static WUTIL_FUNC(pGetCurrentProcessorNumber, DWORD, (VOID));
-static WUTIL_FUNC(pGetNumaProcessorNode, BOOL, (UCHAR, PUCHAR));
-static WUTIL_FUNC(pVirtualAllocExNuma, LPVOID, (HANDLE, LPVOID, SIZE_T, DWORD, DWORD, DWORD));
-
-static DWORD WINAPI EmulateGetCurrentProcessorNumber(VOID)
+namespace vm
 {
-	const ApicId apicId = GetApicId();
-	const DWORD processor = (DWORD)ProcessorFromApicId(apicId);
-	ASSERT(processor < os_cpu_MaxProcessors);
-	return processor;
-}
-
-static BOOL WINAPI EmulateGetNumaProcessorNode(UCHAR UNUSED(processor), PUCHAR node)
-{
-	// given that the system doesn't support GetNumaProcessorNode,
-	// it will also lack VirtualAllocExNuma, so the node value we assign
-	// is ignored by EmulateVirtualAllocExNuma.
-	*node = 0;
-	return TRUE;
-}
-
-static LPVOID WINAPI EmulateVirtualAllocExNuma(HANDLE UNUSED(hProcess), LPVOID p, SIZE_T size, DWORD allocationType, DWORD protect, DWORD UNUSED(node))
-{
-	return VirtualAlloc(p, size, allocationType, protect);
-}
-
-
-static Status wvm_Init()
-{
-	WUTIL_IMPORT_KERNEL32(GetCurrentProcessorNumber, pGetCurrentProcessorNumber);
-	WUTIL_IMPORT_KERNEL32(GetNumaProcessorNode, pGetNumaProcessorNode);
-	WUTIL_IMPORT_KERNEL32(VirtualAllocExNuma, pVirtualAllocExNuma);
-
-	if(!pGetCurrentProcessorNumber)
-		pGetCurrentProcessorNumber = &EmulateGetCurrentProcessorNumber;
-	if(!pGetNumaProcessorNode)
-		pGetNumaProcessorNode = &EmulateGetNumaProcessorNode;
-	if(!pVirtualAllocExNuma)
-		pVirtualAllocExNuma = &EmulateVirtualAllocExNuma;
-
-	return INFO::OK;
-}
-
-
-namespace vm {
 
 
 //-----------------------------------------------------------------------------
@@ -103,16 +51,16 @@ CACHE_ALIGNED(struct Statistics)	// POD
 	// thread-safe (required due to concurrent commits)
 	void NotifyLargePageCommit()
 	{
-		cpu_AtomicAdd(&largePageCommits, +1);
+		++largePageCommits;
 	}
 
 	void NotifySmallPageCommit()
 	{
-		cpu_AtomicAdd(&smallPageCommits, +1);
+		++smallPageCommits;
 	}
 
-	intptr_t largePageCommits;
-	intptr_t smallPageCommits;
+	std::atomic<size_t> largePageCommits{ 0 };
+	std::atomic<size_t> smallPageCommits{ 0 };
 };
 static CACHE_ALIGNED(Statistics) statistics[os_cpu_MaxProcessors];
 
@@ -180,18 +128,6 @@ static bool ShouldUseLargePages(size_t allocationSize, DWORD allocationType, Pag
 		// a previous attempt already took too long.
 		if(largePageAllocationTookTooLong)
 			return false;
-
-		// pre-Vista Windows OSes attempt to cope with page fragmentation by
-		// trimming the working set of all processes, thus swapping them out,
-		// and waiting for contiguous regions to appear. this is terribly
-		// slow (multiple seconds), hence the following heuristic:
-		if(wversion_Number() < WVERSION_VISTA)
-		{
-			// if there's not plenty of free memory, then memory is surely
-			// already fragmented.
-			if(os_cpu_MemoryAvailable() < 2000)	// 2 GB
-				return false;
-		}
 	}
 
 	return true;
@@ -205,8 +141,8 @@ static void* AllocateLargeOrSmallPages(uintptr_t address, size_t size, DWORD all
 	const DWORD protect = MemoryProtectionFromPosix(prot);
 
 	UCHAR node;
-	const DWORD processor = pGetCurrentProcessorNumber();
-	WARN_IF_FALSE(pGetNumaProcessorNode((UCHAR)processor, &node));
+	const DWORD processor = GetCurrentProcessorNumber();
+	WARN_IF_FALSE(GetNumaProcessorNode((UCHAR)processor, &node));
 
 	if(ShouldUseLargePages(size, allocationType, pageType))
 	{
@@ -218,7 +154,7 @@ static void* AllocateLargeOrSmallPages(uintptr_t address, size_t size, DWORD all
 		// undertaken before we even try. these aren't authoritative, so we
 		// at least prevent future attempts if it takes too long.
 		const double startTime = timer_Time(); COMPILER_FENCE;
-		void* largePages = pVirtualAllocExNuma(hProcess, LPVOID(alignedAddress), alignedSize, allocationType|MEM_LARGE_PAGES, protect, node);
+		void* largePages = VirtualAllocExNuma(hProcess, LPVOID(alignedAddress), alignedSize, allocationType|MEM_LARGE_PAGES, protect, node);
 		const double elapsedTime = timer_Time() - startTime; COMPILER_FENCE;
 		if(elapsedTime > 0.5)
 			largePageAllocationTookTooLong = true;	// avoid large pages next time
@@ -231,7 +167,7 @@ static void* AllocateLargeOrSmallPages(uintptr_t address, size_t size, DWORD all
 	}
 
 	// try (again) with regular pages
-	void* smallPages = pVirtualAllocExNuma(hProcess, LPVOID(address), size, allocationType, protect, node);
+	void* smallPages = VirtualAllocExNuma(hProcess, LPVOID(address), size, allocationType, protect, node);
 	if(smallPages)
 	{
 		if((allocationType & MEM_COMMIT) != 0)
@@ -273,8 +209,9 @@ CACHE_ALIGNED(struct AddressRangeDescriptor)	// POD
 	Status Allocate(size_t size, size_t commitSize, PageType pageType, int prot)
 	{
 		// if this descriptor wasn't yet in use, mark it as busy
-		// (double-checking is cheaper than cpu_CAS)
-		if(base != 0 || !cpu_CAS(&base, intptr_t(0), intptr_t(this)))
+		// (double-checking is cheaper than compare_exchange)
+		void* unused{ nullptr };
+		if(base != nullptr || !base.compare_exchange_strong(unused, static_cast<void*>(this)))
 			return INFO::SKIPPED;
 
 		ENSURE(size != 0);		// probably indicates a bug in caller
@@ -289,7 +226,7 @@ CACHE_ALIGNED(struct AddressRangeDescriptor)	// POD
 
 		// NB: it is meaningless to ask for large pages when reserving
 		// (see ShouldUseLargePages). pageType only affects subsequent commits.
-		base = (intptr_t)AllocateLargeOrSmallPages(0, m_TotalSize, MEM_RESERVE);
+		base = AllocateLargeOrSmallPages(0, m_TotalSize, MEM_RESERVE);
 		if(!base)
 		{
 			debug_printf("AllocateLargeOrSmallPages of %lld failed\n", (u64)m_TotalSize);
@@ -297,25 +234,25 @@ CACHE_ALIGNED(struct AddressRangeDescriptor)	// POD
 			return ERR::NO_MEM;	// NOWARN (error string is more helpful)
 		}
 
-		alignedBase = round_up(uintptr_t(base), m_Alignment);
+		alignedBase = round_up(reinterpret_cast<uintptr_t>(base.load()), m_Alignment);
 		alignedEnd = alignedBase + round_up(size, m_Alignment);
 		return INFO::OK;
 	}
 
 	void Free()
 	{
-		vm::Free((void*)base, m_TotalSize);
-		m_Alignment = alignedBase = alignedEnd = 0;
+		vm::Free(base, m_TotalSize);
+		m_Alignment = 0;
 		m_TotalSize = 0;
-		COMPILER_FENCE;
 		base = 0;	// release descriptor for subsequent reuse
+		alignedBase = alignedEnd = 0;
 	}
 
 	bool Contains(uintptr_t address) const
 	{
 		// safety check: we should never see pointers in the no-man's-land
 		// between the original and rounded up base addresses.
-		ENSURE(!(uintptr_t(base) <= address && address < alignedBase));
+		ENSURE(!(reinterpret_cast<uintptr_t>(base.load()) <= address && address < alignedBase));
 
 		return (alignedBase <= address && address < alignedEnd);
 	}
@@ -338,7 +275,7 @@ CACHE_ALIGNED(struct AddressRangeDescriptor)	// POD
 
 	// (actual requested size / allocated address is required by
 	// ReleaseAddressSpace due to variable alignment.)
-	volatile intptr_t base;	// (type is dictated by cpu_CAS)
+	std::atomic<void*> base{ nullptr };
 	size_t m_TotalSize;
 
 	// parameters to be relayed to vm::Commit
@@ -399,7 +336,7 @@ void* ReserveAddressSpace(size_t size, size_t commitSize, PageType pageType, int
 }
 
 
-void ReleaseAddressSpace(void* p, size_t UNUSED(size))
+void ReleaseAddressSpace(void* p, size_t)
 {
 	// it is customary to ignore null pointers
 	if(!p)
@@ -419,12 +356,8 @@ void ReleaseAddressSpace(void* p, size_t UNUSED(size))
 //-----------------------------------------------------------------------------
 // commit/decommit, allocate/free, protect
 
-TIMER_ADD_CLIENT(tc_commit);
-
 bool Commit(uintptr_t address, size_t size, PageType pageType, int prot)
 {
-	TIMER_ACCRUE_ATOMIC(tc_commit);
-
 	return AllocateLargeOrSmallPages(address, size, MEM_COMMIT, pageType, prot) != 0;
 }
 
@@ -450,7 +383,7 @@ void* Allocate(size_t size, PageType pageType, int prot)
 }
 
 
-void Free(void* p, size_t UNUSED(size))
+void Free(void* p, size_t)
 {
 	if(p)	// otherwise, VirtualFree complains
 	{
@@ -512,8 +445,8 @@ static LONG CALLBACK VectoredHandler(const PEXCEPTION_POINTERS ep)
 
 
 static PVOID handler;
-static ModuleInitState initState;
-static volatile intptr_t references = 0;	// atomic
+static ModuleInitState initState{ 0 };
+static std::atomic<intptr_t> references{ 0 };
 
 static Status InitHandler()
 {
@@ -534,12 +467,12 @@ static void ShutdownHandler()
 void BeginOnDemandCommits()
 {
 	ModuleInit(&initState, InitHandler);
-	cpu_AtomicAdd(&references, +1);
+	++references;
 }
 
 void EndOnDemandCommits()
 {
-	if(cpu_AtomicAdd(&references, -1) == 1)
+	if(references.fetch_sub(1) == 1)
 		ModuleShutdown(&initState, ShutdownHandler);
 }
 

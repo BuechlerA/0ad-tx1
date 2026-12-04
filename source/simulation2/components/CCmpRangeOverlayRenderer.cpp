@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,20 +19,29 @@
 
 #include "ICmpRangeOverlayRenderer.h"
 
+#include "graphics/Color.h"
 #include "graphics/Overlay.h"
-#include "graphics/TextureManager.h"
+#include "maths/Vector2D.h"
+#include "ps/CStrIntern.h"
 #include "renderer/Renderer.h"
+#include "renderer/Scene.h"
 #include "simulation2/MessageTypes.h"
 #include "simulation2/components/ICmpOwnership.h"
 #include "simulation2/components/ICmpPlayer.h"
 #include "simulation2/components/ICmpPlayerManager.h"
 #include "simulation2/components/ICmpPosition.h"
+#include "simulation2/helpers/Player.h"
 #include "simulation2/helpers/Render.h"
 #include "simulation2/system/Component.h"
+#include "simulation2/system/Message.h"
 
 #include <memory>
+#include <string>
+#include <vector>
 
-class CCmpRangeOverlayRenderer : public ICmpRangeOverlayRenderer
+class CFrustum;
+
+class CCmpRangeOverlayRenderer final : public ICmpRangeOverlayRenderer
 {
 public:
 	static void ClassInit(CComponentManager& componentManager)
@@ -56,31 +65,31 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 		m_Enabled = m_LastEnabledState = false;
 		UpdateMessageSubscriptions();
 	}
 
-	virtual void Deinit() { }
+	void Deinit() override { }
 
-	virtual void Serialize(ISerializer& UNUSED(serialize))
+	void Serialize(ISerializer&) override
 	{
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& UNUSED(deserialize))
+	void Deserialize(const CParamNode& paramNode, IDeserializer&) override
 	{
 		Init(paramNode);
 	}
 
-	void ResetRangeOverlays()
+	void ResetRangeOverlays() override
 	{
 		m_RangeOverlayData.clear();
 		UpdateMessageSubscriptions();
 		m_Enabled = false;
 	}
 
-	virtual void AddRangeOverlay(float radius, const std::string& texture, const std::string& textureMask, float thickness)
+	void AddRangeOverlay(float radius, const std::string& texture, const std::string& textureMask, float thickness) override
 	{
 		if (!CRenderer::IsInitialised())
 			return;
@@ -98,7 +107,7 @@ public:
 		UpdateMessageSubscriptions();
 	}
 
-	void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{
@@ -135,7 +144,7 @@ private:
 		std::unique_ptr<SOverlayTexturedLine> line;
 	};
 
-	virtual void UpdateColor()
+	void UpdateColor() override
 	{
 		CmpPtr<ICmpOwnership> cmpOwnership(GetEntityHandle());
 		if (!cmpOwnership)

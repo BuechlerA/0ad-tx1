@@ -14,6 +14,9 @@
     <Classes datatype="tokens">SeaCreature</Classes>
     <Icon>gaia/fauna_shark.png</Icon>
   </Identity>
+  <Loot>
+    <xp>30</xp>
+  </Loot>
   <Minimap disable=""/>
   <Obstruction>
     <BlockMovement>false</BlockMovement>
@@ -45,6 +48,7 @@
   <UnitMotion>
     <PassabilityClass>ship-small</PassabilityClass>
     <WalkSpeed op="mul">0.6</WalkSpeed>
+    <Acceleration op="mul">0.6</Acceleration>
   </UnitMotion>
   <Visibility>
     <RetainInFog>false</RetainInFog>

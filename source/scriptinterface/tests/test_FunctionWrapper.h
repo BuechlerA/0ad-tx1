@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,9 +17,24 @@
 
 #include "lib/self_test.h"
 
+#include "lib/file/vfs/vfs.h"
+#include "lib/path.h"
+#include "ps/CLogger.h"
+#include "ps/Filesystem.h"
 #include "scriptinterface/FunctionWrapper.h"
-#include "scriptinterface/ScriptContext.h"
+#include "scriptinterface/ModuleLoader.h"
 #include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
+
+#include <functional>
+#include <js/CallArgs.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <type_traits>
 
 class TestFunctionWrapper : public CxxTest::TestSuite
 {
@@ -109,5 +124,47 @@ public:
 			TS_ASSERT(script.Eval(input.c_str(), ret));
 			TS_ASSERT_EQUALS(ret, 4);
 		}
+	}
+
+	void test_statefull()
+	{
+		ScriptInterface script{"Test", "Test", g_ScriptContext};
+		const ScriptRequest rq{script};
+		JS::RootedValue nativeScope{rq.cx, JS::ObjectValue(*rq.nativeScope)};
+
+		constexpr const char* name{"callback"};
+		{
+			bool called{false};
+			auto _ = ScriptFunction::Register(rq, name, [&](){
+				called = true;
+			});
+			TS_ASSERT(!called);
+			TS_ASSERT(ScriptFunction::CallVoid(rq, nativeScope, name));
+			TS_ASSERT(called);
+		}
+
+		TS_ASSERT(!ScriptFunction::CallVoid(rq, nativeScope, name));
+	}
+
+	void test_exception()
+	{
+		g_VFS = CreateVfs();
+		TS_ASSERT_OK(g_VFS->Mount(L"", DataDir() / "mods" / "_test.scriptinterface" / "exception" / "",
+			VFS_MOUNT_MUST_EXIST));
+
+		ScriptInterface script{"Engine", "Test", g_ScriptContext, [](const VfsPath&){
+			return true;
+		}};
+		const ScriptRequest rq{script};
+
+		auto _ = ScriptFunction::Register(rq, "callback", [&](){
+			throw std::runtime_error{"Testerror"};
+		});
+
+		TestLogger logger;
+		std::ignore = script.GetModuleLoader().LoadModule(rq, "catch.js");
+		TS_ASSERT_STR_CONTAINS(logger.GetOutput(), "Testerror");
+
+		g_VFS.reset();
 	}
 };

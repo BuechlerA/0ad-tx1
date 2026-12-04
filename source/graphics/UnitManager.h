@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,14 +22,16 @@
 #ifndef INCLUDED_UNITMANAGER
 #define INCLUDED_UNITMANAGER
 
-#include <vector>
-#include <set>
+#include "lib/posix/posix_types.h"
+#include "simulation2/system/Entity.h"
 
-class CUnit;
-class CVector3D;
+#include <cstdint>
+#include <memory>
+#include <vector>
+
 class CObjectManager;
-class CStr8;
 class CStrW;
+class CUnit;
 
 ///////////////////////////////////////////////////////////////////////////////
 // CUnitManager: simple container class holding all units within the world
@@ -41,27 +43,26 @@ public:
 	~CUnitManager();
 
 	// add given unit to world
-	void AddUnit(CUnit* unit);
-	// remove given unit from world, but don't delete it
-	void RemoveUnit(CUnit* unit);
+	CUnit* AddUnit(std::unique_ptr<CUnit> unit);
 	// remove given unit from world and delete it
 	void DeleteUnit(CUnit* unit);
-	// remove and delete all units
-	void DeleteAll();
 
 	// creates a new unit and adds it to the world
-	CUnit* CreateUnit(const CStrW& actorName, uint32_t seed);
-
-	// return the units
-	const std::vector<CUnit*>& GetUnits() const { return m_Units; }
+	CUnit* CreateUnit(const CStrW& actorName, const entity_id_t id, const uint32_t seed);
 
 	void SetObjectManager(CObjectManager& objectManager) { m_ObjectManager = &objectManager; }
 
+	/**
+	 * Mark a specific region of the terrain as dirty.
+	 * Coordinates are in terrain tiles, lower inclusive, upper exclusive.
+	 */
+	void MakeTerrainDirty(ssize_t i0, ssize_t j0, ssize_t i1, ssize_t j1, int dirtyFlags);
+
 private:
 	// list of all known units
-	std::vector<CUnit*> m_Units;
+	std::vector<std::unique_ptr<CUnit>> m_Units;
 	// graphical object manager; may be NULL if not set up
 	CObjectManager* m_ObjectManager;
 };
 
-#endif
+#endif // INCLUDED_UNITMANAGER

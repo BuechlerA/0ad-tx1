@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -16,11 +16,44 @@
  */
 
 #include "precompiled.h"
+
 #include "CCmpRallyPointRenderer.h"
 
+#include "graphics/TextureManager.h"
+#include "lib/debug.h"
+#include "lib/path.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector3D.h"
+#include "ps/CLogger.h"
 #include "ps/Profile.h"
+#include "ps/algorithm.h"
+#include "renderer/Renderer.h"
+#include "renderer/Scene.h"
+#include "renderer/backend/Sampler.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/components/ICmpFootprint.h"
+#include "simulation2/components/ICmpIdentity.h"
+#include "simulation2/components/ICmpObstructionManager.h"
+#include "simulation2/components/ICmpOwnership.h"
+#include "simulation2/components/ICmpPathfinder.h"
+#include "simulation2/components/ICmpPlayer.h"
+#include "simulation2/components/ICmpPlayerManager.h"
+#include "simulation2/components/ICmpPosition.h"
 #include "simulation2/components/ICmpRangeManager.h"
+#include "simulation2/components/ICmpTerrain.h"
+#include "simulation2/components/ICmpWaterManager.h"
+#include "simulation2/helpers/Geometry.h"
 #include "simulation2/helpers/Los.h"
+#include "simulation2/helpers/PathGoal.h"
+#include "simulation2/helpers/Pathfinding.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/helpers/Render.h"
+#include "simulation2/system/Message.h"
+
+#include <algorithm>
+#include <cmath>
+
+class CFrustum;
 
 std::string CCmpRallyPointRenderer::GetSchema()
 {
@@ -112,13 +145,17 @@ void CCmpRallyPointRenderer::Init(const CParamNode& paramNode)
 	if (CRenderer::IsInitialised())
 	{
 		CTextureProperties texturePropsBase(m_LineTexturePath);
-		texturePropsBase.SetWrap(GL_CLAMP_TO_BORDER, GL_CLAMP_TO_EDGE);
-		texturePropsBase.SetMaxAnisotropy(4.f);
+		texturePropsBase.SetAddressMode(
+			Renderer::Backend::Sampler::AddressMode::CLAMP_TO_BORDER,
+			Renderer::Backend::Sampler::AddressMode::CLAMP_TO_EDGE);
+		texturePropsBase.SetAnisotropicFilter(true);
 		m_Texture = g_Renderer.GetTextureManager().CreateTexture(texturePropsBase);
 
 		CTextureProperties texturePropsMask(m_LineTextureMaskPath);
-		texturePropsMask.SetWrap(GL_CLAMP_TO_BORDER, GL_CLAMP_TO_EDGE);
-		texturePropsMask.SetMaxAnisotropy(4.f);
+		texturePropsMask.SetAddressMode(
+			Renderer::Backend::Sampler::AddressMode::CLAMP_TO_BORDER,
+			Renderer::Backend::Sampler::AddressMode::CLAMP_TO_EDGE);
+		texturePropsMask.SetAnisotropicFilter(true);
 		m_TextureMask = g_Renderer.GetTextureManager().CreateTexture(texturePropsMask);
 	}
 }
@@ -136,18 +173,18 @@ void CCmpRallyPointRenderer::Deinit()
 {
 }
 
-void CCmpRallyPointRenderer::Serialize(ISerializer& UNUSED(serialize))
+void CCmpRallyPointRenderer::Serialize(ISerializer&)
 {
 	// Do NOT serialize anything; this is a rendering-only component, it does not and should not affect simulation state
 }
 
-void CCmpRallyPointRenderer::Deserialize(const CParamNode& paramNode, IDeserializer& UNUSED(deserialize))
+void CCmpRallyPointRenderer::Deserialize(const CParamNode& paramNode, IDeserializer&)
 {
 	Init(paramNode);
 	// The dependent components have not been deserialized, so the color is loaded on first SetDisplayed
 }
 
-void CCmpRallyPointRenderer::HandleMessage(const CMessage& msg, bool UNUSED(global))
+void CCmpRallyPointRenderer::HandleMessage(const CMessage& msg, bool /*global*/)
 {
 	switch (msg.GetType())
 	{
@@ -214,69 +251,71 @@ void CCmpRallyPointRenderer::UpdateMessageSubscriptions()
 	GetSimContext().GetComponentManager().DynamicSubscriptionNonsync(MT_RenderSubmit, this, m_Displayed && IsSet());
 }
 
+void CCmpRallyPointRenderer::CreateMarkerEntity(size_t index, player_id_t ownerId)
+{
+	if (m_MarkerTemplate.empty() || ownerId == INVALID_PLAYER)
+		return;
+
+	CmpPtr<ICmpPlayerManager> cmpPlayerManager(GetSystemEntity());
+	if (!cmpPlayerManager)
+		return;
+
+	CmpPtr<ICmpPlayer> cmpPlayer(GetSimContext(), cmpPlayerManager->GetPlayerByID(ownerId));
+	if (!cmpPlayer)
+		return;
+
+	CmpPtr<ICmpIdentity> cmpIdentity(GetSimContext(), cmpPlayer->GetEntityId());
+	if (!cmpIdentity)
+		return;
+
+	// Create a copy we do not want to alter the marker template.
+	std::wstring markerTemplate = m_MarkerTemplate;
+	PS::ReplaceSubrange(markerTemplate, L"{civ}", cmpIdentity->GetCiv());
+
+	CComponentManager& componentMgr = GetSimContext().GetComponentManager();
+	entity_id_t newMarker = componentMgr.AllocateNewLocalEntity();
+
+	if (newMarker != INVALID_ENTITY)
+		newMarker = componentMgr.AddEntity(markerTemplate, newMarker);
+
+	m_MarkerEntityIds[index] = newMarker;
+}
+
 void CCmpRallyPointRenderer::UpdateMarkers()
 {
 	player_id_t previousOwner = m_LastOwner;
+	CmpPtr<ICmpOwnership> cmpOwnership(GetEntityHandle());
+	const player_id_t ownerId{cmpOwnership ? cmpOwnership->GetOwner() : 0};
+
 	for (size_t i = 0; i < m_RallyPoints.size(); ++i)
 	{
 		if (i >= m_MarkerEntityIds.size())
 			m_MarkerEntityIds.push_back(INVALID_ENTITY);
 
 		if (m_MarkerEntityIds[i] == INVALID_ENTITY)
-		{
-			// No marker exists yet, create one first
-			CComponentManager& componentMgr = GetSimContext().GetComponentManager();
+			CreateMarkerEntity(i, ownerId);
 
-			// Allocate a new entity for the marker
-			if (!m_MarkerTemplate.empty())
-			{
-				m_MarkerEntityIds[i] = componentMgr.AllocateNewLocalEntity();
-				if (m_MarkerEntityIds[i] != INVALID_ENTITY)
-					m_MarkerEntityIds[i] = componentMgr.AddEntity(m_MarkerTemplate, m_MarkerEntityIds[i]);
-			}
-		}
-
-		// The marker entity should be valid at this point, otherwise something went wrong trying to allocate it
 		if (m_MarkerEntityIds[i] == INVALID_ENTITY)
+		{
 			LOGERROR("Failed to create rally point marker entity");
+			continue;
+		}
 
 		CmpPtr<ICmpPosition> markerCmpPosition(GetSimContext(), m_MarkerEntityIds[i]);
 		if (markerCmpPosition)
 		{
 			if (m_Displayed && IsSet())
-			{
 				markerCmpPosition->MoveTo(m_RallyPoints[i].X, m_RallyPoints[i].Y);
-			}
 			else
-			{
 				markerCmpPosition->MoveOutOfWorld();
-			}
 		}
 
-		// Set rally point flag selection based on player civilization
-		CmpPtr<ICmpOwnership> cmpOwnership(GetEntityHandle());
-		if (!cmpOwnership)
-			continue;
-
-		player_id_t ownerId = cmpOwnership->GetOwner();
 		if (ownerId == INVALID_PLAYER || (ownerId == previousOwner && m_LastMarkerCount >= i))
 			continue;
 
 		m_LastOwner = ownerId;
-		CmpPtr<ICmpPlayerManager> cmpPlayerManager(GetSystemEntity());
-		// cmpPlayerManager should not be null as long as this method is called on-demand instead of at Init() time
-		// (we can't rely on component initialization order in Init())
-		if (!cmpPlayerManager)
-			continue;
-
-		CmpPtr<ICmpPlayer> cmpPlayer(GetSimContext(), cmpPlayerManager->GetPlayerByID(ownerId));
-		if (!cmpPlayer)
-			continue;
-
-		CmpPtr<ICmpVisual> cmpVisualActor(GetSimContext(), m_MarkerEntityIds[i]);
-		if (cmpVisualActor)
-			cmpVisualActor->SetVariant("civ", CStrW(cmpPlayer->GetCiv()).ToUTF8());
 	}
+
 	m_LastMarkerCount = m_RallyPoints.size() - 1;
 }
 

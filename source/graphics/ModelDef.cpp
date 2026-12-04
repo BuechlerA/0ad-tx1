@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -15,17 +15,22 @@
  * along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-/*
- * Defines a raw 3d model.
- */
-
 #include "precompiled.h"
 
 #include "ModelDef.h"
+
 #include "graphics/SkeletonAnimDef.h"
+#include "lib/debug.h"
 #include "lib/sysdep/arch/x86_x64/simd.h"
+#include "lib/sysdep/compiler.h"
+#include "maths/Vector2D.h"
 #include "ps/FileIo.h"
-#include "maths/Vector4D.h"
+#include "renderer/VertexArray.h"
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <utility>
 
 #if COMPILER_HAS_SSE
 # include <xmmintrin.h>
@@ -203,10 +208,11 @@ static void SkinPointsAndNormalsSSE(
 		const CMatrix3D& mtx = newPoseMatrices[blendIndices[j]];
 
 		// Loads matrix to xmm registers.
-		col0 = _mm_load_ps(mtx._data);
-		col1 = _mm_load_ps(mtx._data + 4);
-		col2 = _mm_load_ps(mtx._data + 8);
-		col3 = _mm_load_ps(mtx._data + 12);
+		const float* data = mtx.AsFloatArray().data();
+		col0 = _mm_load_ps(data);
+		col1 = _mm_load_ps(data + 4);
+		col2 = _mm_load_ps(data + 8);
+		col3 = _mm_load_ps(data + 12);
 
 		// Loads and computes vertex coordinates.
 		vec0 = _mm_load1_ps(&vtx.m_Coords.X);	// v0 = [x, x, x, x]
@@ -268,7 +274,7 @@ void CModelDef::BlendBoneMatrices(
 		//	which we indicate by setting the bone ID to the total number of bones.
 		//	It should be blended with the world space transform and we have already
 		//	set up this matrix in boneMatrices.
-		//	(see http://trac.wildfiregames.com/ticket/1012)
+		//	(see https://gitea.wildfiregames.com/0ad/0ad/issues/1012)
 
 		boneMatrix.Blend(boneMatrices[blend.m_Bone[0]], blend.m_Weight[0]);
 		for (size_t j = 1; j < SVertexBlend::SIZE && blend.m_Bone[j] != 0xFF; ++j)
@@ -338,7 +344,8 @@ CModelDef* CModelDef::Load(const VfsPath& filename, const VfsPath& name)
 		mdef->m_NumUVsPerVertex = unpacker.UnpackSize();
 	}
 
-	mdef->m_pVertices=new SModelVertex[mdef->m_NumVertices];
+	mdef->m_pVertices = new SModelVertex[mdef->m_NumVertices];
+	mdef->m_UVCoordinates.reserve(mdef->m_NumVertices * mdef->m_NumUVsPerVertex);
 
 	for (size_t i = 0; i < mdef->m_NumVertices; ++i)
 	{
@@ -349,8 +356,7 @@ CModelDef* CModelDef::Load(const VfsPath& filename, const VfsPath& name)
 		{
 			float uv[2];
 			unpacker.UnpackRaw(&uv[0], 8);
-			mdef->m_pVertices[i].m_UVs.push_back(uv[0]);
-			mdef->m_pVertices[i].m_UVs.push_back(uv[1]);
+			mdef->m_UVCoordinates.emplace_back(uv[0], uv[1]);
 		}
 
 		unpacker.UnpackRaw(&mdef->m_pVertices[i].m_Blend, sizeof(SVertexBlend));

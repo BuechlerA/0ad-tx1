@@ -14,17 +14,17 @@
   <group>
     <variant frequency="2" name="hele-tunic-2a">
       <textures>
-        <texture file="skeletal/hele_tunic_2_a.png" name="baseTex"/>
+        <texture file="skeletal/hele/tunic_02_01.png" name="baseTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="hele-tunic-2b">
       <textures>
-        <texture file="skeletal/hele_tunic_2_b.png" name="baseTex"/>
+        <texture file="skeletal/hele/tunic_02_02.png" name="baseTex"/>
       </textures>
     </variant>
     <variant frequency="3" name="hele-tunic-2c">
       <textures>
-        <texture file="skeletal/hele_tunic_2_c.png" name="baseTex"/>
+        <texture file="skeletal/hele/tunic_02_03.png" name="baseTex"/>
       </textures>
     </variant>
   </group>
@@ -39,5 +39,13 @@
     <variant file="biped/gather_meat.xml"/>
     <variant file="biped/rider/death.xml"/>
   </group>
-  <material>player_trans.xml</material>
+  <group>
+    <variant>
+      <textures>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
+    </variant>
+  </group>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

@@ -4,15 +4,15 @@
     <Ranged>
       <AttackName>Stone</AttackName>
       <Damage>
-        <Crush>210</Crush>
+        <Crush>230</Crush>
       </Damage>
-      <MaxRange>100</MaxRange>
-      <MinRange>40</MinRange>
-      <PrepareTime>6000</PrepareTime>
+      <MaxRange>85</MaxRange>
+      <MinRange>26</MinRange>
+      <PrepareTime>3000</PrepareTime>
       <RepeatTime>7000</RepeatTime>
       <Projectile>
         <Speed>40</Speed>
-        <Spread>6</Spread>
+        <Spread>3</Spread>
         <Gravity>20</Gravity>
         <FriendlyFire>false</FriendlyFire>
         <LaunchPoint y="3"/>
@@ -25,6 +25,14 @@
         <LineTextureMask>outline_border_mask.png</LineTextureMask>
         <LineThickness>0.175</LineThickness>
       </RangeOverlay>
+      <Splash>
+        <Shape>Circular</Shape>
+        <Range>1.5</Range>
+        <FriendlyFire>false</FriendlyFire>
+        <Damage>
+          <Crush>120</Crush>
+        </Damage>
+      </Splash>
     </Ranged>
   </Attack>
   <Cost>
@@ -51,7 +59,7 @@
     <stone>50</stone>
   </Loot>
   <Pack>
-    <Time>10000</Time>
+    <Time>5000</Time>
   </Pack>
   <Sound>
     <SoundGroups>
@@ -64,8 +72,9 @@
   </UnitAI>
   <UnitMotion>
     <WalkSpeed op="mul">0.8</WalkSpeed>
+    <Acceleration op="mul">0.8</Acceleration>
   </UnitMotion>
   <Vision>
-    <Range>100</Range>
+    <Range>120</Range>
   </Vision>
 </Entity>

@@ -55,24 +55,14 @@
     </variant>
   </group>
   <group>
-    <variant frequency="1" name="linothorax-1b">
+    <variant frequency="1" name="Gallic-Linothorax-01-02">
       <textures>
-        <texture file="skeletal/gaul_linothorax_1_b.png" name="baseTex"/>
+        <texture file="skeletal/gaul/linothorax_01_02.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="linothorax-1c">
+    <variant frequency="1" name="Gallic-Linothorax-01-03">
       <textures>
-        <texture file="skeletal/gaul_linothorax_1_c.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="padded-1b">
-      <textures>
-        <texture file="skeletal/gaul_padded_1_b.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="padded-1c">
-      <textures>
-        <texture file="skeletal/gaul_padded_1_c.png" name="baseTex"/>
+        <texture file="skeletal/gaul/linothorax_01_03.png" name="baseTex"/>
       </textures>
     </variant>
   </group>
@@ -88,5 +78,13 @@
     <variant file="biped/gather_meat.xml"/>
     <variant file="biped/rider/death_ranged.xml"/>
   </group>
-  <material>player_trans.xml</material>
+  <group>
+    <variant>
+      <textures>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
+    </variant>
+  </group>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

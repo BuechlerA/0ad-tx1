@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,11 +19,26 @@
 
 #include "JSInterface_Mod.h"
 
+#include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/Mod.h"
 #include "ps/Pyrogenesis.h"
 #include "scriptinterface/FunctionWrapper.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/Object.h"
 #include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptRequest.h"
+
+#include <fmt/format.h>
+#include <js/Array.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <stdexcept>
+#include <vector>
+
+class ScriptInterface;
+namespace JS { class CallArgs; }
 
 extern void RestartEngine();
 
@@ -120,10 +135,11 @@ JS::Value GetEngineInfo(const ScriptInterface& scriptInterface)
 	Script::CreateObject(
 		 rq,
 		 &metainfo,
-		 "engine_version", engine_version,
+		 "engine_version", PS_VERSION,
+		 "engine_serialization_version", PS_SERIALIZATION_VERSION,
 		 "mods", mods);
 
-	Script::FreezeObject(rq, metainfo, true);
+	Script::DeepFreezeObject(rq, metainfo);
 
 	return metainfo;
 }
@@ -136,8 +152,8 @@ JS::Value GetAvailableMods(const ScriptRequest& rq)
 		JS::RootedValue json(rq.cx);
 		if (!Script::ParseJSON(rq, data.m_Text, &json))
 		{
-			ScriptException::Raise(rq, "Error parsing mod.json of '%s'", data.m_Pathname.c_str());
-			continue;
+			throw std::runtime_error{fmt::format("Error parsing mod.json of '{}'",
+				data.m_Pathname.c_str())};
 		}
 		Script::SetProperty(rq, ret, data.m_Pathname.c_str(), json);
 	}

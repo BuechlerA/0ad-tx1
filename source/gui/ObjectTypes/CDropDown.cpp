@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -21,11 +21,21 @@
 
 #include "gui/CGUI.h"
 #include "gui/IGUIScrollBar.h"
+#include "gui/SGUIMessage.h"
 #include "gui/SettingTypes/CGUIColor.h"
 #include "gui/SettingTypes/CGUIList.h"
+#include "gui/SettingTypes/CGUIString.h"
 #include "lib/external_libraries/libsdl.h"
 #include "lib/timer.h"
-#include "ps/Profile.h"
+#include "maths/Size2D.h"
+
+#include <SDL_events.h>
+#include <SDL_keycode.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <limits>
+#include <vector>
 
 CDropDown::CDropDown(CGUI& pGUI)
 	: CList(pGUI),
@@ -51,14 +61,10 @@ CDropDown::CDropDown(CGUI& pGUI)
 	  m_Sprite2Disabled(this, "sprite2_disabled"),
 	  m_TextColorDisabled(this, "textcolor_disabled")
 	  // Add these in CList! And implement TODO
-	  //RegisterSetting("textcolor_over");
-	  //RegisterSetting("textcolor_pressed");
+	  //m_TextColorOver("textcolor_over");
+	  //m_TextColorPressed("textcolor_pressed");
 {
 	m_ScrollBar.Set(true, true);
-}
-
-CDropDown::~CDropDown()
-{
 }
 
 void CDropDown::SetupText()
@@ -164,6 +170,9 @@ void CDropDown::HandleMessage(SGUIMessage& Message)
 			if (m_List->m_Items.empty())
 				return;
 
+			if (m_VisibleArea && !m_VisibleArea.PointInside(m_pGUI.GetMousePos()))
+				return;
+
 			m_Open = true;
 			GetScrollBar(0).SetZ(GetBufferedZ());
 			m_ElementHighlight = m_Selected;
@@ -208,6 +217,8 @@ void CDropDown::HandleMessage(SGUIMessage& Message)
 		if (m_Open || !m_Enabled)
 			break;
 
+		Message.Skip(false);
+
 		m_ElementHighlight = m_Selected;
 
 		if (m_ElementHighlight + 1 >= (int)m_ItemsYPositions.size() - 1)
@@ -223,6 +234,8 @@ void CDropDown::HandleMessage(SGUIMessage& Message)
 		// Don't switch elements by scrolling when open, causes a confusing interaction between this and the scrollbar.
 		if (m_Open || !m_Enabled)
 			break;
+
+		Message.Skip(false);
 
 		m_ElementHighlight = m_Selected;
 		if (m_ElementHighlight - 1 < 0)
@@ -420,7 +433,7 @@ bool CDropDown::IsMouseOver() const
 		return rect.PointInside(m_pGUI.GetMousePos());
 	}
 	else
-		return m_CachedActualSize.PointInside(m_pGUI.GetMousePos());
+		return IGUIObject::IsMouseOver();
 }
 
 void CDropDown::Draw(CCanvas2D& canvas)
@@ -428,7 +441,7 @@ void CDropDown::Draw(CCanvas2D& canvas)
 	const CGUISpriteInstance& sprite = m_Enabled ? m_Sprite : m_SpriteDisabled;
 	const CGUISpriteInstance& spriteOverlay = m_Enabled ? m_SpriteOverlay : m_SpriteOverlayDisabled;
 
-	m_pGUI.DrawSprite(sprite, canvas, m_CachedActualSize);
+	m_pGUI.DrawSprite(sprite, canvas, m_CachedActualSize, m_VisibleArea);
 
 	if (m_ButtonWidth > 0.f)
 	{
@@ -437,24 +450,25 @@ void CDropDown::Draw(CCanvas2D& canvas)
 
 		if (!m_Enabled)
 		{
-			m_pGUI.DrawSprite(*m_Sprite2Disabled ? m_Sprite2Disabled : m_Sprite2, canvas, rect);
+			m_pGUI.DrawSprite(*m_Sprite2Disabled ? m_Sprite2Disabled : m_Sprite2, canvas, rect, m_VisibleArea);
 		}
 		else if (m_Open)
 		{
-			m_pGUI.DrawSprite(*m_Sprite2Pressed ? m_Sprite2Pressed : m_Sprite2, canvas, rect);
+			m_pGUI.DrawSprite(*m_Sprite2Pressed ? m_Sprite2Pressed : m_Sprite2, canvas, rect, m_VisibleArea);
 		}
 		else if (m_MouseHovering)
 		{
-			m_pGUI.DrawSprite(*m_Sprite2Over ? m_Sprite2Over : m_Sprite2, canvas, rect);
+			m_pGUI.DrawSprite(*m_Sprite2Over ? m_Sprite2Over : m_Sprite2, canvas, rect, m_VisibleArea);
 		}
 		else
-			m_pGUI.DrawSprite(m_Sprite2, canvas, rect);
+			m_pGUI.DrawSprite(m_Sprite2, canvas, rect, m_VisibleArea);
 	}
 
 	if (m_Selected != -1) // TODO: Maybe check validity completely?
 	{
-		CRect cliparea(m_CachedActualSize.left, m_CachedActualSize.top,
-					   m_CachedActualSize.right - m_ButtonWidth, m_CachedActualSize.bottom);
+		CRect cliparea = m_VisibleArea != CRect() ? m_VisibleArea : m_CachedActualSize;
+		if (cliparea.right > m_CachedActualSize.right - m_ButtonWidth)
+			cliparea.right = m_CachedActualSize.right - m_ButtonWidth;
 
 		CVector2D pos(m_CachedActualSize.left, m_CachedActualSize.top);
 		DrawText(canvas, m_Selected, m_Enabled ? m_TextColorSelected : m_TextColorDisabled, pos, cliparea);
@@ -474,7 +488,7 @@ void CDropDown::Draw(CCanvas2D& canvas)
 		if (m_HideScrollBar)
 			m_ScrollBar.Set(old, false);
 	}
-	m_pGUI.DrawSprite(spriteOverlay, canvas, m_CachedActualSize);
+	m_pGUI.DrawSprite(spriteOverlay, canvas, m_CachedActualSize, m_VisibleArea);
 }
 
 // When a dropdown list is opened, it needs to be visible above all the other
@@ -487,4 +501,12 @@ float CDropDown::GetBufferedZ() const
 		return std::min(bz + 500.f, 1000.f); // TODO - don't use magic number for max z value
 	else
 		return bz;
+}
+
+CSize2D CDropDown::GetPreferredHeaderTextSize() const
+{
+	if (m_Selected == -1)
+		return CSize2D{0.0f, 0.0f};
+
+	return CGUIText{m_pGUI, m_List->m_Items[m_Selected], m_Font, std::numeric_limits<float>::max(), m_BufferZone, m_TextAlign, this}.GetSize();
 }

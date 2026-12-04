@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,27 +17,45 @@
 
 #include "precompiled.h"
 
-#include "ps/Mod.h"
+#include "Mod.h"
 
-#include "i18n/L10n.h"
 #include "lib/file/file_system.h"
 #include "lib/file/vfs/vfs.h"
+#include "lib/path.h"
+#include "lib/sysdep/os.h"
 #include "lib/utf8.h"
+#include "ps/CLogger.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
-#include "ps/GameSetup/GameSetup.h"
+#include "ps/GameSetup/CmdLineArgs.h"
 #include "ps/GameSetup/Paths.h"
 #include "ps/Profiler2.h"
 #include "scriptinterface/JSON.h"
 #include "scriptinterface/Object.h"
-#include "scriptinterface/ScriptExceptions.h"
-#include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptRequest.h"
 
 #include <algorithm>
-#include <boost/algorithm/string/split.hpp>
 #include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/constants.hpp>
+#include <boost/algorithm/string/split.hpp>
+#include <cstddef>
 #include <fstream>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
 #include <sstream>
+#include <string>
 #include <unordered_map>
+#include <utility>
+
+#if OS_WIN
+#include <filesystem>
+#else
+#include "lib/os_path.h"
+#endif
+
+class ScriptInterface;
 
 namespace
 {
@@ -48,11 +66,14 @@ Mod g_ModInstance;
 
 bool LoadModJSON(const PIVFS& vfs, OsPath modsPath, OsPath mod, std::string& text)
 {
+#if OS_WIN
+	const std::filesystem::path modJsonPath = (modsPath / mod / L"mod.json").fileSystemPath();
+#else
+	const std::string modJsonPath = OsString(modsPath / mod / L"mod.json");
+#endif
 	// Attempt to open mod.json first.
-	std::ifstream modjson;
-	modjson.open((modsPath / mod / L"mod.json").string8());
-
-	if (!modjson.is_open())
+	std::ifstream modjson(modJsonPath);
+	if (!modjson)
 	{
 		modjson.close();
 
@@ -69,8 +90,8 @@ bool LoadModJSON(const PIVFS& vfs, OsPath modsPath, OsPath mod, std::string& tex
 		text = modinfo.GetAsString();
 
 		// Attempt to write the mod.json file so we'll take the fast path next time.
-		std::ofstream out_mod_json((modsPath / mod / L"mod.json").string8());
-		if (out_mod_json.good())
+		std::ofstream out_mod_json(modJsonPath);
+		if (out_mod_json)
 		{
 			out_mod_json << text;
 			out_mod_json.close();
@@ -78,10 +99,7 @@ bool LoadModJSON(const PIVFS& vfs, OsPath modsPath, OsPath mod, std::string& tex
 		else
 		{
 			// Print a warning - we'll keep trying, which could have adverse effects.
-			if (L10n::IsInitialised())
-				LOGWARNING(g_L10n.Translate("Could not write external mod.json for zipped mod '%s'. The mod should be reinstalled."), mod.string8());
-			else
-				LOGWARNING("Could not write external mod.json for zipped mod '%s'. The mod should be reinstalled.", mod.string8());
+			LOGWARNING("Could not write external mod.json for zipped mod '%s'. The mod should be reinstalled.", mod.string8());
 		}
 		return true;
 	}
@@ -293,7 +311,7 @@ std::vector<CStr> Mod::CheckForIncompatibleMods(const std::vector<CStr>& mods) c
 		}
 
 		modNameVersions.emplace(it->m_Name, it->m_Version);
-		modDependencies.emplace(it->m_Name, it->m_Dependencies);
+		modDependencies.emplace(it->m_Pathname, it->m_Dependencies);
 	}
 
 	static const std::vector<CStr> toCheck = { "<=", ">=", "=", "<", ">" };
@@ -324,17 +342,9 @@ std::vector<CStr> Mod::CheckForIncompatibleMods(const std::vector<CStr>& mods) c
 				//0.0.24
 				const CStr versionToCheck = dep.substr(pos + op.size());
 				const std::unordered_map<CStr, CStr>::iterator it = modNameVersions.find(modToCheck);
-				if (it == modNameVersions.end())
-				{
+				// Could not find the mod, or 0.0.25(0ad) , <=, 0.0.24(required version)
+				if (it == modNameVersions.end() || !CompareVersionStrings(it->second, op, versionToCheck))
 					incompatibleMods.push_back(mod);
-					continue;
-				}
-				// 0.0.25(0ad) , <=, 0.0.24(required version)
-				if (!CompareVersionStrings(it->second, op, versionToCheck))
-				{
-					incompatibleMods.push_back(mod);
-					continue;
-				}
 				break;
 			}
 		}

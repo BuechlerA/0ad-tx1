@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,14 +18,17 @@
 #ifndef INCLUDED_SIMULATION2
 #define INCLUDED_SIMULATION2
 
+#include "lib/code_annotation.h"
 #include "lib/file/vfs/vfs_path.h"
-#include "simulation2/helpers/SimulationCommand.h"
-#include "simulation2/system/CmpPtr.h"
-#include "simulation2/system/Components.h"
+#include "lib/status.h"
+#include "simulation2/system/Entity.h"
 
+#include <js/TypeDecls.h>
+#include <memory>
 #include <ostream>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 class CFrustum;
@@ -36,8 +39,10 @@ class CTerrain;
 class CUnitManager;
 class IComponent;
 class SceneCollector;
-class ScriptInterface;
 class ScriptContext;
+class ScriptInterface;
+namespace JS { class Value; }
+struct SimulationCommand;
 
 /**
  * Public API for simulation system.
@@ -48,9 +53,14 @@ class CSimulation2
 	NONCOPYABLE(CSimulation2);
 
 public:
+	struct LoadScriptError : std::runtime_error
+	{
+		using std::runtime_error::runtime_error;
+	};
+
 	// TODO: CUnitManager should probably be handled automatically by this
 	// module, but for now we'll have it passed in externally instead
-	CSimulation2(CUnitManager* unitManager, std::shared_ptr<ScriptContext> cx, CTerrain* terrain);
+	CSimulation2(CUnitManager* unitManager, ScriptContext& cx, CTerrain* terrain);
 	~CSimulation2();
 
 	void EnableSerializationTest();
@@ -63,13 +73,13 @@ public:
 	 * should be called immediately after constructing the CSimulation2 object.
 	 * @return false on failure
 	 */
-	bool LoadScripts(const VfsPath& path);
+	void LoadScripts(const VfsPath& path);
 
 	/**
 	 * Call LoadScripts for each of the game's standard simulation script paths.
 	 * @return false on failure
 	 */
-	bool LoadDefaultScripts();
+	void LoadDefaultScripts();
 
 	/**
 	 * Loads the player settings script (called before map is loaded)
@@ -171,15 +181,18 @@ public:
 	void Update(int turnLength, const std::vector<SimulationCommand>& commands);
 
 	/**
-	 * tx1-mainline: run only each turn's start (TurnStart and the queued commands), and leave the rest of it,
-	 * then the GC and the AI's setup pending, for the caller to run in later frames with FinishDeferredTurn,
-	 * RunDeferredGC and StartDeferredAI. Whatever is still pending runs before the next turn and before the
-	 * state is serialized or hashed.
+	 * tx1-mainline: run only each turn's start (TurnStart and the queued commands), and leave the rest pending for
+	 * the caller to run in later frames: FinishDeferredTurn (the Update messages on), FinishDeferredTurnTail (the
+	 * AI's read of the state, the pathfinder's grid), RunDeferredGC, then the AI's scripts (ICmpAIManager's
+	 * ComputeAhead) and PushDeferredAICommands. Whatever is still pending runs before the next turn and before
+	 * the state is serialized or hashed.
 	 */
 	void SetDeferTurnWork(bool defer);
 	void FinishDeferredTurn();
+	void FinishDeferredTurnTail();
 	void RunDeferredGC();
-	void StartDeferredAI();
+	bool HasDeferredAICommands() const;
+	void PushDeferredAICommands();
 	void Interpolate(float simFrameLength, float frameOffset, float realFrameLength);
 	void RenderSubmit(SceneCollector& collector, const CFrustum& frustum, bool culling);
 
@@ -260,13 +273,6 @@ public:
 	std::vector<std::string> GetRMSData();
 
 	/**
-	 * Get civilization data
-	 *
-	 * @return vector of strings containing JSON format data
-	 */
-	std::vector<std::string> GetCivData();
-
-	/**
 	 * Get victory condition data
 	 *
 	 * @return vector of strings containing JSON format data
@@ -295,7 +301,7 @@ public:
 	std::string GetAIData();
 
 private:
-	CSimulation2Impl* m;
+	const std::unique_ptr<CSimulation2Impl> m;
 };
 
 #endif // INCLUDED_SIMULATION2

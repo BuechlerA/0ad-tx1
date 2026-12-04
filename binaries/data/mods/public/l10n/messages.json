@@ -2,7 +2,7 @@
     {
         "output": "public-civilizations.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -11,13 +11,25 @@
                     "simulation/data/civs/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "Name",
-                        "Description",
-                        "History",
-                        "Special",
-                        "AINames"
-                    ]
+                    "keywords": {
+                        "Name": {},
+                        "Description": {},
+                        "History": {},
+                        "Special": {},
+                        "AINames": {}
+                    }
+                }
+            },
+            {
+                "extractor": "xml",
+                "filemasks": [
+                    "simulation/templates/special/players/**.xml"
+                ],
+                "options": {
+                    "keywords": {
+                        "GenericName": {},
+                        "History": {}
+                    }
                 }
             }
         ]
@@ -25,7 +37,7 @@
     {
         "output": "public-gui-ingame.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -56,9 +68,7 @@
                 ],
                 "options": {
                     "keywords": {
-                        "translatableAttribute": {
-                            "locationAttributes": ["id"]
-                        },
+                        "translatableAttribute": {},
                         "translate": {}
                     }
                 }
@@ -68,13 +78,13 @@
     {
         "output": "public-gui-gamesetup.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
                 "extractor": "javascript",
                 "filemasks": [
-                    "gui/gamesettings/attributes/**.js",
+                    "gamesettings/attributes/**.js",
                     "gui/gamesetup/**.js",
                     "gui/gamesetup_mp/**.js",
                     "gui/loading/**.js"
@@ -104,9 +114,7 @@
                 ],
                 "options": {
                     "keywords": {
-                        "translatableAttribute": {
-                            "locationAttributes": ["id"]
-                        },
+                        "translatableAttribute": {},
                         "translate": {}
                     }
                 }
@@ -124,7 +132,7 @@
     {
         "output": "public-gui-lobby.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -157,9 +165,7 @@
                 ],
                 "options": {
                     "keywords": {
-                        "translatableAttribute": {
-                            "locationAttributes": ["id"]
-                        },
+                        "translatableAttribute": {},
                         "translate": {}
                     }
                 }
@@ -177,7 +183,7 @@
     {
         "output": "public-gui-manual.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -208,9 +214,7 @@
                 ],
                 "options": {
                     "keywords": {
-                        "translatableAttribute": {
-                            "locationAttributes": ["id"]
-                        },
+                        "translatableAttribute": {},
                         "translate": {}
                     }
                 }
@@ -228,7 +232,7 @@
     {
         "output": "public-gui-userreport.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -244,7 +248,7 @@
     {
         "output": "public-gui-campaigns.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -277,9 +281,7 @@
                 ],
                 "options": {
                     "keywords": {
-                        "translatableAttribute": {
-                            "locationAttributes": ["id"]
-                        },
+                        "translatableAttribute": {},
                         "translate": {}
                     }
                 }
@@ -290,10 +292,10 @@
                     "campaigns/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "Name",
-                        "Description"
-                    ],
+                    "keywords": {
+                        "Name": {},
+                        "Description": {}
+                    },
                     "context": "Campaign Template"
                 }
             }
@@ -302,7 +304,7 @@
     {
         "output": "public-gui-other.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -360,9 +362,7 @@
                 ],
                 "options": {
                     "keywords": {
-                        "translatableAttribute": {
-                            "locationAttributes": ["id"]
-                        },
+                        "translatableAttribute": {},
                         "translate": {}
                     }
                 }
@@ -373,10 +373,11 @@
                     "gui/credits/texts/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "Title",
-                        "Subtitle"
-                    ]
+                    "keywords": {
+                        "Title": {},
+                        "Subtitle": {},
+                        "LangName": {}
+                    }
                 }
             },
             {
@@ -385,10 +386,10 @@
                     "gui/hotkeys/spec/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "name",
-                        "desc"
-                    ],
+                    "keywords": {
+                        "name": {},
+                        "desc": {}
+                    },
                     "context": "hotkey metadata"
                 }
             },
@@ -398,10 +399,10 @@
                     "gui/options/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "label",
-                        "tooltip"
-                    ]
+                    "keywords": {
+                        "label": {},
+                        "tooltip": {}
+                    }
                 }
             },
             {
@@ -410,9 +411,9 @@
                     "simulation/data/resources/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "description"
-                    ]
+                    "keywords": {
+                        "description": {}
+                    }
                 }
             },
             {
@@ -421,10 +422,12 @@
                     "simulation/data/resources/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "name",
-                        "subtypes"
-                    ],
+                    "keywords": {
+                        "name": {},
+                        "subtypes": {
+                            "extractFromInnerKeys": true
+                        }
+                    },
                     "comments": [
                         "Translation: Word as used at the beginning of a sentence or as a single-word sentence."
                     ],
@@ -437,10 +440,12 @@
                     "simulation/data/resources/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "name",
-                        "subtypes"
-                    ],
+                    "keywords": {
+                        "name": {},
+                        "subtypes": {
+                            "extractFromInnerKeys": true
+                        }
+                    },
                     "comments": [
                         "Translation: Word as used in the middle of a sentence (which may require using lowercase for your language)."
                     ],
@@ -451,8 +456,7 @@
                 "extractor": "txt",
                 "filemasks": [
                     "gui/gamesetup/**.txt",
-                    "gui/splashscreen/splashscreen.txt",
-                    "gui/text/tips/**.txt"
+                    "gui/reference/tips/texts/**.txt"
                 ],
                 "options": {
                 }
@@ -462,7 +466,7 @@
     {
         "output": "public-templates-units.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -476,15 +480,6 @@
                         "AttackName": {
                             "customContext": "Name of an attack, usually the weapon."
                         },
-                        "StatusName": {
-                            "customContext": "status effect"
-                        },
-                        "ApplierTooltip": {
-                            "customContext": "status effect"
-                        },
-                        "ReceiverTooltip": {
-                            "customContext": "status effect"
-                        },
                         "GenericName": {},
                         "SpecificName": {},
                         "History": {},
@@ -492,8 +487,6 @@
                             "splitOnWhitespace": true
                         },
                         "Tooltip": {},
-                        "DisabledTooltip": {},
-                        "FormationName": {},
                         "FromClass": {},
                         "Shape": {},
                         "Rank": {
@@ -507,7 +500,7 @@
     {
         "output": "public-templates-buildings.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -521,15 +514,6 @@
                         "AttackName": {
                             "customContext": "Name of an attack, usually the weapon."
                         },
-                        "StatusName": {
-                            "customContext": "status effect"
-                        },
-                        "ApplierTooltip": {
-                            "customContext": "status effect"
-                        },
-                        "ReceiverTooltip": {
-                            "customContext": "status effect"
-                        },
                         "GenericName": {},
                         "SpecificName": {},
                         "History": {},
@@ -537,8 +521,6 @@
                             "splitOnWhitespace": true
                         },
                         "Tooltip": {},
-                        "DisabledTooltip": {},
-                        "FormationName": {},
                         "FromClass": {},
                         "Rank": {
                             "tagAsContext": true
@@ -551,7 +533,7 @@
     {
         "output": "public-templates-other.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -561,6 +543,7 @@
                         "simulation/templates/**.xml"
                     ],
                     "excludeMasks": [
+                        "simulation/templates/special/players/**.xml",
                         "simulation/templates/structures/**.xml",
                         "simulation/templates/template_structure_*.xml",
                         "simulation/templates/template_unit_*.xml",
@@ -580,7 +563,6 @@
                         },
                         "Tooltip": {},
                         "DisabledTooltip": {},
-                        "FormationName": {},
                         "FromClass": {},
                         "Rank": {
                             "tagAsContext": true
@@ -594,10 +576,10 @@
                     "simulation/data/damage_types/*.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "name",
-                        "description"
-                    ],
+                    "keywords": {
+                        "name": {},
+                        "description": {}
+                    },
                     "context": "damage type"
                 }
             },
@@ -607,11 +589,11 @@
                     "simulation/data/status_effects/*.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "statusName",
-                        "applierTooltip",
-                        "receiverTooltip"
-                    ],
+                    "keywords": {
+                        "statusName": {},
+                        "applierTooltip": {},
+                        "receiverTooltip": {}
+                    },
                     "context": "status effect"
                 }
             },
@@ -621,10 +603,10 @@
                     "simulation/data/attack_effects/*.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "name",
-                        "description"
-                    ],
+                    "keywords": {
+                        "name": {},
+                        "description": {}
+                    },
                     "context": "effect caused by an attack"
                 }
             }
@@ -633,7 +615,7 @@
     {
         "output": "public-simulation-auras.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -642,10 +624,10 @@
                     "simulation/data/auras/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "auraName",
-                        "auraDescription"
-                    ]
+                    "keywords": {
+                        "auraName": {},
+                        "auraDescription": {}
+                    }
                 }
             }
         ]
@@ -653,7 +635,7 @@
     {
         "output": "public-simulation-technologies.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -662,13 +644,15 @@
                     "simulation/data/technologies/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "specificName",
-                        "genericName",
-                        "description",
-                        "tooltip",
-                        "requirementsTooltip"
-                    ]
+                    "keywords": {
+                        "specificName": {
+                            "extractFromInnerKeys": true
+                        },
+                        "genericName": {},
+                        "description": {},
+                        "tooltip": {},
+                        "requirementsTooltip": {}
+                    }
                 }
             }
         ]
@@ -676,7 +660,7 @@
     {
         "output": "public-simulation-other.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -708,9 +692,9 @@
                     "simulation/data/settings/player_defaults.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "Name"
-                    ]
+                    "keywords": {
+                        "Name": {}
+                    }
                 }
             },
             {
@@ -719,7 +703,9 @@
                     "simulation/data/settings/game_speeds.json"
                 ],
                 "options": {
-                    "keywords": ["Title"]
+                    "keywords": {
+                        "Title": {}
+                    }
                 }
             },
             {
@@ -728,7 +714,10 @@
                     "simulation/data/settings/victory_conditions/*.json"
                 ],
                 "options": {
-                    "keywords": ["Title", "Description"]
+                    "keywords": {
+                        "Title": {},
+                        "Description": {}
+                    }
                 }
             },
             {
@@ -737,7 +726,9 @@
                     "simulation/data/settings/starting_resources.json"
                 ],
                 "options": {
-                    "keywords": ["Title"],
+                    "keywords": {
+                        "Title": {}
+                    },
                     "context": "startingResources"
                  }
              },
@@ -747,7 +738,10 @@
                     "simulation/data/settings/trigger_difficulties.json"
                 ],
                 "options": {
-                    "keywords": ["Title", "Tooltip"]
+                    "keywords": {
+                        "Title": {},
+                        "Tooltip": {}
+                    }
                 }
              },
              {
@@ -756,10 +750,36 @@
                     "simulation/data/settings/map_sizes.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "Name",
-                        "Tooltip"
-                    ]
+                    "keywords": {
+                        "Name": {},
+                        "Tooltip": {}
+                    }
+                }
+            },
+            {
+                "extractor": "json",
+                "filemasks": [
+                    "simulation/data/settings/player_placements.json"
+                ],
+                "options": {
+                    "keywords": {
+                        "Name": {},
+                        "Description": {}
+                    }
+                }
+            },
+            {
+                "extractor": "json",
+                "filemasks": [
+                    "simulation/data/settings/population_capacities.json"
+                ],
+                "options": {
+                    "keywords": {
+                        "Title": {},
+                        "Tooltip": {},
+                        "CapTitle": {},
+                        "CapTooltip": {}
+                    }
                 }
             },
             {
@@ -768,10 +788,10 @@
                     "simulation/ai/**.json"
                 ],
                 "options": {
-                    "keywords": [
-                        "name",
-                        "description"
-                    ]
+                    "keywords": {
+                        "name": {},
+                        "description": {}
+                    }
                 }
             }
         ]
@@ -779,7 +799,7 @@
     {
         "output": "public-maps.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -793,10 +813,10 @@
                     ]
                 },
                 "options": {
-                    "keywords": [
-                        "Name",
-                        "Description"
-                    ]
+                    "keywords": {
+                        "Name": {},
+                        "Description": {}
+                    }
                 }
             },
             {
@@ -829,10 +849,14 @@
                     "keywords": {
                         "ScriptSettings": {
                             "extractJson": {
-                                "keywords": [
-                                    "Name",
-                                    "Description"
-                                ]
+                                "keywords": {
+                                    "Name": {
+                                        "extractFromInnerKeys": true
+                                    },
+                                    "Description": {
+                                        "extractFromInnerKeys": true
+                                    }
+                                }
                             }
                         }
                     }
@@ -844,7 +868,11 @@
                     "maps/random/rmbiome/**.json"
                 ],
                 "options": {
-                    "keywords": ["Description"],
+                    "keywords": {
+                        "Description": {
+                            "extractFromInnerKeys": true
+                        }
+                    },
                     "context": "biome definition"
                 }
             }
@@ -853,7 +881,7 @@
     {
         "output": "public-tutorials.pot",
         "inputRoot": "..",
-        "project": "0 A.D. — Empires Ascendant",
+        "project": "0 A.D. — Empires Ascendant",
         "copyrightHolder": "Wildfire Games",
         "rules": [
             {
@@ -882,10 +910,10 @@
                     "keywords": {
                         "ScriptSettings": {
                             "extractJson": {
-                                "keywords": [
-                                    "Name",
-                                    "Description"
-                                ]
+                                "keywords": {
+                                    "Name": {},
+                                    "Description": {}
+                                }
                             }
                         }
                     }

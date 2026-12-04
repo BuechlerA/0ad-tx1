@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,16 +22,36 @@
 #include "graphics/Camera.h"
 #include "graphics/HFTracer.h"
 #include "graphics/Model.h"
+#include "graphics/Overlay.h"
 #include "graphics/Patch.h"
+#include "graphics/RenderableObject.h"
+#include "graphics/ShaderDefines.h"
 #include "graphics/ShaderManager.h"
+#include "graphics/ShaderTechnique.h"
+#include "lib/debug.h"
+#include "lib/posix/posix_types.h"
+#include "lib/types.h"
 #include "maths/MathUtil.h"
+#include "maths/Matrix3D.h"
+#include "maths/Vector3D.h"
+#include "maths/Vector4D.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
 #include "ps/Profile.h"
 #include "renderer/DebugRenderer.h"
 #include "renderer/Renderer.h"
 #include "renderer/Scene.h"
+#include "renderer/backend/Format.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
+#include "renderer/backend/PipelineState.h"
 
-#include <cfloat>
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <limits>
 
 extern int g_xres, g_yres;
 
@@ -180,10 +200,13 @@ static void ComputeScreenBounds(Occluder& occluder, const CBoundingBoxAligned& b
 			for (size_t iz = 0; iz <= 1; ++iz)
 			{
 				CVector4D svec = proj.Transform(CVector4D(bounds[ix].X, bounds[iy].Y, bounds[iz].Z, 1.0f));
-				x0 = std::min(x0,  static_cast<u16>(g_HalfMaxCoord + static_cast<u16>(g_HalfMaxCoord * svec.X / svec.W)));
-				y0 = std::min(y0,  static_cast<u16>(g_HalfMaxCoord + static_cast<u16>(g_HalfMaxCoord * svec.Y / svec.W)));
-				x1 = std::max(x1,  static_cast<u16>(g_HalfMaxCoord + static_cast<u16>(g_HalfMaxCoord * svec.X / svec.W)));
-				y1 = std::max(y1,  static_cast<u16>(g_HalfMaxCoord + static_cast<u16>(g_HalfMaxCoord * svec.Y / svec.W)));
+				// Avoid overflows
+				u16 svx = static_cast<u16>(Clamp(g_HalfMaxCoord + g_HalfMaxCoord * (svec.X / svec.W), 0.f, static_cast<float>(g_MaxCoord - 1)));
+				u16 svy = static_cast<u16>(Clamp(g_HalfMaxCoord + g_HalfMaxCoord * (svec.Y / svec.W), 0.f, static_cast<float>(g_MaxCoord - 1)));
+				x0 = std::min(x0, svx);
+				y0 = std::min(y0, svy);
+				x1 = std::max(x1, svx);
+				y1 = std::max(y1, svy);
 				z0 = std::min(z0, svec.Z / svec.W);
 			}
 		}
@@ -201,10 +224,8 @@ static void ComputeScreenBounds(Occluder& occluder, const CBoundingBoxAligned& b
 static void ComputeScreenPos(Caster& caster, const CVector3D& pos, CMatrix3D& proj)
 {
 	CVector4D svec = proj.Transform(CVector4D(pos.X, pos.Y, pos.Z, 1.0f));
-	u16 x = g_HalfMaxCoord + static_cast<int>(g_HalfMaxCoord * svec.X / svec.W);
-	u16 y = g_HalfMaxCoord + static_cast<int>(g_HalfMaxCoord * svec.Y / svec.W);
-	caster.x = Clamp(x, std::numeric_limits<u16>::min(), static_cast<u16>(g_MaxCoord - 1));
-	caster.y = Clamp(y, std::numeric_limits<u16>::min(), static_cast<u16>(g_MaxCoord - 1));
+	caster.x = static_cast<u16>(Clamp(g_HalfMaxCoord + g_HalfMaxCoord * (svec.X / svec.W), 0.f, static_cast<float>(g_MaxCoord - 1)));
+	caster.y = static_cast<u16>(Clamp(g_HalfMaxCoord + g_HalfMaxCoord * (svec.Y / svec.W), 0.f, static_cast<float>(g_MaxCoord - 1)));
 	caster.z = svec.Z / svec.W;
 }
 
@@ -443,17 +464,22 @@ void SilhouetteRenderer::RenderSubmitCasters(SceneCollector& collector)
 		collector.SubmitNonRecursive(m_VisibleModelCasters[i]);
 }
 
-void SilhouetteRenderer::RenderDebugOverlays(const CCamera& UNUSED(camera))
+void SilhouetteRenderer::RenderDebugBounds(Renderer::Backend::IDeviceCommandContext*)
 {
-	if (m_DebugBounds.empty() && m_DebugRects.empty())
+	if (m_DebugBounds.empty())
 		return;
 
-	glDepthMask(0);
-	glDisable(GL_CULL_FACE);
-
 	for (size_t i = 0; i < m_DebugBounds.size(); ++i)
-		g_Renderer.GetDebugRenderer().DrawBoundingBoxOutline(m_DebugBounds[i].bounds, m_DebugBounds[i].color);
+		g_Renderer.GetDebugRenderer().DrawBoundingBox(m_DebugBounds[i].bounds, m_DebugBounds[i].color, true);
+}
 
+void SilhouetteRenderer::RenderDebugOverlays(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
+{
+	if (m_DebugRects.empty())
+		return;
+
+	// TODO: use CCanvas2D for drawing rects.
 	CMatrix3D m;
 	m.SetIdentity();
 	m.Scale(1.0f, -1.f, 1.0f);
@@ -463,32 +489,56 @@ void SilhouetteRenderer::RenderDebugOverlays(const CCamera& UNUSED(camera))
 	proj.SetOrtho(0.f, g_MaxCoord, 0.f, g_MaxCoord, -1.f, 1000.f);
 	m = proj * m;
 
-
-	CShaderTechniquePtr shaderTech = g_Renderer.GetShaderManager().LoadEffect(str_solid);
-	shaderTech->BeginPass();
-
-	CShaderProgramPtr shader = shaderTech->GetShader();
-	shader->Uniform(str_transform, proj);
-
-	for (size_t i = 0; i < m_DebugRects.size(); ++i)
+	if (!m_ShaderTech)
 	{
-		const DebugRect& r = m_DebugRects[i];
-		shader->Uniform(str_color, r.color);
-		u16 verts[] = {
+		m_ShaderTech = g_Renderer.GetShaderManager().LoadEffect(
+			str_solid, {},
+			[](Renderer::Backend::SGraphicsPipelineStateDesc& pipelineStateDesc)
+			{
+				pipelineStateDesc.rasterizationState.polygonMode = Renderer::Backend::PolygonMode::LINE;
+				pipelineStateDesc.rasterizationState.cullMode = Renderer::Backend::CullMode::NONE;
+			});
+
+		const std::array<Renderer::Backend::SVertexAttributeFormat, 1> attributes{{
+			{Renderer::Backend::VertexAttributeStream::POSITION,
+				Renderer::Backend::Format::R32G32_SFLOAT, 0, sizeof(float) * 2,
+				Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+		}};
+		m_VertexInputLayout = g_Renderer.GetVertexInputLayout(attributes);
+	}
+
+	deviceCommandContext->BeginPass();
+	deviceCommandContext->SetGraphicsPipelineState(
+		m_ShaderTech->GetGraphicsPipelineState());
+
+	Renderer::Backend::IShaderProgram* shader = m_ShaderTech->GetShader();
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_transform), proj.AsFloatArray());
+
+	const int32_t colorBindingSlot = shader->GetBindingSlot(str_color);
+	for (const DebugRect& r : m_DebugRects)
+	{
+		deviceCommandContext->SetUniform(
+			colorBindingSlot, r.color.AsFloatArray());
+		const float vertices[] =
+		{
 			r.x0, r.y0,
 			r.x1, r.y0,
 			r.x1, r.y1,
-			r.x0, r.y1,
 			r.x0, r.y0,
+			r.x1, r.y1,
+			r.x0, r.y1,
 		};
-		shader->VertexPointer(2, GL_SHORT, 0, verts);
-		glDrawArrays(GL_LINE_STRIP, 0, 5);
+
+		deviceCommandContext->SetVertexInputLayout(m_VertexInputLayout);
+
+		deviceCommandContext->SetVertexBufferData(
+			0, vertices, std::size(vertices) * sizeof(vertices[0]));
+
+		deviceCommandContext->Draw(0, 6);
 	}
 
-	shaderTech->EndPass();
-
-	glEnable(GL_CULL_FACE);
-	glDepthMask(1);
+	deviceCommandContext->EndPass();
 }
 
 void SilhouetteRenderer::EndFrame()

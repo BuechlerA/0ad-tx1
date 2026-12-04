@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,15 +20,24 @@
 #include "CChart.h"
 
 #include "graphics/Canvas2D.h"
-#include "gui/GUIMatrix.h"
+#include "gui/CGUIText.h"
+#include "gui/SGUIMessage.h"
 #include "gui/SettingTypes/CGUIList.h"
 #include "gui/SettingTypes/CGUISeries.h"
 #include "gui/SettingTypes/CGUIString.h"
+#include "lib/utf8.h"
+#include "maths/Rect.h"
+#include "maths/Size2D.h"
 #include "ps/CLogger.h"
-#include "ps/CStrInternStatic.h"
 #include "ps/Profile.h"
 
 #include <cmath>
+#include <cwchar>
+#include <limits>
+#include <optional>
+#include <string>
+
+class CGUI;
 
 CChart::CChart(CGUI& pGUI)
 	: IGUIObject(pGUI),
@@ -41,10 +50,6 @@ CChart::CChart(CGUI& pGUI)
 	  m_FormatY(this, "format_y"),
 	  m_SeriesColor(this, "series_color"),
 	  m_SeriesSetting(this, "series")
-{
-}
-
-CChart::~CChart()
 {
 }
 
@@ -81,6 +86,10 @@ void CChart::Draw(CCanvas2D& canvas)
 	if (m_Series.empty())
 		return;
 
+	std::optional<CCanvas2D::ScopedScissor> scissor;
+	if (m_VisibleArea)
+		scissor.emplace(canvas, m_VisibleArea);
+
 	CRect rect = GetChartRect();
 	const float width = rect.GetWidth();
 	const float height = rect.GetHeight();
@@ -91,7 +100,7 @@ void CChart::Draw(CCanvas2D& canvas)
 	{
 		if (data.m_Points.empty())
 			continue;
-		
+
 		linePoints.clear();
 		for (const CVector2D& point : data.m_Points)
 		{
@@ -103,19 +112,19 @@ void CChart::Draw(CCanvas2D& canvas)
 			}
 			else
 			{
-				canvas.DrawLine(linePoints, 1.1f, data.m_Color);
+				canvas.DrawLine(linePoints, 2.0f, data.m_Color);
 				linePoints.clear();
 			}
 		}
 		if (!linePoints.empty())
-			canvas.DrawLine(linePoints, 1.1f, data.m_Color);
+			canvas.DrawLine(linePoints, 2.0f, data.m_Color);
 	}
 
 	if (m_AxisWidth > 0)
 		DrawAxes(canvas);
 
 	for (size_t i = 0; i < m_TextPositions.size(); ++i)
-		DrawText(canvas, i, CGUIColor(1.f, 1.f, 1.f, 1.f), m_TextPositions[i]);
+		DrawText(canvas, i, CGUIColor(1.f, 1.f, 1.f, 1.f), m_TextPositions[i], m_VisibleArea);
 }
 
 CRect CChart::GetChartRect() const

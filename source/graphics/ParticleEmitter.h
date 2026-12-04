@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,10 +20,23 @@
 
 #include "graphics/ModelAbstract.h"
 #include "graphics/ParticleEmitterType.h"
+#include "graphics/SColor.h"
+#include "lib/posix/posix_types.h"
+#include "maths/BoundingBoxAligned.h"
 #include "maths/Quaternion.h"
+#include "maths/Vector3D.h"
 #include "renderer/VertexArray.h"
 
+#include <cstddef>
 #include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+class CParticleEmitter;
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class IShaderProgram; }
+namespace Renderer::Backend { class IVertexInputLayout; }
 
 /**
  * Simulation state for a single particle.
@@ -118,14 +131,23 @@ public:
 	void PrepareForRendering();
 
 	/**
+	 * Upload the vertex data to the backend.
+	 */
+	void UploadData(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
+
+	/**
 	 * Bind rendering state (textures and blend modes).
 	 */
-	void Bind(const CShaderProgramPtr& shader);
+	void Bind(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IShaderProgram* shader);
 
 	/**
 	 * Draw the vertex array.
 	 */
-	void RenderArray(const CShaderProgramPtr& shader);
+	void RenderArray(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
 	 * Stop this emitter emitting new particles, and pass responsibility for rendering
@@ -166,6 +188,8 @@ private:
 	VertexArray::Attribute m_AttributeUV;
 	VertexArray::Attribute m_AttributeColor;
 
+	Renderer::Backend::IVertexInputLayout* m_VertexInputLayout = nullptr;
+
 	int m_LastFrameNumber;
 };
 
@@ -176,31 +200,26 @@ class CModelParticleEmitter : public CModelAbstract
 {
 public:
 	CModelParticleEmitter(const CParticleEmitterTypePtr& type);
-	~CModelParticleEmitter();
+	~CModelParticleEmitter() override;
 
 	/// Dynamic cast
-	virtual CModelParticleEmitter* ToCModelParticleEmitter()
+	CModelParticleEmitter* ToCModelParticleEmitter() override
 	{
 		return this;
 	}
 
-	virtual CModelAbstract* Clone() const;
+	std::unique_ptr<CModelAbstract> Clone() const override;
 
-	virtual void SetDirtyRec(int dirtyflags)
-	{
-		SetDirty(dirtyflags);
-	}
-
-	virtual void SetTerrainDirty(ssize_t UNUSED(i0), ssize_t UNUSED(j0), ssize_t UNUSED(i1), ssize_t UNUSED(j1))
+	void SetTerrainDirty(ssize_t /*i0*/, ssize_t /*j0*/, ssize_t /*i1*/, ssize_t /*j1*/) override
 	{
 	}
 
-	virtual void SetEntityVariable(const std::string& name, float value);
+	void SetEntityVariable(const std::string& name, float value) override;
 
-	virtual void CalcBounds();
-	virtual void ValidatePosition();
-	virtual void InvalidatePosition();
-	virtual void SetTransform(const CMatrix3D& transform);
+	void CalcBounds() override;
+	void ValidatePosition() override;
+	void InvalidatePosition() override;
+	void SetTransform(const CMatrix3D& transform) override;
 
 	CParticleEmitterTypePtr m_Type;
 	CParticleEmitterPtr m_Emitter;

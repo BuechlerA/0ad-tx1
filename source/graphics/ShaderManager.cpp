@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,36 +19,46 @@
 
 #include "ShaderManager.h"
 
+#include "graphics/Color.h"
 #include "graphics/PreprocessorWrapper.h"
+#include "graphics/ShaderProgram.h"
 #include "graphics/ShaderTechnique.h"
-#include "lib/config2.h"
+#include "lib/debug.h"
 #include "lib/hash.h"
 #include "lib/timer.h"
 #include "lib/utf8.h"
+#include "ps/algorithm.h"
 #include "ps/CLogger.h"
+#include "ps/containers/StaticVector.h"
 #include "ps/CStrIntern.h"
+#include "ps/CStrInternStatic.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
-#include "ps/Profile.h"
+#include "ps/Profiler2.h"
+#include "ps/XMB/XMBData.h"
+#include "ps/XMB/XMBStorage.h"
 #include "ps/XML/Xeromyces.h"
-#include "ps/XML/XMLWriter.h"
-#include "renderer/Renderer.h"
-#include "renderer/RenderingOptions.h"
+#include "renderer/backend/Backend.h"
+#include "renderer/backend/CompareOp.h"
+#include "renderer/backend/IDevice.h"
+#include "renderer/backend/PipelineState.h"
+
+#include <optional>
+#include <utility>
+#include <vector>
 
 #define USE_SHADER_XML_VALIDATION 1
 
-#if USE_SHADER_XML_VALIDATION
-# include "ps/XML/RelaxNG.h"
-#endif
-
 TIMER_ADD_CLIENT(tc_ShaderValidation);
 
-CShaderManager::CShaderManager()
+CShaderManager::CShaderManager(Renderer::Backend::IDevice* device)
+	: m_Device(device)
 {
 #if USE_SHADER_XML_VALIDATION
 	{
 		TIMER_ACCRUE(tc_ShaderValidation);
 
-		if (!CXeromyces::AddValidator(g_VFS, "shader", "shaders/program.rng"))
+		if (!g_Xeromyces.AddValidator(g_VFS, "shader", "shaders/program.rng"))
 			LOGERROR("CShaderManager: failed to load grammar shaders/program.rng");
 	}
 #endif
@@ -62,310 +72,59 @@ CShaderManager::~CShaderManager()
 	UnregisterFileReloadFunc(ReloadChangedFileCB, this);
 }
 
-CShaderProgramPtr CShaderManager::LoadProgram(const char* name, const CShaderDefines& defines)
+CShaderProgramPtr CShaderManager::LoadProgram(const CStr& name, const CShaderDefines& defines)
 {
 	CacheKey key = { name, defines };
 	std::map<CacheKey, CShaderProgramPtr>::iterator it = m_ProgramCache.find(key);
 	if (it != m_ProgramCache.end())
 		return it->second;
 
-	CShaderProgramPtr program;
-	if (!NewProgram(name, defines, program))
+	CShaderProgramPtr program = CShaderProgram::Create(m_Device, name, defines);
+	if (program)
+	{
+		for (const VfsPath& path : program->GetFileDependencies())
+			AddProgramFileDependency(program, path);
+	}
+	else
 	{
 		LOGERROR("Failed to load shader '%s'", name);
-		program = CShaderProgramPtr();
 	}
 
 	m_ProgramCache[key] = program;
 	return program;
 }
 
-static GLenum ParseAttribSemantics(const CStr& str)
-{
-	// Map known semantics onto the attribute locations documented by NVIDIA
-	if (str == "gl_Vertex") return 0;
-	if (str == "gl_Normal") return 2;
-	if (str == "gl_Color") return 3;
-	if (str == "gl_SecondaryColor") return 4;
-	if (str == "gl_FogCoord") return 5;
-	if (str == "gl_MultiTexCoord0") return 8;
-	if (str == "gl_MultiTexCoord1") return 9;
-	if (str == "gl_MultiTexCoord2") return 10;
-	if (str == "gl_MultiTexCoord3") return 11;
-	if (str == "gl_MultiTexCoord4") return 12;
-	if (str == "gl_MultiTexCoord5") return 13;
-	if (str == "gl_MultiTexCoord6") return 14;
-	if (str == "gl_MultiTexCoord7") return 15;
-
-	// Define some arbitrary names for user-defined attribute locations
-	// that won't conflict with any standard semantics
-	if (str == "CustomAttribute0") return 1;
-	if (str == "CustomAttribute1") return 6;
-	if (str == "CustomAttribute2") return 7;
-
-	debug_warn("Invalid attribute semantics");
-	return 0;
-}
-
-bool CShaderManager::NewProgram(const char* name, const CShaderDefines& baseDefines, CShaderProgramPtr& program)
-{
-	PROFILE2("loading shader");
-	PROFILE2_ATTR("name: %s", name);
-
-	VfsPath xmlFilename = L"shaders/" + wstring_from_utf8(name) + L".xml";
-
-	CXeromyces XeroFile;
-	PSRETURN ret = XeroFile.Load(g_VFS, xmlFilename);
-	if (ret != PSRETURN_OK)
-		return false;
-
-#if USE_SHADER_XML_VALIDATION
-	{
-		TIMER_ACCRUE(tc_ShaderValidation);
-
-		// Serialize the XMB data and pass it to the validator
-		XMLWriter_File shaderFile;
-		shaderFile.SetPrettyPrint(false);
-		shaderFile.XMB(XeroFile);
-		bool ok = CXeromyces::ValidateEncoded("shader", name, shaderFile.GetOutput());
-		if (!ok)
-			return false;
-	}
-#endif
-
-	// Define all the elements and attributes used in the XML file
-#define EL(x) int el_##x = XeroFile.GetElementID(#x)
-#define AT(x) int at_##x = XeroFile.GetAttributeID(#x)
-	EL(attrib);
-	EL(define);
-	EL(fragment);
-	EL(stream);
-	EL(uniform);
-	EL(vertex);
-	AT(file);
-	AT(if);
-	AT(loc);
-	AT(name);
-	AT(semantics);
-	AT(type);
-	AT(value);
-#undef AT
-#undef EL
-
-	CPreprocessorWrapper preprocessor;
-	preprocessor.AddDefines(baseDefines);
-
-	XMBElement Root = XeroFile.GetRoot();
-
-	const bool isGLSL = (Root.GetAttributes().GetNamedItem(at_type) == "glsl");
-	if (!isGLSL && g_RenderingOptions.GetPreferGLSL())
-		LOGWARNING("CShaderManager::NewProgram: '%s': trying to load a non-GLSL program with enabled GLSL", name);
-
-	VfsPath vertexFile;
-	VfsPath fragmentFile;
-	CShaderDefines defines = baseDefines;
-	std::map<CStrIntern, int> vertexUniforms;
-	std::map<CStrIntern, CShaderProgram::frag_index_pair_t> fragmentUniforms;
-	std::map<CStrIntern, int> vertexAttribs;
-	int streamFlags = 0;
-
-	XERO_ITER_EL(Root, Child)
-	{
-		if (Child.GetNodeName() == el_define)
-		{
-			defines.Add(CStrIntern(Child.GetAttributes().GetNamedItem(at_name)), CStrIntern(Child.GetAttributes().GetNamedItem(at_value)));
-		}
-		else if (Child.GetNodeName() == el_vertex)
-		{
-			vertexFile = L"shaders/" + Child.GetAttributes().GetNamedItem(at_file).FromUTF8();
-
-			XERO_ITER_EL(Child, Param)
-			{
-				XMBAttributeList Attrs = Param.GetAttributes();
-
-				CStr cond = Attrs.GetNamedItem(at_if);
-				if (!cond.empty() && !preprocessor.TestConditional(cond))
-					continue;
-
-				if (Param.GetNodeName() == el_uniform)
-				{
-					vertexUniforms[CStrIntern(Attrs.GetNamedItem(at_name))] = Attrs.GetNamedItem(at_loc).ToInt();
-				}
-				else if (Param.GetNodeName() == el_stream)
-				{
-					CStr StreamName = Attrs.GetNamedItem(at_name);
-					if (StreamName == "pos")
-						streamFlags |= STREAM_POS;
-					else if (StreamName == "normal")
-						streamFlags |= STREAM_NORMAL;
-					else if (StreamName == "color")
-						streamFlags |= STREAM_COLOR;
-					else if (StreamName == "uv0")
-						streamFlags |= STREAM_UV0;
-					else if (StreamName == "uv1")
-						streamFlags |= STREAM_UV1;
-					else if (StreamName == "uv2")
-						streamFlags |= STREAM_UV2;
-					else if (StreamName == "uv3")
-						streamFlags |= STREAM_UV3;
-				}
-				else if (Param.GetNodeName() == el_attrib)
-				{
-					int attribLoc = ParseAttribSemantics(Attrs.GetNamedItem(at_semantics));
-					vertexAttribs[CStrIntern(Attrs.GetNamedItem(at_name))] = attribLoc;
-				}
-			}
-		}
-		else if (Child.GetNodeName() == el_fragment)
-		{
-			fragmentFile = L"shaders/" + Child.GetAttributes().GetNamedItem(at_file).FromUTF8();
-
-			XERO_ITER_EL(Child, Param)
-			{
-				XMBAttributeList Attrs = Param.GetAttributes();
-
-				CStr cond = Attrs.GetNamedItem(at_if);
-				if (!cond.empty() && !preprocessor.TestConditional(cond))
-					continue;
-
-				if (Param.GetNodeName() == el_uniform)
-				{
-					// A somewhat incomplete listing, missing "shadow" and "rect" versions
-					// which are interpreted as 2D (NB: our shadowmaps may change
-					// type based on user config).
-					GLenum type = GL_TEXTURE_2D;
-					CStr t = Attrs.GetNamedItem(at_type);
-					if (t == "sampler1D")
-#if CONFIG2_GLES
-						debug_warn(L"sampler1D not implemented on GLES");
-#else
-						type = GL_TEXTURE_1D;
-#endif
-					else if (t == "sampler2D")
-						type = GL_TEXTURE_2D;
-					else if (t == "sampler3D")
-#if CONFIG2_GLES
-						debug_warn(L"sampler3D not implemented on GLES");
-#else
-						type = GL_TEXTURE_3D;
-#endif
-					else if (t == "samplerCube")
-						type = GL_TEXTURE_CUBE_MAP;
-
-					fragmentUniforms[CStrIntern(Attrs.GetNamedItem(at_name))] =
-						std::make_pair(Attrs.GetNamedItem(at_loc).ToInt(), type);
-				}
-			}
-		}
-	}
-
-	if (isGLSL)
-		program = CShaderProgramPtr(CShaderProgram::ConstructGLSL(vertexFile, fragmentFile, defines, vertexAttribs, streamFlags));
-	else
-		program = CShaderProgramPtr(CShaderProgram::ConstructARB(vertexFile, fragmentFile, defines, vertexUniforms, fragmentUniforms, streamFlags));
-
-	program->Reload();
-
-//	m_HotloadFiles[xmlFilename].insert(program); // TODO: should reload somehow when the XML changes
-	for (const VfsPath& path : program->GetFileDependencies())
-		AddProgramFileDependency(program, path);
-
-	return true;
-}
-
-static GLenum ParseComparisonFunc(const CStr& str)
-{
-	if (str == "never")
-		return GL_NEVER;
-	if (str == "always")
-		return GL_ALWAYS;
-	if (str == "less")
-		return GL_LESS;
-	if (str == "lequal")
-		return GL_LEQUAL;
-	if (str == "equal")
-		return GL_EQUAL;
-	if (str == "gequal")
-		return GL_GEQUAL;
-	if (str == "greater")
-		return GL_GREATER;
-	if (str == "notequal")
-		return GL_NOTEQUAL;
-	debug_warn("Invalid comparison func");
-	return GL_ALWAYS;
-}
-
-static GLenum ParseBlendFunc(const CStr& str)
-{
-	if (str == "zero")
-		return GL_ZERO;
-	if (str == "one")
-		return GL_ONE;
-	if (str == "src_color")
-		return GL_SRC_COLOR;
-	if (str == "one_minus_src_color")
-		return GL_ONE_MINUS_SRC_COLOR;
-	if (str == "dst_color")
-		return GL_DST_COLOR;
-	if (str == "one_minus_dst_color")
-		return GL_ONE_MINUS_DST_COLOR;
-	if (str == "src_alpha")
-		return GL_SRC_ALPHA;
-	if (str == "one_minus_src_alpha")
-		return GL_ONE_MINUS_SRC_ALPHA;
-	if (str == "dst_alpha")
-		return GL_DST_ALPHA;
-	if (str == "one_minus_dst_alpha")
-		return GL_ONE_MINUS_DST_ALPHA;
-	if (str == "constant_color")
-		return GL_CONSTANT_COLOR;
-	if (str == "one_minus_constant_color")
-		return GL_ONE_MINUS_CONSTANT_COLOR;
-	if (str == "constant_alpha")
-		return GL_CONSTANT_ALPHA;
-	if (str == "one_minus_constant_alpha")
-		return GL_ONE_MINUS_CONSTANT_ALPHA;
-	if (str == "src_alpha_saturate")
-		return GL_SRC_ALPHA_SATURATE;
-	debug_warn("Invalid blend func");
-	return GL_ZERO;
-}
-
 size_t CShaderManager::EffectCacheKeyHash::operator()(const EffectCacheKey& key) const
 {
 	size_t hash = 0;
 	hash_combine(hash, key.name.GetHash());
-	hash_combine(hash, key.defines1.GetHash());
-	hash_combine(hash, key.defines2.GetHash());
+	hash_combine(hash, key.defines.GetHash());
 	return hash;
 }
 
 bool CShaderManager::EffectCacheKey::operator==(const EffectCacheKey& b) const
 {
-	return (name == b.name && defines1 == b.defines1 && defines2 == b.defines2);
+	return name == b.name && defines == b.defines;
 }
 
 CShaderTechniquePtr CShaderManager::LoadEffect(CStrIntern name)
 {
-	return LoadEffect(name, g_Renderer.GetSystemShaderDefines(), CShaderDefines());
+	return LoadEffect(name, CShaderDefines());
 }
 
-CShaderTechniquePtr CShaderManager::LoadEffect(CStrIntern name, const CShaderDefines& defines1, const CShaderDefines& defines2)
+CShaderTechniquePtr CShaderManager::LoadEffect(CStrIntern name, const CShaderDefines& defines)
 {
 	// Return the cached effect, if there is one
-	EffectCacheKey key = { name, defines1, defines2 };
+	EffectCacheKey key = { name, defines };
 	EffectCacheMap::iterator it = m_EffectCache.find(key);
 	if (it != m_EffectCache.end())
 		return it->second;
 
 	// First time we've seen this key, so construct a new effect:
-
-	// Merge the two sets of defines, so NewEffect doesn't have to care about the split
-	CShaderDefines defines(defines1);
-	defines.SetMany(defines2);
-
-	CShaderTechniquePtr tech(new CShaderTechnique());
-	if (!NewEffect(name.c_str(), defines, tech))
+	const VfsPath xmlFilename = L"shaders/effects/" + wstring_from_utf8(name.string()) + L".xml";
+	CShaderTechniquePtr tech = std::make_shared<CShaderTechnique>(
+		xmlFilename, defines, PipelineStateDescCallback{});
+	if (!LoadTechnique(tech))
 	{
 		LOGERROR("Failed to load effect '%s'", name.c_str());
 		tech = CShaderTechniquePtr();
@@ -375,121 +134,158 @@ CShaderTechniquePtr CShaderManager::LoadEffect(CStrIntern name, const CShaderDef
 	return tech;
 }
 
-bool CShaderManager::NewEffect(const char* name, const CShaderDefines& baseDefines, CShaderTechniquePtr& tech)
+CShaderTechniquePtr CShaderManager::LoadEffect(
+	CStrIntern name, const CShaderDefines& defines, const PipelineStateDescCallback& callback)
 {
-	PROFILE2("loading effect");
-	PROFILE2_ATTR("name: %s", name);
-
-	// Shortcut syntax for effects that just contain a single shader
-	if (strncmp(name, "shader:", 7) == 0)
+	// We don't cache techniques with callbacks.
+	const VfsPath xmlFilename = L"shaders/effects/" + wstring_from_utf8(name.string()) + L".xml";
+	CShaderTechniquePtr technique = std::make_shared<CShaderTechnique>(xmlFilename, defines, callback);
+	if (!LoadTechnique(technique))
 	{
-		CShaderProgramPtr program = LoadProgram(name+7, baseDefines);
-		if (!program)
-			return false;
-		CShaderPass pass;
-		pass.SetShader(program);
-		tech->AddPass(pass);
-		return true;
+		LOGERROR("Failed to load effect '%s'", name.c_str());
+		return {};
 	}
+	return technique;
+}
 
-	VfsPath xmlFilename = L"shaders/effects/" + wstring_from_utf8(name) + L".xml";
+bool CShaderManager::LoadTechnique(CShaderTechniquePtr& tech)
+{
+	PROFILE2("loading technique");
+	PROFILE2_ATTR("name: %s", tech->GetPath().string8().c_str());
+
+	AddTechniqueFileDependency(tech, tech->GetPath());
 
 	CXeromyces XeroFile;
-	PSRETURN ret = XeroFile.Load(g_VFS, xmlFilename);
+	PSRETURN ret = XeroFile.Load(g_VFS, tech->GetPath());
 	if (ret != PSRETURN_OK)
 		return false;
+
+	// By default we assume that we have techinques for every dummy shader.
+	if (m_Device->GetBackend() == Renderer::Backend::Backend::DUMMY)
+	{
+		CShaderProgramPtr shaderProgram = LoadProgram(str_dummy.string(), tech->GetShaderDefines());
+		std::vector<CShaderPass> techPasses;
+		Renderer::Backend::SGraphicsPipelineStateDesc passPipelineStateDesc =
+			Renderer::Backend::MakeDefaultGraphicsPipelineStateDesc();
+		passPipelineStateDesc.shaderProgram = shaderProgram->GetBackendShaderProgram();
+		techPasses.emplace_back(
+			m_Device->CreateGraphicsPipelineState(passPipelineStateDesc), shaderProgram);
+		tech->SetPasses(std::move(techPasses));
+		return true;
+	}
 
 	// Define all the elements and attributes used in the XML file
 #define EL(x) int el_##x = XeroFile.GetElementID(#x)
 #define AT(x) int at_##x = XeroFile.GetAttributeID(#x)
-	EL(alpha);
 	EL(blend);
+	EL(color);
+	EL(compute);
+	EL(cull);
 	EL(define);
 	EL(depth);
 	EL(pass);
+	EL(polygon);
 	EL(require);
 	EL(sort_by_distance);
+	EL(stencil);
+	AT(compare);
+	AT(constant);
 	AT(context);
+	AT(depth_fail);
 	AT(dst);
+	AT(fail);
+	AT(front_face);
 	AT(func);
-	AT(ref);
+	AT(mask);
+	AT(mask_read);
+	AT(mask_red);
+	AT(mask_green);
+	AT(mask_blue);
+	AT(mask_alpha);
+	AT(mode);
+	AT(name);
+	AT(op);
+	AT(pass);
+	AT(reference);
 	AT(shader);
 	AT(shaders);
 	AT(src);
-	AT(mask);
-	AT(name);
+	AT(test);
 	AT(value);
 #undef AT
 #undef EL
 
-	// Read some defines that influence how we pick techniques
-	bool hasARB = (baseDefines.GetInt("SYS_HAS_ARB") != 0);
-	bool hasGLSL = (baseDefines.GetInt("SYS_HAS_GLSL") != 0);
-	bool preferGLSL = (baseDefines.GetInt("SYS_PREFER_GLSL") != 0);
-
 	// Prepare the preprocessor for conditional tests
 	CPreprocessorWrapper preprocessor;
-	preprocessor.AddDefines(baseDefines);
+	preprocessor.AddDefines(tech->GetShaderDefines());
 
-	XMBElement Root = XeroFile.GetRoot();
+	XMBElement root = XeroFile.GetRoot();
 
-	// Find all the techniques that we can use, and their preference
+	PS::StaticVector<std::string_view, 3> supportedShaders;
+	if (m_Device->GetBackend() == Renderer::Backend::Backend::GL_ARB && m_Device->GetCapabilities().ARBShaders)
+		supportedShaders.emplace_back("arb");
+	if (m_Device->GetBackend() == Renderer::Backend::Backend::GL)
+		supportedShaders.emplace_back("glsl");
+	if (m_Device->GetBackend() == Renderer::Backend::Backend::VULKAN)
+		supportedShaders.emplace_back("spirv");
 
-	std::vector<std::pair<XMBElement, int> > usableTechs;
-
-	XERO_ITER_EL(Root, Technique)
+	// Find a first suitable technique that we can use.
+	std::optional<XMBElement> usableTech;
+	std::optional<std::string_view> usableShader;
+	XERO_ITER_EL(root, technique)
 	{
-		int preference = 0;
-		bool isUsable = true;
-		XERO_ITER_EL(Technique, Child)
+		bool isUsable{true};
+		usableShader.reset();
+		XERO_ITER_EL(technique, child)
 		{
-			XMBAttributeList Attrs = Child.GetAttributes();
+			XMBAttributeList attrs = child.GetAttributes();
 
-			if (Child.GetNodeName() == el_require)
+			// TODO: require should be an attribute of the tech and not its child.
+			if (child.GetNodeName() == el_require)
 			{
-				if (Attrs.GetNamedItem(at_shaders) == "arb")
+				if (!attrs.GetNamedItem(at_shaders).empty())
 				{
-					if (!hasARB)
-						isUsable = false;
+					auto it = std::find(supportedShaders.begin(), supportedShaders.end(), std::string_view{attrs.GetNamedItem(at_shaders)});
+					if (it != supportedShaders.end())
+						usableShader.emplace(*it);
 				}
-				else if (Attrs.GetNamedItem(at_shaders) == "glsl")
+				else if (!attrs.GetNamedItem(at_context).empty())
 				{
-					if (!hasGLSL)
-						isUsable = false;
-
-					if (preferGLSL)
-						preference += 100;
-					else
-						preference -= 100;
-				}
-				else if (!Attrs.GetNamedItem(at_context).empty())
-				{
-					CStr cond = Attrs.GetNamedItem(at_context);
+					CStr cond = attrs.GetNamedItem(at_context);
 					if (!preprocessor.TestConditional(cond))
 						isUsable = false;
 				}
 			}
 		}
 
-		if (isUsable)
-			usableTechs.emplace_back(Technique, preference);
+		if (isUsable && usableShader)
+		{
+			usableTech.emplace(technique);
+			break;
+		}
 	}
 
-	if (usableTechs.empty())
+	if (!usableTech.has_value())
 	{
 		debug_warn(L"Can't find a usable technique");
 		return false;
 	}
 
-	// Sort by preference, tie-break on order of specification
-	std::stable_sort(usableTechs.begin(), usableTechs.end(),
-		[](const std::pair<XMBElement, int>& a, const std::pair<XMBElement, int>& b) {
-			return b.second < a.second;
-		});
+	tech->SetSortByDistance(false);
 
-	CShaderDefines techDefines = baseDefines;
+	const auto loadShaderProgramForTech = [&](const CStr& name, const CShaderDefines& defines)
+	{
+		CShaderProgramPtr shaderProgram = LoadProgram(CStr{usableShader.value()} + "/" + name.c_str(), defines);
+		if (shaderProgram)
+		{
+			for (const VfsPath& shaderProgramPath : shaderProgram->GetFileDependencies())
+				AddTechniqueFileDependency(tech, shaderProgramPath);
+		}
+		return shaderProgram;
+	};
 
-	XERO_ITER_EL(usableTechs[0].first, Child)
+	CShaderDefines techDefines = tech->GetShaderDefines();
+	XERO_ITER_EL((*usableTech), Child)
 	{
 		if (Child.GetNodeName() == el_define)
 		{
@@ -499,11 +295,20 @@ bool CShaderManager::NewEffect(const char* name, const CShaderDefines& baseDefin
 		{
 			tech->SetSortByDistance(true);
 		}
-		else if (Child.GetNodeName() == el_pass)
+	}
+	// We don't want to have a shader context depending on the order of define and
+	// pass tags.
+	// TODO: we might want to implement that in a proper way via splitting passes
+	// and tags in different groups in XML.
+	std::vector<CShaderPass> techPasses;
+	XERO_ITER_EL((*usableTech), Child)
+	{
+		if (Child.GetNodeName() == el_pass)
 		{
 			CShaderDefines passDefines = techDefines;
 
-			CShaderPass pass;
+			Renderer::Backend::SGraphicsPipelineStateDesc passPipelineStateDesc =
+				Renderer::Backend::MakeDefaultGraphicsPipelineStateDesc();
 
 			XERO_ITER_EL(Child, Element)
 			{
@@ -511,39 +316,166 @@ bool CShaderManager::NewEffect(const char* name, const CShaderDefines& baseDefin
 				{
 					passDefines.Add(CStrIntern(Element.GetAttributes().GetNamedItem(at_name)), CStrIntern(Element.GetAttributes().GetNamedItem(at_value)));
 				}
-				else if (Element.GetNodeName() == el_alpha)
-				{
-					GLenum func = ParseComparisonFunc(Element.GetAttributes().GetNamedItem(at_func));
-					float ref = Element.GetAttributes().GetNamedItem(at_ref).ToFloat();
-					pass.AlphaFunc(func, ref);
-				}
 				else if (Element.GetNodeName() == el_blend)
 				{
-					GLenum src = ParseBlendFunc(Element.GetAttributes().GetNamedItem(at_src));
-					GLenum dst = ParseBlendFunc(Element.GetAttributes().GetNamedItem(at_dst));
-					pass.BlendFunc(src, dst);
+					passPipelineStateDesc.blendState.enabled = true;
+					passPipelineStateDesc.blendState.srcColorBlendFactor = passPipelineStateDesc.blendState.srcAlphaBlendFactor =
+						Renderer::Backend::ParseBlendFactor(Element.GetAttributes().GetNamedItem(at_src));
+					passPipelineStateDesc.blendState.dstColorBlendFactor = passPipelineStateDesc.blendState.dstAlphaBlendFactor =
+						Renderer::Backend::ParseBlendFactor(Element.GetAttributes().GetNamedItem(at_dst));
+					if (!Element.GetAttributes().GetNamedItem(at_op).empty())
+					{
+						passPipelineStateDesc.blendState.colorBlendOp = passPipelineStateDesc.blendState.alphaBlendOp =
+							Renderer::Backend::ParseBlendOp(Element.GetAttributes().GetNamedItem(at_op));
+					}
+					if (!Element.GetAttributes().GetNamedItem(at_constant).empty())
+					{
+						if (!passPipelineStateDesc.blendState.constant.ParseString(
+								Element.GetAttributes().GetNamedItem(at_constant)))
+						{
+							LOGERROR("Failed to parse blend constant: %s",
+								Element.GetAttributes().GetNamedItem(at_constant).c_str());
+						}
+					}
+				}
+				else if (Element.GetNodeName() == el_color)
+				{
+					passPipelineStateDesc.blendState.colorWriteMask = 0;
+				#define MASK_CHANNEL(ATTRIBUTE, VALUE) \
+					if (Element.GetAttributes().GetNamedItem(ATTRIBUTE) == "TRUE") \
+						passPipelineStateDesc.blendState.colorWriteMask |= Renderer::Backend::ColorWriteMask::VALUE
+
+					MASK_CHANNEL(at_mask_red, RED);
+					MASK_CHANNEL(at_mask_green, GREEN);
+					MASK_CHANNEL(at_mask_blue, BLUE);
+					MASK_CHANNEL(at_mask_alpha, ALPHA);
+				#undef MASK_CHANNEL
+				}
+				else if (Element.GetNodeName() == el_cull)
+				{
+					if (!Element.GetAttributes().GetNamedItem(at_mode).empty())
+					{
+						passPipelineStateDesc.rasterizationState.cullMode =
+							Renderer::Backend::ParseCullMode(Element.GetAttributes().GetNamedItem(at_mode));
+					}
+					if (!Element.GetAttributes().GetNamedItem(at_front_face).empty())
+					{
+						passPipelineStateDesc.rasterizationState.frontFace =
+							Renderer::Backend::ParseFrontFace(Element.GetAttributes().GetNamedItem(at_front_face));
+					}
 				}
 				else if (Element.GetNodeName() == el_depth)
 				{
+					if (!Element.GetAttributes().GetNamedItem(at_test).empty())
+					{
+						passPipelineStateDesc.depthStencilState.depthTestEnabled =
+							Element.GetAttributes().GetNamedItem(at_test) == "TRUE";
+					}
+
 					if (!Element.GetAttributes().GetNamedItem(at_func).empty())
-						pass.DepthFunc(ParseComparisonFunc(Element.GetAttributes().GetNamedItem(at_func)));
+					{
+						passPipelineStateDesc.depthStencilState.depthCompareOp =
+							Renderer::Backend::ParseCompareOp(Element.GetAttributes().GetNamedItem(at_func));
+					}
 
 					if (!Element.GetAttributes().GetNamedItem(at_mask).empty())
-						pass.DepthMask(Element.GetAttributes().GetNamedItem(at_mask) == "true" ? 1 : 0);
+					{
+						passPipelineStateDesc.depthStencilState.depthWriteEnabled =
+							Element.GetAttributes().GetNamedItem(at_mask) == "true";
+					}
+				}
+				else if (Element.GetNodeName() == el_polygon)
+				{
+					if (!Element.GetAttributes().GetNamedItem(at_mode).empty())
+					{
+						passPipelineStateDesc.rasterizationState.polygonMode =
+							Renderer::Backend::ParsePolygonMode(Element.GetAttributes().GetNamedItem(at_mode));
+					}
+				}
+				else if (Element.GetNodeName() == el_stencil)
+				{
+					if (!Element.GetAttributes().GetNamedItem(at_test).empty())
+					{
+						passPipelineStateDesc.depthStencilState.stencilTestEnabled =
+							Element.GetAttributes().GetNamedItem(at_test) == "TRUE";
+					}
+
+					if (!Element.GetAttributes().GetNamedItem(at_reference).empty())
+					{
+						passPipelineStateDesc.depthStencilState.stencilReference =
+							Element.GetAttributes().GetNamedItem(at_reference).ToULong();
+					}
+					if (!Element.GetAttributes().GetNamedItem(at_mask_read).empty())
+					{
+						passPipelineStateDesc.depthStencilState.stencilReadMask =
+							Element.GetAttributes().GetNamedItem(at_mask_read).ToULong();
+					}
+					if (!Element.GetAttributes().GetNamedItem(at_mask).empty())
+					{
+						passPipelineStateDesc.depthStencilState.stencilWriteMask =
+							Element.GetAttributes().GetNamedItem(at_mask).ToULong();
+					}
+
+					if (!Element.GetAttributes().GetNamedItem(at_compare).empty())
+					{
+						passPipelineStateDesc.depthStencilState.stencilFrontFace.compareOp =
+							passPipelineStateDesc.depthStencilState.stencilBackFace.compareOp =
+								Renderer::Backend::ParseCompareOp(Element.GetAttributes().GetNamedItem(at_compare));
+					}
+					if (!Element.GetAttributes().GetNamedItem(at_fail).empty())
+					{
+						passPipelineStateDesc.depthStencilState.stencilFrontFace.failOp =
+							passPipelineStateDesc.depthStencilState.stencilBackFace.failOp =
+								Renderer::Backend::ParseStencilOp(Element.GetAttributes().GetNamedItem(at_fail));
+					}
+					if (!Element.GetAttributes().GetNamedItem(at_pass).empty())
+					{
+						passPipelineStateDesc.depthStencilState.stencilFrontFace.passOp =
+							passPipelineStateDesc.depthStencilState.stencilBackFace.passOp =
+							Renderer::Backend::ParseStencilOp(Element.GetAttributes().GetNamedItem(at_pass));
+					}
+					if (!Element.GetAttributes().GetNamedItem(at_depth_fail).empty())
+					{
+						passPipelineStateDesc.depthStencilState.stencilFrontFace.depthFailOp =
+							passPipelineStateDesc.depthStencilState.stencilBackFace.depthFailOp =
+							Renderer::Backend::ParseStencilOp(Element.GetAttributes().GetNamedItem(at_depth_fail));
+					}
 				}
 			}
 
-			// Load the shader program after we've read all the possibly-relevant <define>s
-			pass.SetShader(LoadProgram(Child.GetAttributes().GetNamedItem(at_shader).c_str(), passDefines));
-
-			tech->AddPass(pass);
+			// Load the shader program after we've read all the possibly-relevant <define>s.
+			CShaderProgramPtr shaderProgram =
+				loadShaderProgramForTech(Child.GetAttributes().GetNamedItem(at_shader), passDefines);
+			if (shaderProgram)
+			{
+				if (tech->GetPipelineStateDescCallback())
+					tech->GetPipelineStateDescCallback()(passPipelineStateDesc);
+				passPipelineStateDesc.shaderProgram = shaderProgram->GetBackendShaderProgram();
+				techPasses.emplace_back(
+					m_Device->CreateGraphicsPipelineState(passPipelineStateDesc), shaderProgram);
+			}
+		}
+		else if (Child.GetNodeName() == el_compute)
+		{
+			CShaderProgramPtr shaderProgram =
+				loadShaderProgramForTech(Child.GetAttributes().GetNamedItem(at_shader), techDefines);
+			if (shaderProgram)
+			{
+				Renderer::Backend::SComputePipelineStateDesc computePipelineStateDesc{};
+				computePipelineStateDesc.shaderProgram = shaderProgram->GetBackendShaderProgram();
+				tech->SetComputePipelineState(
+					m_Device->CreateComputePipelineState(computePipelineStateDesc), shaderProgram);
+			}
 		}
 	}
+
+	if (!techPasses.empty())
+		tech->SetPasses(std::move(techPasses));
 
 	return true;
 }
 
-size_t CShaderManager::GetNumEffectsLoaded()
+size_t CShaderManager::GetNumEffectsLoaded() const
 {
 	return m_EffectCache.size();
 }
@@ -555,22 +487,39 @@ size_t CShaderManager::GetNumEffectsLoaded()
 
 Status CShaderManager::ReloadChangedFile(const VfsPath& path)
 {
-	// Find all shaders using this file
-	HotloadFilesMap::iterator files = m_HotloadFiles.find(path);
-	if (files == m_HotloadFiles.end())
-		return INFO::OK;
+	// Find all shader programs using this file.
+	const auto programs = m_HotloadPrograms.find(path);
+	if (programs != m_HotloadPrograms.end())
+	{
+		// Reload all shader programs using this file.
+		for (const std::weak_ptr<CShaderProgram>& ptr : programs->second)
+			if (std::shared_ptr<CShaderProgram> program = ptr.lock())
+				program->Reload();
+	}
 
-	// Reload all shaders using this file
-	for (const std::weak_ptr<CShaderProgram>& ptr : files->second)
-		if (std::shared_ptr<CShaderProgram> program = ptr.lock())
-			program->Reload();
-
-	// TODO: hotloading changes to shader XML files and effect XML files would be nice
+	// Find all shader techinques using this file. We need to reload them after
+	// shader programs.
+	const auto techniques = m_HotloadTechniques.find(path);
+	if (techniques != m_HotloadTechniques.end())
+	{
+		// Reload all shader techinques using this file.
+		for (const std::weak_ptr<CShaderTechnique>& ptr : techniques->second)
+			if (std::shared_ptr<CShaderTechnique> technique = ptr.lock())
+			{
+				if (!LoadTechnique(technique))
+					LOGERROR("Failed to reload technique '%s'", technique->GetPath().string8().c_str());
+			}
+	}
 
 	return INFO::OK;
 }
 
+void CShaderManager::AddTechniqueFileDependency(const CShaderTechniquePtr& technique, const VfsPath& path)
+{
+	m_HotloadTechniques[path].insert(technique);
+}
+
 void CShaderManager::AddProgramFileDependency(const CShaderProgramPtr& program, const VfsPath& path)
 {
-	m_HotloadFiles[path].insert(program);
+	m_HotloadPrograms[path].insert(program);
 }

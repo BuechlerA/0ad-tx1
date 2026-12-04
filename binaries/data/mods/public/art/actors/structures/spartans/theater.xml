@@ -5,8 +5,7 @@
     <variant frequency="1" name="new">
       <mesh>structural/spart_theater.dae</mesh>
       <props>
-        <prop actor="props/structures/decals/dirt_6x6.xml" attachpoint="root"/>
-        <prop actor="geology/decal_stone_medit_b.xml" attachpoint="root"/>
+        <prop actor="props/structures/decals/dirt_9x9_round.xml" attachpoint="root"/>
         <prop actor="props/flora/decals_flowers_daisies.xml" attachpoint="bush"/>
         <prop actor="props/flora/decals_flowers_daisies.xml" attachpoint="bush_1"/>
         <prop actor="props/flora/decals_flowers_daisies.xml" attachpoint="bush_2"/>
@@ -28,7 +27,7 @@
     <variant frequency="1" name="ungarrisoned"/>
     <variant name="garrisoned">
       <props>
-        <prop actor="props/special/common/garrison_flag_hele.xml" attachpoint="garrisoned"/>
+        <prop actor="props/special/common/garrison_flag_hele.xml" attachpoint="garrisoned" selectable="false"/>
       </props>
     </variant>
   </group>

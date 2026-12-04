@@ -1,61 +1,20 @@
 #version 120
 
+#include "model_common.h"
+
 #include "common/los_vertex.h"
 #include "common/shadows_vertex.h"
+#include "common/vertex.h"
 
-uniform mat4 transform;
-uniform vec3 cameraPos;
-#ifdef GL_ES
-uniform mediump vec3 sunDir;
-uniform mediump vec3 sunColor;
-#else
-uniform vec3 sunDir;
-uniform vec3 sunColor;
+VERTEX_INPUT_ATTRIBUTE(0, vec3, a_vertex);
+VERTEX_INPUT_ATTRIBUTE(1, vec3, a_normal);
+#if USE_INSTANCING
+VERTEX_INPUT_ATTRIBUTE(2, vec4, a_tangent);
 #endif
-uniform mat4 instancingTransform;
-
-#if USE_WIND
-  uniform vec4 sim_time;
-  uniform vec4 windData;
+VERTEX_INPUT_ATTRIBUTE(3, vec2, a_uv0);
+#if USE_AO
+VERTEX_INPUT_ATTRIBUTE(4, vec2, a_uv1);
 #endif
-
-varying vec4 v_lighting;
-varying vec2 v_tex;
-
-#if (USE_INSTANCING || USE_GPU_SKINNING) && USE_AO
-  varying vec2 v_tex2;
-#endif
-
-#if USE_SPECULAR || USE_NORMAL_MAP || USE_SPECULAR_MAP || USE_PARALLAX
-  varying vec4 v_normal;
-  #if (USE_INSTANCING || USE_GPU_SKINNING) && (USE_NORMAL_MAP || USE_PARALLAX)
-    varying vec4 v_tangent;
-    //varying vec3 v_bitangent;
-  #endif
-  #if USE_SPECULAR || USE_SPECULAR_MAP
-    varying vec3 v_half;
-  #endif
-  #if (USE_INSTANCING || USE_GPU_SKINNING) && USE_PARALLAX
-    varying vec3 v_eyeVec;
-  #endif
-#endif
-
-attribute vec3 a_vertex;
-attribute vec3 a_normal;
-#if (USE_INSTANCING || USE_GPU_SKINNING)
-  attribute vec4 a_tangent;
-#endif
-attribute vec2 a_uv0;
-attribute vec2 a_uv1;
-
-#if USE_GPU_SKINNING
-  const int MAX_INFLUENCES = 4;
-  const int MAX_BONES = 64;
-  uniform mat4 skinBlendMatrices[MAX_BONES];
-  attribute vec4 a_skinJoints;
-  attribute vec4 a_skinWeights;
-#endif
-
 
 vec4 fakeCos(vec4 x)
 {
@@ -63,27 +22,8 @@ vec4 fakeCos(vec4 x)
 	return tri * tri *(3.0 - 2.0 * tri);
 }
 
-
 void main()
 {
-  #if USE_GPU_SKINNING
-    vec3 p = vec3(0.0);
-    vec3 n = vec3(0.0);
-    for (int i = 0; i < MAX_INFLUENCES; ++i) {
-      int joint = int(a_skinJoints[i]);
-      if (joint != 0xff) {
-        mat4 m = skinBlendMatrices[joint];
-        p += vec3(m * vec4(a_vertex, 1.0)) * a_skinWeights[i];
-        n += vec3(m * vec4(a_normal, 0.0)) * a_skinWeights[i];
-      }
-    }
-    vec4 position = instancingTransform * vec4(p, 1.0);
-    mat3 normalMatrix = mat3(instancingTransform[0].xyz, instancingTransform[1].xyz, instancingTransform[2].xyz);
-    vec3 normal = normalMatrix * normalize(n);
-    #if (USE_NORMAL_MAP || USE_PARALLAX)
-      vec3 tangent = normalMatrix * a_tangent.xyz;
-    #endif
-  #else
   #if (USE_INSTANCING)
     vec4 position = instancingTransform * vec4(a_vertex, 1.0);
     mat3 normalMatrix = mat3(instancingTransform[0].xyz, instancingTransform[1].xyz, instancingTransform[2].xyz);
@@ -95,8 +35,6 @@ void main()
     vec4 position = vec4(a_vertex, 1.0);
     vec3 normal = a_normal;
   #endif
-  #endif
-
 
   #if USE_WIND
     vec2 wind = windData.xy;
@@ -112,9 +50,9 @@ void main()
     vec4 cosVec;
     // these determine the speed of the wind's "cosine" waves.
     cosVec.w = 0.0;
-    cosVec.x = sim_time.x * modelPos[0] + position.x;
-    cosVec.y = sim_time.x * modelPos[2] / 3.0 + instancingTransform[3][0];
-    cosVec.z = sim_time.x * abswind / 4.0 + position.z;
+    cosVec.x = sim_time * modelPos[0] + position.x;
+    cosVec.y = sim_time * modelPos[2] / 3.0 + instancingTransform[3][0];
+    cosVec.z = sim_time * abswind / 4.0 + position.z;
 
     // calculate "cosines" in parallel, using a smoothed triangle wave
     cosVec = fakeCos(cosVec);
@@ -132,12 +70,12 @@ void main()
   #endif
 
 
-  gl_Position = transform * position;
+  OUTPUT_VERTEX_POSITION(transform * position);
 
-  #if USE_SPECULAR || USE_NORMAL_MAP || USE_SPECULAR_MAP || USE_PARALLAX
+  #if USE_NORMAL_MAP || USE_SPECULAR_MAP || USE_PARALLAX
     v_normal.xyz = normal;
 
-    #if (USE_INSTANCING || USE_GPU_SKINNING) && (USE_NORMAL_MAP || USE_PARALLAX)
+    #if USE_INSTANCING && (USE_NORMAL_MAP || USE_PARALLAX)
       v_tangent.xyz = tangent;
       vec3 bitangent = cross(v_normal.xyz, v_tangent.xyz) * a_tangent.w;
       v_normal.w = bitangent.x;
@@ -145,13 +83,13 @@ void main()
       v_lighting.w = bitangent.z;
     #endif
 
-    #if USE_SPECULAR || USE_SPECULAR_MAP || USE_PARALLAX
+    #if USE_SPECULAR_MAP || USE_PARALLAX
       vec3 eyeVec = cameraPos.xyz - position.xyz;
-      #if USE_SPECULAR || USE_SPECULAR_MAP
+      #if USE_SPECULAR_MAP
         vec3 sunVec = -sunDir;
         v_half = normalize(sunVec + normalize(eyeVec));
       #endif
-      #if (USE_INSTANCING || USE_GPU_SKINNING) && USE_PARALLAX
+      #if USE_INSTANCING && USE_PARALLAX
         v_eyeVec = eyeVec;
       #endif
     #endif
@@ -161,11 +99,13 @@ void main()
 
   v_tex = a_uv0;
 
-  #if (USE_INSTANCING || USE_GPU_SKINNING) && USE_AO
+  #if USE_INSTANCING && USE_AO
     v_tex2 = a_uv1;
   #endif
 
   calculatePositionInShadowSpace(position);
 
-  calculateLOSCoordinates(position.xz);
+#if !IGNORE_LOS
+  v_los = calculateLOSCoordinates(position.xz, losTransform);
+#endif
 }

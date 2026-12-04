@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -30,41 +30,50 @@
 #include <new>
 #include <process.h>
 
-#include "lib/sysdep/cpu.h"	// cpu_CAS
 #include "lib/posix/posix_filesystem.h"	// O_CREAT
 #include "lib/sysdep/os/win/wposix/wposix_internal.h"
-#include "lib/sysdep/os/win/wposix/wtime.h"			// timespec
 #include "lib/sysdep/os/win/wseh.h"		// wseh_ExceptionFilter
-#include "lib/sysdep/os/win/winit.h"
 
-WINIT_REGISTER_CRITICAL_INIT(wpthread_Init);
+#include <ctime>
 
+namespace
+{
 
-static HANDLE HANDLE_from_pthread(pthread_t p)
+HANDLE HANDLE_from_pthread(pthread_t p)
 {
 	return (HANDLE)((char*)0 + p);
 }
 
-static pthread_t pthread_from_HANDLE(HANDLE h)
+pthread_t pthread_from_HANDLE(HANDLE h)
 {
 	return (pthread_t)(uintptr_t)h;
 }
 
-
-//-----------------------------------------------------------------------------
-// misc
-//-----------------------------------------------------------------------------
-
-// non-pseudo handle so that pthread_self value is unique for each thread
-static __declspec(thread) HANDLE hCurrentThread;
-
-static void NotifyCurrentThread()
+HANDLE GenerateCurrentThreadUniqueHandle()
 {
+	// Non-pseudo handle so that pthread_self value is unique for each thread.
+	// We can't use GetCurrentThread because it returns the same special
+	// constant for each thread. According to:
+	// https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getcurrentthread
+	//   The function cannot be used by one thread to create a handle that can
+	//   be used by other threads to refer to the first thread. The handle is
+	//   always interpreted as referring to the thread that is using it. A
+	//   thread can create a "real" handle to itself that can be used by other
+	//   threads, or inherited by other processes, by specifying the pseudo
+	//   handle as the source handle in a call to the DuplicateHandle function.
+	HANDLE handle;
 	// (we leave it to the OS to clean these up at process exit - threads are not created often)
-	WARN_IF_FALSE(DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &hCurrentThread, 0, FALSE, DUPLICATE_SAME_ACCESS));
+	WARN_IF_FALSE(DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &handle, 0, FALSE, DUPLICATE_SAME_ACCESS));
+	return handle;
 }
 
+HANDLE GetCurrentThreadUniqueHandle()
+{
+	thread_local HANDLE handle = GenerateCurrentThreadUniqueHandle();
+	return handle;
+}
 
+} // anonymous namespace
 
 int pthread_equal(pthread_t t1, pthread_t t2)
 {
@@ -73,15 +82,7 @@ int pthread_equal(pthread_t t1, pthread_t t2)
 
 pthread_t pthread_self()
 {
-	return pthread_from_HANDLE(hCurrentThread);
-}
-
-
-int pthread_once(pthread_once_t* once, void (*init_routine)())
-{
-	if(cpu_CAS((volatile intptr_t*)once, 0, 1))
-		init_routine();
-	return 0;
+	return pthread_from_HANDLE(GetCurrentThreadUniqueHandle());
 }
 
 
@@ -138,7 +139,8 @@ static const size_t MAX_DTORS = 4;
 static struct
 {
 	pthread_key_t key;
-	void (*dtor)(void*);
+	using dtortype = void (*)(void*);
+	std::atomic<dtortype> dtor{ nullptr };
 }
 dtors[MAX_DTORS];
 
@@ -156,7 +158,8 @@ int pthread_key_create(pthread_key_t* key, void (*dtor)(void*))
 	size_t i;
 	for(i = 0; i < MAX_DTORS; i++)
 	{
-		if(cpu_CAS((volatile intptr_t*)&dtors[i].dtor, (intptr_t)0, (intptr_t)dtor))
+		void (*zero)(void*) { nullptr };
+		if(dtors[i].dtor.compare_exchange_strong(zero, dtor))
 			goto have_slot;
 	}
 
@@ -270,23 +273,23 @@ again:
 // memory manager used a pthread_mutex.
 
 
-int pthread_mutexattr_init(pthread_mutexattr_t* UNUSED(attr))
+int pthread_mutexattr_init(pthread_mutexattr_t*)
 {
 	return 0;
 }
 
-int pthread_mutexattr_destroy(pthread_mutexattr_t* UNUSED(attr))
+int pthread_mutexattr_destroy(pthread_mutexattr_t*)
 {
 	return 0;
 }
 
-int pthread_mutexattr_gettype(const pthread_mutexattr_t* UNUSED(attr), int* type)
+int pthread_mutexattr_gettype(const pthread_mutexattr_t*, int* type)
 {
 	*type = PTHREAD_MUTEX_RECURSIVE;
 	return 0;
 }
 
-int pthread_mutexattr_settype(pthread_mutexattr_t* UNUSED(attr), int type)
+int pthread_mutexattr_settype(pthread_mutexattr_t*, int type)
 {
 	return (type == PTHREAD_MUTEX_RECURSIVE)? 0 : -ENOSYS;
 }
@@ -355,7 +358,7 @@ int pthread_mutex_unlock(pthread_mutex_t* m)
 
 // not implemented - pthread_mutex is based on CRITICAL_SECTION,
 // which doesn't support timeouts. use sem_timedwait instead.
-int pthread_mutex_timedlock(pthread_mutex_t* UNUSED(m), const struct timespec* UNUSED(abs_timeout))
+int pthread_mutex_timedlock(pthread_mutex_t*, const struct timespec* /*abs_timeout*/)
 {
 	return -ENOSYS;
 }
@@ -435,7 +438,7 @@ int sem_close(sem_t* sem)
 	return 0;	// success
 }
 
-int sem_unlink(const char* UNUSED(name))
+int sem_unlink(const char* /*name*/)
 {
 	// see sem_close
 	return 0;	// success
@@ -550,8 +553,6 @@ static unsigned __stdcall thread_start(void* param)
 	void* arg            = func_and_arg->arg;
 	wutil_Free(param);
 
-	NotifyCurrentThread();
-
 	void* ret = 0;
 	__try
 	{
@@ -567,7 +568,7 @@ static unsigned __stdcall thread_start(void* param)
 }
 
 
-int pthread_create(pthread_t* thread_id, const void* UNUSED(attr), void* (*func)(void*), void* arg)
+int pthread_create(pthread_t* thread_id, const void* /*attr*/, void* (*func)(void*), void* arg)
 {
 	// notes:
 	// - use wutil_Allocate instead of the normal heap because we /might/
@@ -630,11 +631,4 @@ int pthread_join(pthread_t thread, void** value_ptr)
 
 	CloseHandle(hThread);
 	return 0;
-}
-
-
-static Status wpthread_Init()
-{
-	NotifyCurrentThread();
-	return INFO::OK;
 }

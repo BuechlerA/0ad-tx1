@@ -3,11 +3,10 @@ class CivInfoButton
 	constructor()
 	{
 		this.civInfo = {
-			"civ": "",
 			"page": "page_civinfo.xml"
 		};
 
-		let civInfoButton = Engine.GetGUIObjectByName("civInfoButton");
+		const civInfoButton = Engine.GetGUIObjectByName("civInfoButton");
 		civInfoButton.onPress = this.onPress.bind(this);
 		civInfoButton.tooltip =
 			sprintf(translate(this.Tooltip), {
@@ -24,23 +23,9 @@ class CivInfoButton
 		this.openPage(this.civInfo.page);
 	}
 
-	openPage(page)
+	async openPage(page)
 	{
-		Engine.PushGuiPage(
-			page,
-			{ "civ": this.civInfo.civ },
-			this.storeCivInfoPage.bind(this));
-	}
-
-	storeCivInfoPage(data)
-	{
-		if (data.nextPage)
-			Engine.PushGuiPage(
-				data.nextPage,
-				{ "civ": data.civ },
-				this.storeCivInfoPage.bind(this));
-		else
-			this.civInfo = data;
+		this.civInfo = await pageLoop(page, this.civInfo.args);
 	}
 }
 

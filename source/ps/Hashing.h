@@ -18,7 +18,7 @@
 #ifndef INCLUDED_HASHING
 #define INCLUDED_HASHING
 
-class CStr8;
+#include "ps/CStr.h"
 
 /**
  * Hash a string in a cryptographically secure manner.

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,17 +20,29 @@
 
 #include "lib/self_test.h"
 
+#include "graphics/Terrain.h"
+#include "lib/types.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector3D.h"
 #include "maths/Vector3D.h"
-#include "ps/XML/Xeromyces.h"
-#include "simulation2/MessageTypes.h"
-#include "simulation2/system/Component.h"
+#include "ps/Errors.h"
+#include "scriptinterface/ScriptInterface.h"
 #include "simulation2/components/ICmpTerrain.h"
+#include "simulation2/helpers/Position.h"
 #include "simulation2/serialization/DebugSerializer.h"
 #include "simulation2/serialization/HashSerializer.h"
-#include "simulation2/serialization/StdSerializer.h"
 #include "simulation2/serialization/StdDeserializer.h"
+#include "simulation2/serialization/StdSerializer.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
 
+#include <cstdio>
 #include <iostream>
+#include <sstream>
+#include <string>
+
+class CMessage;
+class ScriptContext;
 
 /**
  * @file
@@ -55,7 +67,7 @@ class ComponentTestHelper
 	bool m_isSystemEntityInit = false;
 
 public:
-	ComponentTestHelper(std::shared_ptr<ScriptContext> scriptContext) :
+	ComponentTestHelper(ScriptContext& scriptContext) :
 		m_Context(), m_ComponentManager(m_Context, scriptContext), m_Cmp(NULL)
 	{
 		m_ComponentManager.LoadComponentTypes();
@@ -193,56 +205,56 @@ class MockTerrain : public ICmpTerrain
 public:
 	DEFAULT_MOCK_COMPONENT()
 
-	virtual bool IsLoaded() const
+	bool IsLoaded() const override
 	{
 		return true;
 	}
 
-	virtual CFixedVector3D CalcNormal(entity_pos_t UNUSED(x), entity_pos_t UNUSED(z)) const
+	CFixedVector3D CalcNormal(entity_pos_t /*x*/, entity_pos_t /*z*/) const override
 	{
 		return CFixedVector3D(fixed::FromInt(0), fixed::FromInt(1), fixed::FromInt(0));
 	}
 
-	virtual CVector3D CalcExactNormal(float UNUSED(x), float UNUSED(z)) const
+	CVector3D CalcExactNormal(float /*x*/, float /*z*/) const override
 	{
 		return CVector3D(0.f, 1.f, 0.f);
 	}
 
-	virtual entity_pos_t GetGroundLevel(entity_pos_t UNUSED(x), entity_pos_t UNUSED(z)) const
+	entity_pos_t GetGroundLevel(entity_pos_t /*x*/, entity_pos_t /*z*/) const override
 	{
 		return entity_pos_t::FromInt(50);
 	}
 
-	virtual float GetExactGroundLevel(float UNUSED(x), float UNUSED(z)) const
+	float GetExactGroundLevel(float /*x*/, float /*z*/) const override
 	{
 		return 50.f;
 	}
 
-	virtual u16 GetTilesPerSide() const
+	u16 GetTilesPerSide() const override
 	{
 		return 16;
 	}
 
-	virtual u32 GetMapSize() const
+	u32 GetMapSize() const override
 	{
 		return GetTilesPerSide() * TERRAIN_TILE_SIZE;
 	}
 
-	virtual u16 GetVerticesPerSide() const
+	u16 GetVerticesPerSide() const override
 	{
 		return 17;
 	}
 
-	virtual CTerrain* GetCTerrain()
+	CTerrain* GetCTerrain() override
 	{
-		return NULL;
+		return nullptr;
 	}
 
-	virtual void MakeDirty(i32 UNUSED(i0), i32 UNUSED(j0), i32 UNUSED(i1), i32 UNUSED(j1))
+	void MakeDirty(i32 /*i0*/, i32 /*j0*/, i32 /*i1*/, i32 /*j1*/) override
 	{
 	}
 
-	virtual void ReloadTerrain(bool UNUSED(ReloadWater))
+	void ReloadTerrain(bool /*ReloadWater*/) override
 	{
 	}
 };

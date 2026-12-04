@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2024 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,10 +17,20 @@
 #ifndef INCLUDED_COLIST
 #define INCLUDED_COLIST
 
+#include "gui/CGUISetting.h"
+#include "gui/CGUISprite.h"
+#include "gui/ObjectBases/IGUIObject.h"
 #include "gui/ObjectTypes/CList.h"
 #include "gui/SettingTypes/CGUIColor.h"
+#include "gui/SettingTypes/CGUIList.h"
+#include "lib/code_annotation.h"
+#include "lib/types.h"
+#include "ps/CStr.h"
 
+#include <string>
 #include <vector>
+
+class CGUI;
 
 /**
  * Represents a column.
@@ -29,17 +39,22 @@ class COListColumn
 {
 public:
 	COListColumn(IGUIObject* owner, const CStr& cid)
-		: m_Width(0), m_Id(cid), m_List(owner, "list_" + cid), m_Hidden(owner, "hidden_" + cid, false)
+		: m_Id(cid), m_Width(0), m_Heading(owner, "heading_" + cid), m_List(owner, "list_" + cid),
+		m_Hidden(owner, "hidden_" + cid, false), m_SortOrder(owner, " sort_order_" + cid, 1)
 	{}
 	// Avoid copying the strings.
 	NONCOPYABLE(COListColumn);
-	MOVABLE(COListColumn);
+	COListColumn(COListColumn&&) = default;
+	COListColumn& operator=(COListColumn&&) = delete;
+
 	CGUIColor m_TextColor;
+	CGUIColor m_TextColorSelected;
 	CStr m_Id;
 	float m_Width;
-	CStrW m_Heading; // CGUIString??
+	CGUISimpleSetting<CStrW> m_Heading; // CGUIString??
 	CGUISimpleSetting<CGUIList> m_List;
 	CGUISimpleSetting<bool> m_Hidden;
+	CGUISimpleSetting<i32> m_SortOrder;
 };
 
 /**

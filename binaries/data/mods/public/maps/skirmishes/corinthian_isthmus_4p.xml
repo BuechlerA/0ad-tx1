@@ -2,38 +2,38 @@
 
 <Scenario version="7">
 	<Environment>
-		<SkySet>stratus</SkySet>
-		<SunColor r="0.894118" g="0.803922" b="0.494118"/>
-		<SunElevation angle="0.846758"/>
-		<SunRotation angle="-0.294524"/>
-		<AmbientColor r="0.329412" g="0.419608" b="0.501961"/>
+		<SkySet>sunny</SkySet>
+		<SunColor r="1.02312" g="0.902753" b="0.698129"/>
+		<SunElevation angle="0.730175"/>
+		<SunRotation angle="-0.909753"/>
+		<AmbientColor r="0.356863" g="0.356863" b="0.356863"/>
 		<Fog>
-			<FogFactor>0.000996094</FogFactor>
-			<FogThickness>0.141602</FogThickness>
-			<FogColor r="0.8" g="0.87451" b="0.882353"/>
+			<FogFactor>0.00195313</FogFactor>
+			<FogThickness>0.0351563</FogThickness>
+			<FogColor r="0.839216" g="0.866667" b="0.882353"/>
 		</Fog>
 		<Water>
 			<WaterBody>
 				<Type>lake</Type>
-				<Color r="0.121569" g="0.247059" b="0.376471"/>
-				<Tint r="0.0431373" g="0.956863" b="0.847059"/>
+				<Color r="0.176471" g="0.329412" b="0.447059"/>
+				<Tint r="0.258824" g="1" b="0.682353"/>
 				<Height>37.0361</Height>
-				<Waviness>10</Waviness>
-				<Murkiness>0.608398</Murkiness>
-				<WindAngle>0</WindAngle>
+				<Waviness>5.25391</Waviness>
+				<Murkiness>0.808594</Murkiness>
+				<WindAngle>1.20878</WindAngle>
 			</WaterBody>
 		</Water>
 		<Postproc>
-			<Brightness>0</Brightness>
-			<Contrast>0.945313</Contrast>
-			<Saturation>0.765625</Saturation>
-			<Bloom>0.15</Bloom>
+			<Brightness>-0.015625</Brightness>
+			<Contrast>0.984375</Contrast>
+			<Saturation>0.757813</Saturation>
+			<Bloom>0.160156</Bloom>
 			<PostEffect>hdr</PostEffect>
 		</Postproc>
 	</Environment>
 	<Camera>
-		<Position x="1520.98" y="114.969" z="1861.13"/>
-		<Rotation angle="-0.639332"/>
+		<Position x="431.622" y="147.027" z="1077.31"/>
+		<Rotation angle="0"/>
 		<Declination angle="0.610865"/>
 	</Camera>
 	<ScriptSettings><![CDATA[
@@ -43,6 +43,7 @@
   "Keywords": [],
   "Name": "Corinthian Isthmus (4)",
   "PlayerData": [
+    null,
     {},
     {},
     {},
@@ -599,25 +600,25 @@
 			<Orientation y="-2.50661"/>
 		</Entity>
 		<Entity uid="102">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="1673.00635" z="513.26893"/>
 			<Orientation y="2.35622"/>
 		</Entity>
 		<Entity uid="103">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="1669.64417" z="510.09198"/>
 			<Orientation y="2.35622"/>
 		</Entity>
 		<Entity uid="104">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="1666.58277" z="506.87555"/>
 			<Orientation y="2.35622"/>
 		</Entity>
 		<Entity uid="105">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="1662.80188" z="502.71213"/>
 			<Orientation y="2.35622"/>
@@ -773,7 +774,7 @@
 			<Orientation y="2.35622"/>
 		</Entity>
 		<Entity uid="144">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1540.35938" z="394.45536"/>
 			<Orientation y="0.83873"/>
@@ -1275,28 +1276,28 @@
 			<Actor seed="13962"/>
 		</Entity>
 		<Entity uid="273">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="1256.70777" z="2278.8379"/>
 			<Orientation y="2.35622"/>
 			<Actor seed="40512"/>
 		</Entity>
 		<Entity uid="274">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="1252.87635" z="2276.05372"/>
 			<Orientation y="2.35622"/>
 			<Actor seed="31988"/>
 		</Entity>
 		<Entity uid="275">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="1249.50696" z="2273.08057"/>
 			<Orientation y="2.35622"/>
 			<Actor seed="61184"/>
 		</Entity>
 		<Entity uid="276">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="1245.52833" z="2269.78663"/>
 			<Orientation y="2.35622"/>
@@ -1548,7 +1549,7 @@
 			<Actor seed="636"/>
 		</Entity>
 		<Entity uid="316">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1346.43982" z="2424.2024"/>
 			<Orientation y="0.81855"/>
@@ -1987,28 +1988,28 @@
 			<Actor seed="13962"/>
 		</Entity>
 		<Entity uid="433">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="467.38083" z="1625.8418"/>
 			<Orientation y="2.35622"/>
 			<Actor seed="40512"/>
 		</Entity>
 		<Entity uid="434">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="463.54935" z="1623.05762"/>
 			<Orientation y="2.35622"/>
 			<Actor seed="31988"/>
 		</Entity>
 		<Entity uid="435">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="460.17997" z="1620.08436"/>
 			<Orientation y="2.35622"/>
 			<Actor seed="61184"/>
 		</Entity>
 		<Entity uid="436">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="456.20133" z="1616.79053"/>
 			<Orientation y="2.35622"/>
@@ -2260,7 +2261,7 @@
 			<Actor seed="636"/>
 		</Entity>
 		<Entity uid="476">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="568.46271" z="1752.85181"/>
 			<Orientation y="0.81855"/>
@@ -2798,7 +2799,7 @@
 			<Orientation y="-2.54027"/>
 		</Entity>
 		<Entity uid="664">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1986.66431" z="1169.47327"/>
 			<Orientation y="0.83873"/>
@@ -2948,25 +2949,25 @@
 			<Orientation y="2.35622"/>
 		</Entity>
 		<Entity uid="702">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="2153.90528" z="1116.8396"/>
 			<Orientation y="2.35622"/>
 		</Entity>
 		<Entity uid="703">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="2157.68604" z="1121.00293"/>
 			<Orientation y="2.35622"/>
 		</Entity>
 		<Entity uid="704">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="2160.74756" z="1124.21949"/>
 			<Orientation y="2.35622"/>
 		</Entity>
 		<Entity uid="705">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="2164.10987" z="1127.39637"/>
 			<Orientation y="2.35622"/>
@@ -3338,13 +3339,13 @@
 			<Orientation y="-0.87415"/>
 		</Entity>
 		<Entity uid="902">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1371.37696" z="677.78595"/>
 			<Orientation y="0.7757"/>
 		</Entity>
 		<Entity uid="903">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1525.00574" z="787.6297"/>
 			<Orientation y="0.79679"/>
@@ -5457,15 +5458,13 @@
 			<Actor seed="15236"/>
 		</Entity>
 		<Entity uid="1672">
-			<Template>structures/bridge_wooden</Template>
-			<Player>0</Player>
+			<Template>actor|props/special/eyecandy/bridge_edge_wooden.xml</Template>
 			<Position x="1240.20264" z="677.28711"/>
 			<Orientation y="0.92228"/>
 			<Actor seed="1746"/>
 		</Entity>
 		<Entity uid="1673">
-			<Template>structures/bridge_wooden</Template>
-			<Player>0</Player>
+			<Template>actor|props/special/eyecandy/bridge_edge_wooden.xml</Template>
 			<Position x="1233.19459" z="670.37372"/>
 			<Orientation y="-2.22959"/>
 			<Actor seed="14658"/>
@@ -7561,7 +7560,7 @@
 			<Player>0</Player>
 			<Position x="2453.41163" z="1732.57667"/>
 			<Orientation y="2.35621"/>
-			<Obstruction group="3047"/>
+			<Obstruction group="3047" group2="3033"/>
 		</Entity>
 		<Entity uid="3034">
 			<Template>structures/palisades_straight</Template>
@@ -7697,7 +7696,7 @@
 			<Player>0</Player>
 			<Position x="2496.73804" z="1751.29822"/>
 			<Orientation y="2.8894"/>
-			<Obstruction group="3058"/>
+			<Obstruction group="3058" group2="3056"/>
 		</Entity>
 		<Entity uid="3058">
 			<Template>structures/palisades_tower</Template>
@@ -7887,25 +7886,25 @@
 			<Orientation y="2.93371"/>
 		</Entity>
 		<Entity uid="3108">
-			<Template>units/athen/support_female_citizen</Template>
+			<Template>units/athen/support_civilian</Template>
 			<Player>0</Player>
 			<Position x="2565.52564" z="1839.9745"/>
 			<Orientation y="-0.81911"/>
 		</Entity>
 		<Entity uid="3109">
-			<Template>units/athen/support_female_citizen</Template>
+			<Template>units/athen/support_civilian</Template>
 			<Player>0</Player>
 			<Position x="2565.53736" z="1841.68519"/>
 			<Orientation y="1.187"/>
 		</Entity>
 		<Entity uid="3110">
-			<Template>units/athen/support_female_citizen</Template>
+			<Template>units/athen/support_civilian</Template>
 			<Player>0</Player>
 			<Position x="2564.3938" z="1842.40894"/>
 			<Orientation y="-2.86724"/>
 		</Entity>
 		<Entity uid="3111">
-			<Template>units/athen/support_female_citizen</Template>
+			<Template>units/athen/support_civilian</Template>
 			<Player>0</Player>
 			<Position x="2563.96534" z="1839.72657"/>
 			<Orientation y="-0.07532"/>
@@ -8513,15 +8512,13 @@
 			<Orientation y="-2.5886"/>
 		</Entity>
 		<Entity uid="3262">
-			<Template>structures/bridge_hele</Template>
-			<Player>0</Player>
+			<Template>actor|props/special/eyecandy/bridge_edge_hele.xml</Template>
 			<Position x="1419.63086" z="1418.98108"/>
 			<Orientation y="-2.35338"/>
 			<Actor seed="56096"/>
 		</Entity>
 		<Entity uid="3263">
-			<Template>structures/bridge_hele</Template>
-			<Player>0</Player>
+			<Template>actor|props/special/eyecandy/bridge_edge_hele.xml</Template>
 			<Position x="1457.13209" z="1454.55921"/>
 			<Orientation y="0.77076"/>
 			<Actor seed="39596"/>
@@ -12133,7 +12130,7 @@
 			<Orientation y="2.35622"/>
 		</Entity>
 		<Entity uid="4149">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="2399.91407" z="916.67353"/>
 			<Orientation y="2.35622"/>
@@ -12787,13 +12784,13 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="4660">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1846.50074" z="1376.011"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="4662">
-			<Template>gaia/fruit/olive</Template>
+			<Template>gaia/tree/olive</Template>
 			<Player>0</Player>
 			<Position x="1828.26966" z="1372.04554"/>
 			<Orientation y="2.35621"/>
@@ -12901,7 +12898,7 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="4711">
-			<Template>gaia/fruit/fig</Template>
+			<Template>gaia/fruit/date</Template>
 			<Player>0</Player>
 			<Position x="1744.59681" z="1331.60853"/>
 			<Orientation y="2.35621"/>
@@ -29317,35 +29314,35 @@
 			<Orientation y="2.35622"/>
 		</Entity>
 		<Entity uid="7445">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="704.65247" z="1351.11988"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="2870"/>
 		</Entity>
 		<Entity uid="7446">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1256.77576" z="2681.63306"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="54762"/>
 		</Entity>
 		<Entity uid="7447">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="762.68671" z="2395.35279"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="2550"/>
 		</Entity>
 		<Entity uid="7448">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="156.04944" z="1485.9209"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="46262"/>
 		</Entity>
 		<Entity uid="7449">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="1735.89722" z="1133.6167"/>
 			<Orientation y="2.35621"/>
@@ -60419,6 +60416,78 @@
 			<Position x="1483.24183" z="1913.26954"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="28042"/>
+		</Entity>
+		<Entity uid="12046">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="749.94184" z="749.29017"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="14761"/>
+		</Entity>
+		<Entity uid="12047">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="267.02378" z="1128.88855"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="36924"/>
+		</Entity>
+		<Entity uid="12048">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="657.10566" z="1648.25855"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="58749"/>
+		</Entity>
+		<Entity uid="12049">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="780.76319" z="2218.23926"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="58900"/>
+		</Entity>
+		<Entity uid="12050">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="1475.0503" z="2354.13331"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="64603"/>
+		</Entity>
+		<Entity uid="12051">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="2158.8379" z="1438.34827"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="40378"/>
+		</Entity>
+		<Entity uid="12052">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="2540.7146" z="1349.03614"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="63423"/>
+		</Entity>
+		<Entity uid="12053">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="2382.98194" z="956.0713"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="37219"/>
+		</Entity>
+		<Entity uid="12054">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="1911.49927" z="541.81635"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="53270"/>
+		</Entity>
+		<Entity uid="12055">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="1327.73414" z="416.31586"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="37214"/>
+		</Entity>
+		<Entity uid="12056">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="1570.61438" z="1043.0365"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="27212"/>
+		</Entity>
+		<Entity uid="12057">
+			<Template>actor|particle/cloud.xml</Template>
+			<Position x="1235.70081" z="1559.36915"/>
+			<Orientation y="2.35621"/>
+			<Actor seed="1791"/>
 		</Entity>
 	</Entities>
 	<Paths/>

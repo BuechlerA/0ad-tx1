@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,24 +17,43 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpObstructionManager.h"
 
-#include "ICmpPosition.h"
-
-#include "simulation2/MessageTypes.h"
-#include "simulation2/helpers/Geometry.h"
-#include "simulation2/helpers/Grid.h"
-#include "simulation2/helpers/Rasterize.h"
-#include "simulation2/helpers/Render.h"
-#include "simulation2/helpers/Spatial.h"
-#include "simulation2/serialization/SerializedTypes.h"
-
+#include "graphics/Color.h"
 #include "graphics/Overlay.h"
+#include "lib/debug.h"
+#include "lib/types.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector2D.h"
 #include "maths/MathUtil.h"
 #include "ps/Profile.h"
 #include "renderer/Scene.h"
-#include "ps/CLogger.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/components/ICmpObstruction.h"
+#include "simulation2/components/ICmpPathfinder.h"
+#include "simulation2/components/ICmpPosition.h"
+#include "simulation2/components/ICmpRangeManager.h"
+#include "simulation2/helpers/Geometry.h"
+#include "simulation2/helpers/Grid.h"
+#include "simulation2/helpers/Pathfinding.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/helpers/Rasterize.h"
+#include "simulation2/helpers/Render.h"
+#include "simulation2/helpers/Spatial.h"
+#include "simulation2/serialization/SerializeTemplates.h"
+#include "simulation2/serialization/SerializedTypes.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
+#include "simulation2/system/Message.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <map>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 // Externally, tags are opaque non-zero positive integers.
 // Internally, they are tagged (by shape) indexes into shape lists.
@@ -87,7 +106,7 @@ template<>
 struct SerializeHelper<UnitShape>
 {
 	template<typename S>
-	void operator()(S& serialize, const char* UNUSED(name), Serialize::qualify<S, UnitShape> value) const
+	void operator()(S& serialize, const char* /*name*/, Serialize::qualify<S, UnitShape> value) const
 	{
 		serialize.NumberU32_Unbounded("entity", value.entity);
 		serialize.NumberFixed_Unbounded("x", value.x);
@@ -105,7 +124,7 @@ template<>
 struct SerializeHelper<StaticShape>
 {
 	template<typename S>
-	void operator()(S& serialize, const char* UNUSED(name), Serialize::qualify<S, StaticShape> value) const
+	void operator()(S& serialize, const char* /*name*/, Serialize::qualify<S, StaticShape> value) const
 	{
 		serialize.NumberU32_Unbounded("entity", value.entity);
 		serialize.NumberFixed_Unbounded("x", value.x);
@@ -122,7 +141,7 @@ struct SerializeHelper<StaticShape>
 	}
 };
 
-class CCmpObstructionManager : public ICmpObstructionManager
+class CCmpObstructionManager final : public ICmpObstructionManager
 {
 public:
 	static void ClassInit(CComponentManager& componentManager)
@@ -159,7 +178,7 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 		m_DebugOverlayEnabled = false;
 		m_DebugOverlayDirty = true;
@@ -179,7 +198,7 @@ public:
 		ResetSubdivisions(entity_pos_t::FromInt(1024), entity_pos_t::FromInt(1024));
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
@@ -204,7 +223,7 @@ public:
 		serialize.NumberFixed_Unbounded("world z1", m_WorldZ1);
 	}
 
-	virtual void Serialize(ISerializer& serialize)
+	void Serialize(ISerializer& serialize) override
 	{
 		// TODO: this could perhaps be optimised by not storing all the obstructions,
 		// and instead regenerating them from the other entities on Deserialize
@@ -212,7 +231,7 @@ public:
 		SerializeCommon(serialize);
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize)
+	void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize) override
 	{
 		Init(paramNode);
 
@@ -222,7 +241,7 @@ public:
 		m_UpdateInformations.dirtinessGrid = Grid<u8>(size, size);
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{
@@ -237,7 +256,7 @@ public:
 
 	// NB: on deserialization, this function is not called after the component is reset.
 	// So anything that happens here should be safely serialized.
-	virtual void SetBounds(entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1)
+	void SetBounds(entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1) override
 	{
 		m_WorldX0 = x0;
 		m_WorldZ0 = z0;
@@ -277,7 +296,7 @@ public:
 		}
 	}
 
-	virtual tag_t AddUnitShape(entity_id_t ent, entity_pos_t x, entity_pos_t z, entity_pos_t clearance, flags_t flags, entity_id_t group)
+	tag_t AddUnitShape(entity_id_t ent, entity_pos_t x, entity_pos_t z, entity_pos_t clearance, flags_t flags, entity_id_t group) override
 	{
 		UnitShape shape = { ent, x, z, clearance, flags, group };
 		u32 id = m_UnitShapeNext++;
@@ -290,7 +309,7 @@ public:
 		return UNIT_INDEX_TO_TAG(id);
 	}
 
-	virtual tag_t AddStaticShape(entity_id_t ent, entity_pos_t x, entity_pos_t z, entity_angle_t a, entity_pos_t w, entity_pos_t h, flags_t flags, entity_id_t group, entity_id_t group2 /* = INVALID_ENTITY */)
+	tag_t AddStaticShape(entity_id_t ent, entity_pos_t x, entity_pos_t z, entity_angle_t a, entity_pos_t w, entity_pos_t h, flags_t flags, entity_id_t group, entity_id_t group2 /* = INVALID_ENTITY */) override
 	{
 		fixed s, c;
 		sincos_approx(a, s, c);
@@ -310,7 +329,7 @@ public:
 		return STATIC_INDEX_TO_TAG(id);
 	}
 
-	virtual ObstructionSquare GetUnitShapeObstruction(entity_pos_t x, entity_pos_t z, entity_pos_t clearance) const
+	ObstructionSquare GetUnitShapeObstruction(entity_pos_t x, entity_pos_t z, entity_pos_t clearance) const override
 	{
 		CFixedVector2D u(entity_pos_t::FromInt(1), entity_pos_t::Zero());
 		CFixedVector2D v(entity_pos_t::Zero(), entity_pos_t::FromInt(1));
@@ -318,7 +337,7 @@ public:
 		return o;
 	}
 
-	virtual ObstructionSquare GetStaticShapeObstruction(entity_pos_t x, entity_pos_t z, entity_angle_t a, entity_pos_t w, entity_pos_t h) const
+	ObstructionSquare GetStaticShapeObstruction(entity_pos_t x, entity_pos_t z, entity_angle_t a, entity_pos_t w, entity_pos_t h) const override
 	{
 		fixed s, c;
 		sincos_approx(a, s, c);
@@ -329,7 +348,7 @@ public:
 		return o;
 	}
 
-	virtual void MoveShape(tag_t tag, entity_pos_t x, entity_pos_t z, entity_angle_t a)
+	void MoveShape(tag_t tag, entity_pos_t x, entity_pos_t z, entity_angle_t a) override
 	{
 		ENSURE(TAG_IS_VALID(tag));
 
@@ -378,7 +397,7 @@ public:
 		}
 	}
 
-	virtual void SetUnitMovingFlag(tag_t tag, bool moving)
+	void SetUnitMovingFlag(tag_t tag, bool moving) override
 	{
 		ENSURE(TAG_IS_VALID(tag) && TAG_IS_UNIT(tag));
 
@@ -394,7 +413,7 @@ public:
 		}
 	}
 
-	virtual void SetUnitControlGroup(tag_t tag, entity_id_t group)
+	void SetUnitControlGroup(tag_t tag, entity_id_t group) override
 	{
 		ENSURE(TAG_IS_VALID(tag) && TAG_IS_UNIT(tag));
 
@@ -405,7 +424,7 @@ public:
 		}
 	}
 
-	virtual void SetStaticControlGroup(tag_t tag, entity_id_t group, entity_id_t group2)
+	void SetStaticControlGroup(tag_t tag, entity_id_t group, entity_id_t group2) override
 	{
 		ENSURE(TAG_IS_VALID(tag) && TAG_IS_STATIC(tag));
 
@@ -417,7 +436,7 @@ public:
 		}
 	}
 
-	virtual void RemoveShape(tag_t tag)
+	void RemoveShape(tag_t tag) override
 	{
 		ENSURE(TAG_IS_VALID(tag));
 
@@ -446,7 +465,7 @@ public:
 		}
 	}
 
-	virtual ObstructionSquare GetObstruction(tag_t tag) const
+	ObstructionSquare GetObstruction(tag_t tag) const override
 	{
 		ENSURE(TAG_IS_VALID(tag));
 
@@ -466,30 +485,32 @@ public:
 		}
 	}
 
-	virtual fixed DistanceToPoint(entity_id_t ent, entity_pos_t px, entity_pos_t pz) const;
-	virtual fixed MaxDistanceToPoint(entity_id_t ent, entity_pos_t px, entity_pos_t pz) const;
-	virtual fixed DistanceToTarget(entity_id_t ent, entity_id_t target) const;
-	virtual fixed MaxDistanceToTarget(entity_id_t ent, entity_id_t target) const;
-	virtual fixed DistanceBetweenShapes(const ObstructionSquare& source, const ObstructionSquare& target) const;
-	virtual fixed MaxDistanceBetweenShapes(const ObstructionSquare& source, const ObstructionSquare& target) const;
+	fixed DistanceToPoint(entity_id_t ent, entity_pos_t px, entity_pos_t pz) const override;
+	fixed MaxDistanceToPoint(entity_id_t ent, entity_pos_t px, entity_pos_t pz) const override;
+	fixed DistanceToTarget(entity_id_t ent, entity_id_t target) const override;
+	fixed MaxDistanceToTarget(entity_id_t ent, entity_id_t target) const override;
+	fixed DistanceBetweenShapes(const ObstructionSquare& source, const ObstructionSquare& target) const override;
+	fixed MaxDistanceBetweenShapes(const ObstructionSquare& source, const ObstructionSquare& target) const override;
 
-	virtual bool IsInPointRange(entity_id_t ent, entity_pos_t px, entity_pos_t pz, entity_pos_t minRange, entity_pos_t maxRange, bool opposite) const;
-	virtual bool IsInTargetRange(entity_id_t ent, entity_id_t target, entity_pos_t minRange, entity_pos_t maxRange, bool opposite) const;
-	virtual bool IsPointInPointRange(entity_pos_t x, entity_pos_t z, entity_pos_t px, entity_pos_t pz, entity_pos_t minRange, entity_pos_t maxRange) const;
-	virtual bool AreShapesInRange(const ObstructionSquare& source, const ObstructionSquare& target, entity_pos_t minRange, entity_pos_t maxRange, bool opposite) const;
+	bool IsInPointRange(entity_id_t ent, entity_pos_t px, entity_pos_t pz, entity_pos_t minRange, entity_pos_t maxRange, bool opposite) const override;
+	bool IsInTargetRange(entity_id_t ent, entity_id_t target, entity_pos_t minRange, entity_pos_t maxRange, bool opposite) const override;
+	bool IsInTargetParabolicRange(entity_id_t ent, entity_id_t target, entity_pos_t minRange, entity_pos_t maxRange, entity_pos_t yOrigin, bool opposite) const override;
+	bool IsPointInPointRange(entity_pos_t x, entity_pos_t z, entity_pos_t px, entity_pos_t pz, entity_pos_t minRange, entity_pos_t maxRange) const override;
+	bool AreShapesInRange(const ObstructionSquare& source, const ObstructionSquare& target, entity_pos_t minRange, entity_pos_t maxRange, bool opposite) const override;
 
-	virtual bool TestLine(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, entity_pos_t r, bool relaxClearanceForUnits = false) const;
-	virtual bool TestStaticShape(const IObstructionTestFilter& filter, entity_pos_t x, entity_pos_t z, entity_pos_t a, entity_pos_t w, entity_pos_t h, std::vector<entity_id_t>* out) const;
-	virtual bool TestUnitShape(const IObstructionTestFilter& filter, entity_pos_t x, entity_pos_t z, entity_pos_t r, std::vector<entity_id_t>* out) const;
+	bool TestLine(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, entity_pos_t r, bool relaxClearanceForUnits = false) const override;
+	bool TestUnitLine(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, entity_pos_t r, bool relaxClearanceForUnits) const override;
+	bool TestStaticShape(const IObstructionTestFilter& filter, entity_pos_t x, entity_pos_t z, entity_pos_t a, entity_pos_t w, entity_pos_t h, std::vector<entity_id_t>* out) const override;
+	bool TestUnitShape(const IObstructionTestFilter& filter, entity_pos_t x, entity_pos_t z, entity_pos_t r, std::vector<entity_id_t>* out) const override;
 
-	virtual void Rasterize(Grid<NavcellData>& grid, const std::vector<PathfinderPassability>& passClasses, bool fullUpdate);
-	virtual void GetObstructionsInRange(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, std::vector<ObstructionSquare>& squares) const;
-	virtual void GetUnitObstructionsInRange(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, std::vector<ObstructionSquare>& squares) const;
-	virtual void GetStaticObstructionsInRange(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, std::vector<ObstructionSquare>& squares) const;
-	virtual void GetUnitsOnObstruction(const ObstructionSquare& square, std::vector<entity_id_t>& out, const IObstructionTestFilter& filter, bool strict = false) const;
-	virtual void GetStaticObstructionsOnObstruction(const ObstructionSquare& square, std::vector<entity_id_t>& out, const IObstructionTestFilter& filter) const;
+	void Rasterize(Grid<NavcellData>& grid, const std::vector<PathfinderPassability>& passClasses, bool fullUpdate) override;
+	void GetObstructionsInRange(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, std::vector<ObstructionSquare>& squares) const override;
+	void GetUnitObstructionsInRange(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, std::vector<ObstructionSquare>& squares) const override;
+	void GetStaticObstructionsInRange(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, std::vector<ObstructionSquare>& squares) const override;
+	void GetUnitsOnObstruction(const ObstructionSquare& square, std::vector<entity_id_t>& out, const IObstructionTestFilter& filter, bool strict = false) const override;
+	void GetStaticObstructionsOnObstruction(const ObstructionSquare& square, std::vector<entity_id_t>& out, const IObstructionTestFilter& filter) const override;
 
-	virtual void SetPassabilityCircular(bool enabled)
+	void SetPassabilityCircular(bool enabled) override
 	{
 		m_PassabilityCircular = enabled;
 		MakeDirtyAll();
@@ -498,12 +519,12 @@ public:
 		GetSimContext().GetComponentManager().BroadcastMessage(msg);
 	}
 
-	virtual bool GetPassabilityCircular() const
+	bool GetPassabilityCircular() const override
 	{
 		return m_PassabilityCircular;
 	}
 
-	virtual void SetDebugOverlay(bool enabled)
+	void SetDebugOverlay(bool enabled) override
 	{
 		m_DebugOverlayEnabled = enabled;
 		m_DebugOverlayDirty = true;
@@ -513,7 +534,7 @@ public:
 
 	void RenderSubmit(SceneCollector& collector);
 
-	virtual void UpdateInformations(GridUpdateInformation& informations)
+	void UpdateInformations(GridUpdateInformation& informations) override
 	{
 		if (!m_UpdateInformations.dirtinessGrid.blank())
 			informations.MergeAndClear(m_UpdateInformations);
@@ -575,6 +596,10 @@ private:
 	{
 		m_DebugOverlayDirty = true;
 
+		// Early exit to speed up the map initialisation.
+		if (m_UpdateInformations.globallyDirty)
+			return;
+
 		if (flags & (FLAG_BLOCK_PATHFINDING | FLAG_BLOCK_FOUNDATION))
 		{
 			m_UpdateInformations.dirty = true;
@@ -614,6 +639,10 @@ private:
 	void MakeDirtyUnit(flags_t flags, u32 index, const UnitShape& shape)
 	{
 		m_DebugOverlayDirty = true;
+
+		// Early exit to speed up the map initialisation.
+		if (m_UpdateInformations.globallyDirty)
+			return;
 
 		if (flags & (FLAG_BLOCK_PATHFINDING | FLAG_BLOCK_FOUNDATION))
 		{
@@ -816,46 +845,48 @@ fixed CCmpObstructionManager::MaxDistanceBetweenShapes(const ObstructionSquare& 
  * to set the opposite bool false and use the edge to egde distance.
  *
  * We don't use squares because the are likely to overflow.
+ * TODO Avoid the overflows and use squares instead.
  * We use a 0.0001 margin to avoid rounding errors.
  */
 bool CCmpObstructionManager::IsInPointRange(entity_id_t ent, entity_pos_t px, entity_pos_t pz, entity_pos_t minRange, entity_pos_t maxRange, bool opposite) const
 {
 	fixed dist = DistanceToPoint(ent, px, pz);
-	// Treat -1 max range as infinite
-	return dist != fixed::FromInt(-1) &&
-	      (dist <= (maxRange + fixed::FromFloat(0.0001f)) || maxRange < fixed::Zero()) &&
+	return maxRange != NEVER_IN_RANGE && dist != fixed::FromInt(-1) &&
+	      (dist <= (maxRange + fixed::FromFloat(0.0001f)) || maxRange == ALWAYS_IN_RANGE) &&
 	      (opposite ? MaxDistanceToPoint(ent, px, pz) : dist) >= minRange - fixed::FromFloat(0.0001f);
 }
 
 bool CCmpObstructionManager::IsInTargetRange(entity_id_t ent, entity_id_t target, entity_pos_t minRange, entity_pos_t maxRange, bool opposite) const
 {
 	fixed dist = DistanceToTarget(ent, target);
-	// Treat -1 max range as infinite
-	return dist != fixed::FromInt(-1) &&
-	      (dist <= (maxRange + fixed::FromFloat(0.0001f)) || maxRange < fixed::Zero()) &&
+	return maxRange != NEVER_IN_RANGE && dist != fixed::FromInt(-1) &&
+	      (dist <= (maxRange + fixed::FromFloat(0.0001f)) || maxRange == ALWAYS_IN_RANGE) &&
 	      (opposite ? MaxDistanceToTarget(ent, target) : dist) >= minRange - fixed::FromFloat(0.0001f);
 }
+
+bool CCmpObstructionManager::IsInTargetParabolicRange(entity_id_t ent, entity_id_t target, entity_pos_t minRange, entity_pos_t maxRange, entity_pos_t yOrigin, bool opposite) const
+{
+	CmpPtr<ICmpRangeManager> cmpRangeManager(GetSystemEntity());
+	return IsInTargetRange(ent, target, minRange, cmpRangeManager->GetEffectiveParabolicRange(ent, target, maxRange, yOrigin), opposite);
+}
+
 bool CCmpObstructionManager::IsPointInPointRange(entity_pos_t x, entity_pos_t z, entity_pos_t px, entity_pos_t pz, entity_pos_t minRange, entity_pos_t maxRange) const
 {
 	entity_pos_t distance = (CFixedVector2D(x, z) - CFixedVector2D(px, pz)).Length();
-	// Treat -1 max range as infinite
-	return (distance <= (maxRange + fixed::FromFloat(0.0001f)) || maxRange < fixed::Zero()) &&
+	return maxRange != NEVER_IN_RANGE && (distance <= (maxRange + fixed::FromFloat(0.0001f)) || maxRange == ALWAYS_IN_RANGE) &&
 	        distance >= minRange - fixed::FromFloat(0.0001f);
 }
 
 bool CCmpObstructionManager::AreShapesInRange(const ObstructionSquare& source, const ObstructionSquare& target, entity_pos_t minRange, entity_pos_t maxRange, bool opposite) const
 {
 	fixed dist = DistanceBetweenShapes(source, target);
-	// Treat -1 max range as infinite
-	return dist != fixed::FromInt(-1) &&
-	      (dist <= (maxRange + fixed::FromFloat(0.0001f)) || maxRange < fixed::Zero()) &&
+	return maxRange != NEVER_IN_RANGE && dist != fixed::FromInt(-1) &&
+	      (dist <= (maxRange + fixed::FromFloat(0.0001f)) || maxRange == ALWAYS_IN_RANGE) &&
 	      (opposite ? MaxDistanceBetweenShapes(source, target) : dist) >= minRange - fixed::FromFloat(0.0001f);
 }
 
 bool CCmpObstructionManager::TestLine(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, entity_pos_t r, bool relaxClearanceForUnits) const
 {
-	PROFILE("TestLine");
-
 	// Check that both end points are within the world (which means the whole line must be)
 	if (!IsInWorld(x0, z0, r) || !IsInWorld(x1, z1, r))
 		return true;
@@ -902,6 +933,39 @@ bool CCmpObstructionManager::TestLine(const IObstructionTestFilter& filter, enti
 
 	return false;
 }
+
+bool CCmpObstructionManager::TestUnitLine(const IObstructionTestFilter& filter, entity_pos_t x0, entity_pos_t z0, entity_pos_t x1, entity_pos_t z1, entity_pos_t r, bool relaxClearanceForUnits) const
+{
+	// Check that both end points are within the world (which means the whole line must be)
+	if (!IsInWorld(x0, z0, r) || !IsInWorld(x1, z1, r))
+		return true;
+
+	CFixedVector2D posMin (std::min(x0, x1) - r, std::min(z0, z1) - r);
+	CFixedVector2D posMax (std::max(x0, x1) + r, std::max(z0, z1) + r);
+
+	// actual radius used for unit-unit collisions. If relaxClearanceForUnits, will be smaller to allow more overlap.
+	entity_pos_t unitUnitRadius = r;
+	if (relaxClearanceForUnits)
+		unitUnitRadius -= entity_pos_t::FromInt(1)/2;
+
+	std::vector<entity_id_t> unitShapes;
+	m_UnitSubdivision.GetInRange(unitShapes, posMin, posMax);
+	for (const entity_id_t& shape : unitShapes)
+	{
+		std::map<u32, UnitShape>::const_iterator it = m_UnitShapes.find(shape);
+		ENSURE(it != m_UnitShapes.end());
+
+		if (!filter.TestShape(UNIT_INDEX_TO_TAG(it->first), it->second.flags, it->second.group, INVALID_ENTITY))
+			continue;
+
+		CFixedVector2D center(it->second.x, it->second.z);
+		CFixedVector2D halfSize(it->second.clearance + unitUnitRadius, it->second.clearance + unitUnitRadius);
+		if (Geometry::TestRayAASquare(CFixedVector2D(x0, z0) - center, CFixedVector2D(x1, z1) - center, halfSize))
+			return true;
+	}
+	return false;
+}
+
 
 bool CCmpObstructionManager::TestStaticShape(const IObstructionTestFilter& filter,
 	entity_pos_t x, entity_pos_t z, entity_pos_t a, entity_pos_t w, entity_pos_t h,

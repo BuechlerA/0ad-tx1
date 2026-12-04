@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,13 +18,18 @@
 #ifndef INCLUDED_GAME
 #define INCLUDED_GAME
 
-#include "graphics/Color.h"
+#include "lib/code_annotation.h"
+#include "lib/os_path.h"
+#include "lib/types.h"
 #include "ps/CStr.h"
 #include "ps/Errors.h"
-#include "lib/os_path.h"
-#include "scriptinterface/ScriptTypes.h"
 #include "simulation2/helpers/Player.h"
 
+#include <algorithm>
+#include <cmath>
+#include <iosfwd>
+#include <js/TypeDecls.h>
+#include <string>
 #include <vector>
 
 class CGameView;
@@ -32,6 +37,7 @@ class CSimulation2;
 class CTurnManager;
 class CWorld;
 class IReplayLogger;
+struct CColor;
 
 /**
  * The container that holds the rules, resources and attributes of the game.
@@ -83,15 +89,16 @@ class CGame
 
 	/**
 	 * tx1-mainline: a turn's work spread over the frames after it, so no one frame carries it all:
-	 * 1 = the turn's second half is due, 2 = the GUI's SimulationUpdate and the script engine's garbage
-	 * collection, 3 = the AI's setup and computation for the next turn (a frame per AI player).
+	 * 1 = the turn's second half is due, 2 = its tail (the AI reads the state, the pathfinder's grid), 3 = the
+	 * GUI's SimulationUpdate and the script engine's garbage collection, 4 = the AI's computation for the next
+	 * turn (a frame per AI player), then its commands queued.
 	 */
 	int m_DeferredTurnWork = 0;
 
 	/**
 	 * tx1-mainline: what this frame's update carried, for the frame pacer's log (main.cpp):
-	 * 1 = a turn's start, 16 = its second half, 2 = the GUI's update, 4 = the AIs' computation, 8 = the
-	 * garbage collection.
+	 * 1 = a turn's start, 16 = its second half, 32 = its tail, 2 = the GUI's update, 4 = the AIs' computation,
+	 * 8 = the garbage collection.
 	 */
 	int m_FrameWork = 0;
 
@@ -130,6 +137,8 @@ public:
 	int GetViewedPlayerID();
 	void SetViewedPlayerID(player_id_t playerID);
 
+	bool CheatsEnabled() const;
+
 	/**
 	 * Check if the game is finished by testing if there's a winner.
 	 * It is used to end a non visual autostarted game.
@@ -139,6 +148,11 @@ public:
 	bool IsGameFinished() const;
 
 	/**
+	 * Check if the given player has been defeated or won the game.
+	 */
+	bool PlayerFinished(player_id_t playerID) const;
+
+	/**
 	 * Retrieving player colors from scripts is slow, so this updates an
 	 * internal cache of all players' colors.
 	 * Call this just before rendering, so it will always have the latest
@@ -146,7 +160,7 @@ public:
 	 */
 	void CachePlayerColors();
 
-	CColor GetPlayerColor(player_id_t player) const;
+	const CColor& GetPlayerColor(player_id_t player) const;
 
 	/**
 	 * Get m_GameStarted.
@@ -227,9 +241,10 @@ private:
 
 	std::vector<CColor> m_PlayerColors;
 
-	int LoadInitialState();
-	std::string m_InitialSavedState; // valid between RegisterInit and LoadInitialState
+	int LoadInitialState(const std::string& savedState);
 	bool m_IsSavedGame; // true if loading a saved game; false for a new game
+
+	bool m_CheatsEnabled;
 
 	int LoadVisualReplayData();
 	OsPath m_ReplayPath;

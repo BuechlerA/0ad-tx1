@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,12 +24,19 @@
 #ifndef INCLUDED_MODELRENDERER
 #define INCLUDED_MODELRENDERER
 
-#include <memory>
-
 #include "graphics/MeshManager.h"
 #include "graphics/RenderableObject.h"
-#include "graphics/SColor.h"
-#include "renderer/VertexArray.h"
+#include "lib/types.h"
+
+#include <memory>
+#include <vector>
+
+class CModel;
+class CShaderDefines;
+class CVector3D;
+namespace Renderer::Backend { class IDeviceCommandContext; }
+struct SColor4ub;
+template <typename T> class VertexArrayIterator;
 
 class RenderModifier;
 typedef std::shared_ptr<RenderModifier> RenderModifierPtr;
@@ -42,9 +49,6 @@ typedef std::shared_ptr<ModelVertexRenderer> ModelVertexRendererPtr;
 
 class ModelRenderer;
 typedef std::shared_ptr<ModelRenderer> ModelRendererPtr;
-
-class CModel;
-class CShaderDefines;
 
 /**
  * Class CModelRData: Render data that is maintained per CModel.
@@ -132,7 +136,17 @@ public:
 	 * Must be called before any rendering calls and after all models
 	 * for this frame have been submitted.
 	 */
-	virtual void PrepareModels() = 0;
+	virtual void PrepareModels(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext) = 0;
+
+	/**
+	 * Upload renderer data for all previously submitted models to backend.
+	 *
+	 * Must be called before any rendering calls and after all models
+	 * for this frame have been prepared.
+	 */
+	virtual void UploadModels(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext) = 0;
 
 	/**
 	 * EndFrame: Remove all models from the list of submitted
@@ -157,7 +171,9 @@ public:
 	 * If flags is non-zero, only models that contain flags in their
 	 * CModel::GetFlags() are rendered.
 	 */
-	virtual void Render(const RenderModifierPtr& modifier, const CShaderDefines& context, int cullGroup, int flags) = 0;
+	virtual void Render(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const RenderModifierPtr& modifier, const CShaderDefines& context, int cullGroup, int flags) = 0;
 
 	/**
 	 * CopyPositionAndNormals: Copy unanimated object-space vertices and
@@ -247,10 +263,7 @@ public:
 
 /**
  * Implementation of ModelRenderer that loads the appropriate shaders for
- * rendering each model, and that batches by shader (and by mesh and texture).
- *
- * Note that the term "Shader" is somewhat misleading, as this handled
- * fixed-function rendering using the same API as real GLSL/ARB shaders.
+ * rendering each model, and that batches by shader technique (and by mesh and texture).
  */
 class ShaderModelRenderer : public ModelRenderer
 {
@@ -258,13 +271,18 @@ class ShaderModelRenderer : public ModelRenderer
 
 public:
 	ShaderModelRenderer(ModelVertexRendererPtr vertexrender);
-	virtual ~ShaderModelRenderer();
+	~ShaderModelRenderer() override;
 
 	// Batching implementations
-	virtual void Submit(int cullGroup, CModel* model);
-	virtual void PrepareModels();
-	virtual void EndFrame();
-	virtual void Render(const RenderModifierPtr& modifier, const CShaderDefines& context, int cullGroup, int flags);
+	void Submit(int cullGroup, CModel* model) override;
+	void PrepareModels(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext) override;
+	void UploadModels(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext) override;
+	void EndFrame() override;
+	void Render(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const RenderModifierPtr& modifier, const CShaderDefines& context, int cullGroup, int flags) override;
 
 private:
 	struct ShaderModelRendererInternals;

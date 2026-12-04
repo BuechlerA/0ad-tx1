@@ -18,15 +18,20 @@
     <SelectionGroupName>units/rome/infantry_spearman_b</SelectionGroupName>
     <GenericName>Veteran Spearman</GenericName>
     <SpecificName>Triārius</SpecificName>
-    <Icon>units/rome_infantry_spearman.png</Icon>
-    <RequiredTechnology>phase_town</RequiredTechnology>
-    <Formations datatype="tokens">
-      special/formations/anti_cavalry
-    </Formations>
+    <Icon>units/rome/infantry_spearman.png</Icon>
+    <Requirements>
+      <Techs datatype="tokens">phase_town</Techs>
+    </Requirements>
+    <Tooltip>Elite rank Spearmen can be promoted to champion Centurions.</Tooltip>
   </Identity>
   <Promotion>
     <Entity>units/rome/infantry_spearman_a</Entity>
   </Promotion>
+  <UnitAI>
+    <Formations datatype="tokens">
+      special/formations/anti_cavalry
+    </Formations>
+  </UnitAI>
   <VisualActor>
     <Actor>units/romans/infantry_spearman_b.xml</Actor>
   </VisualActor>

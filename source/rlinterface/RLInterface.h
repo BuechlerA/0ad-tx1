@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,12 +18,17 @@
 #ifndef INCLUDED_RLINTERFACE
 #define INCLUDED_RLINTERFACE
 
+#include "lib/code_annotation.h"
 #include "simulation2/helpers/Player.h"
 #include "third_party/mongoose/mongoose.h"
 
 #include <condition_variable>
+#include <exception>
 #include <mutex>
+#include <string>
 #include <vector>
+
+struct mg_context;
 
 namespace RL
 {
@@ -57,6 +62,11 @@ struct GameMessage
 	std::vector<GameCommand> commands;
 };
 
+struct SetupError : std::exception
+{
+	using std::exception::exception;
+};
+
 /**
  * Implements an interface providing fundamental capabilities required for reinforcement
  * learning (over HTTP).
@@ -84,6 +94,7 @@ class Interface
 	NONCOPYABLE(Interface);
 public:
 	Interface(const char* server_address);
+	~Interface();
 
 	/**
 	 * Non-blocking call to process any pending messages from the RL client.
@@ -149,7 +160,7 @@ private:
 	std::string GetGameState() const;
 
 private:
-	GameMessage m_GameMessage;
+	GameMessage m_GameMessage{GameMessageType::None};
 	ScenarioConfig m_ScenarioConfig;
 	std::string m_ReturnValue;
 	bool m_NeedsGameState = false;
@@ -158,10 +169,10 @@ private:
 	std::mutex m_MsgLock;
 	std::condition_variable m_MsgApplied;
 	std::string m_Code;
+
+	mg_context* m_Context;
 };
 
 }
-
-extern std::unique_ptr<RL::Interface> g_RLInterface;
 
 #endif // INCLUDED_RLINTERFACE

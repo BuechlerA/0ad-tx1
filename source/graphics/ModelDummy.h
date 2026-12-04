@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,6 +19,10 @@
 #define INCLUDED_MODELDUMMY
 
 #include "graphics/ModelAbstract.h"
+#include "lib/code_annotation.h"
+#include "lib/posix/posix_types.h"
+
+#include <memory>
 
 /**
  * Empty placeholder ModelAbstract implementation, to render nothing.
@@ -30,16 +34,15 @@ class CModelDummy final : public CModelAbstract
 public:
 
 	CModelDummy() = default;
-	virtual ~CModelDummy() = default;
+	~CModelDummy() override = default;
 
-	virtual CModelAbstract* Clone() const { return new CModelDummy(); }
-	virtual CModelDummy* ToCModelDummy() { return this; }
+	std::unique_ptr<CModelAbstract> Clone() const override { return std::make_unique<CModelDummy>(); }
+	CModelDummy* ToCModelDummy() override { return this; }
 
-	virtual void CalcBounds() {};
-	virtual void SetDirtyRec(int) {};
-	virtual void SetTerrainDirty(ssize_t, ssize_t, ssize_t, ssize_t) {}
-	virtual void ValidatePosition() {};
-	virtual void InvalidatePosition() {};
+	void CalcBounds() override {}
+	void SetTerrainDirty(ssize_t, ssize_t, ssize_t, ssize_t) override {}
+	void ValidatePosition() override {}
+	void InvalidatePosition() override {}
 };
 
 #endif // INCLUDED_MODELDUMMY

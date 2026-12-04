@@ -10,9 +10,8 @@
         <prop actor="props/structures/romans/camp_tents.xml" attachpoint="root"/>
         <prop actor="props/structures/romans/camp_tentflaps.xml" attachpoint="root"/>
         <prop actor="props/structures/romans/camp_struct2_trans.xml" attachpoint="root"/>
-        <prop actor="props/structures/decals/dirt_7x7.xml" attachpoint="root"/>
-        <prop actor="props/structures/decals/gravel_5x5.xml" attachpoint="root"/>
         <prop actor="props/structures/romans/camp_turf.xml" attachpoint="root"/>
+        <prop actor="props/structures/decals/dirt_9x9.xml" attachpoint="root"/>
       </props>
       <textures>
         <texture file="props/palisade_main.png" name="baseTex"/>
@@ -26,10 +25,10 @@
     <variant name="ungarrisoned" frequency="1"/>
     <variant name="garrisoned">
       <props>
-        <prop actor="props/special/common/garrison_flag_rome.xml" attachpoint="garrisoned"/>
-        <prop actor="props/special/common/garrison_flag_rome.xml" attachpoint="garrisoned2"/>
-        <prop actor="props/special/common/garrison_flag_rome.xml" attachpoint="garrisoned3"/>
-        <prop actor="props/special/common/garrison_flag_rome.xml" attachpoint="garrisoned4"/>
+        <prop actor="props/special/common/garrison_flag_rome.xml" attachpoint="garrisoned" selectable="false"/>
+        <prop actor="props/special/common/garrison_flag_rome.xml" attachpoint="garrisoned2" selectable="false"/>
+        <prop actor="props/special/common/garrison_flag_rome.xml" attachpoint="garrisoned3" selectable="false"/>
+        <prop actor="props/special/common/garrison_flag_rome.xml" attachpoint="garrisoned4" selectable="false"/>
       </props>
     </variant>
   </group>

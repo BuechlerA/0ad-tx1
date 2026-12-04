@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,22 +17,46 @@
 
 #include "precompiled.h"
 
-#include "FunctionWrapper.h"
-#include "ScriptContext.h"
-#include "ScriptExtraHeaders.h"
 #include "ScriptInterface.h"
-#include "ScriptStats.h"
-#include "StructuredClone.h"
 
 #include "lib/debug.h"
+#include "lib/file/vfs/vfs_path.h"
+#include "lib/file/vfs/vfs_util.h"
 #include "lib/utf8.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/Filesystem.h"
 #include "ps/Profile.h"
-#include "ps/utf16string.h"
+#include "ps/Profiler2.h"
+#include "ps/ThreadUtil.h"
+#include "scriptinterface/FunctionWrapper.h"
+#include "scriptinterface/ModuleLoader.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptContext.h"
+#include "scriptinterface/ScriptStats.h"
+#include "scriptinterface/StructuredClone.h"
 
-#include <map>
+#include <cstdio>
+#include <cstring>
+#include <js/CallAndConstruct.h>
+#include <js/Class.h>
+#include <js/ComparisonOperators.h>
+#include <js/CompilationAndEvaluation.h>
+#include <js/CompileOptions.h>
+#include <js/GCVector.h>
+#include <js/GlobalObject.h>
+#include <js/PropertyAndElement.h>
+#include <js/PropertyDescriptor.h>
+#include <js/Realm.h>
+#include <js/RealmOptions.h>
+#include <js/SourceText.h>
+#include <jsapi.h>
+#include <mozilla/Maybe.h>
 #include <string>
+#include <vector>
+
+namespace JS { class Compartment; }
+namespace mozilla { union Utf8Unit; }
 
 #define BOOST_MULTI_INDEX_DISABLE_SERIALIZATION
 #include <boost/preprocessor/punctuation/comma_if.hpp>
@@ -43,8 +67,6 @@
 #include <boost/flyweight/no_locking.hpp>
 #include <boost/flyweight/no_tracking.hpp>
 
-#include "valgrind.h"
-
 /**
  * @file
  * Abstractions of various SpiderMonkey features.
@@ -54,12 +76,13 @@
 
 struct ScriptInterface_impl
 {
-	ScriptInterface_impl(const char* nativeScopeName, const std::shared_ptr<ScriptContext>& context);
+	ScriptInterface_impl(const char* nativeScopeName, ScriptContext& context,
+		JS::Compartment* compartment, std::function<bool(const VfsPath&)> allowModule);
 	~ScriptInterface_impl();
 
 	// Take care to keep this declaration before heap rooted members. Destructors of heap rooted
 	// members have to be called before the context destructor.
-	std::shared_ptr<ScriptContext> m_context;
+	ScriptContext& m_context;
 
 	friend ScriptRequest;
 	private:
@@ -69,6 +92,7 @@ struct ScriptInterface_impl
 	public:
 		boost::rand48* m_rng;
 		JS::PersistentRootedObject m_nativeScope; // native function scope object
+	Script::ModuleLoader m_ModuleLoader;
 };
 
 /**
@@ -109,7 +133,7 @@ JSClassOps global_classops = {
 	nullptr, nullptr,
 	nullptr, nullptr,
 	nullptr, nullptr, nullptr,
-	nullptr, nullptr, nullptr,
+	nullptr, nullptr,
 	JS_GlobalObjectTraceHook
 };
 
@@ -216,7 +240,7 @@ JS::Value deepfreeze(const ScriptInterface& scriptInterface, JS::HandleValue val
 		return JS::UndefinedValue();
 	}
 
-	Script::FreezeObject(rq, val, true);
+	Script::DeepFreezeObject(rq, val);
 	return val;
 }
 
@@ -302,14 +326,24 @@ bool ScriptInterface::Math_random(JSContext* cx, uint argc, JS::Value* vp)
 	return true;
 }
 
-ScriptInterface_impl::ScriptInterface_impl(const char* nativeScopeName, const std::shared_ptr<ScriptContext>& context) :
-	m_context(context), m_cx(context->GetGeneralJSContext()), m_glob(context->GetGeneralJSContext()), m_nativeScope(context->GetGeneralJSContext())
+ScriptInterface_impl::ScriptInterface_impl(const char* nativeScopeName, ScriptContext& context,
+	JS::Compartment* compartment, std::function<bool(const VfsPath&)> allowModule) :
+	m_context(context), m_cx(context.GetGeneralJSContext()), m_glob(context.GetGeneralJSContext()),
+	m_nativeScope(context.GetGeneralJSContext()),
+	m_ModuleLoader{std::move(allowModule)}
 {
 	JS::RealmCreationOptions creationOpt;
 	// Keep JIT code during non-shrinking GCs. This brings a quite big performance improvement.
 	creationOpt.setPreserveJitCode(true);
 	// Enable uneval
 	creationOpt.setToSourceEnabled(true);
+
+	if (compartment)
+		creationOpt.setExistingCompartment(compartment);
+	else
+		// This is the default behaviour.
+		creationOpt.setNewCompartmentAndZone();
+
 	JS::RealmOptions opt(creationOpt, JS::RealmBehaviors{});
 
 	m_glob = JS_NewGlobalObject(m_cx, &global_class, nullptr, JS::OnNewGlobalHookOption::FireOnNewGlobalHook, opt);
@@ -334,17 +368,39 @@ ScriptInterface_impl::ScriptInterface_impl(const char* nativeScopeName, const st
 	ScriptFunction::Register<&ProfileStop>(m_cx, m_nativeScope, "ProfileStop");
 	ScriptFunction::Register<&ProfileAttribute>(m_cx, m_nativeScope, "ProfileAttribute");
 
-	m_context->RegisterRealm(JS::GetObjectRealmOrNull(m_glob));
+	m_context.RegisterRealm(JS::GetObjectRealmOrNull(m_glob));
 }
 
 ScriptInterface_impl::~ScriptInterface_impl()
 {
-	m_context->UnRegisterRealm(JS::GetObjectRealmOrNull(m_glob));
+	m_context.UnRegisterRealm(JS::GetObjectRealmOrNull(m_glob));
 }
 
-ScriptInterface::ScriptInterface(const char* nativeScopeName, const char* debugName, const std::shared_ptr<ScriptContext>& context) :
-	m(std::make_unique<ScriptInterface_impl>(nativeScopeName, context))
+ScriptInterface::ScriptInterface(const char* nativeScopeName, const char* debugName, ScriptContext& context,
+	std::function<bool(const VfsPath&)> allowModule) :
+	m{std::make_unique<ScriptInterface_impl>(nativeScopeName, context, nullptr,
+		std::move(allowModule))}
 {
+	// Profiler stats table isn't thread-safe, so only enable this on the main thread
+	if (Threading::IsMainThread())
+	{
+		if (g_ScriptStatsTable)
+			g_ScriptStatsTable->Add(this, debugName);
+	}
+
+	ScriptRequest rq(this);
+	m_CmptPrivate.pScriptInterface = this;
+	JS::SetRealmPrivate(JS::GetObjectRealmOrNull(rq.glob), (void*)&m_CmptPrivate);
+}
+
+ScriptInterface::ScriptInterface(const char* nativeScopeName, const char* debugName,
+	const ScriptInterface& neighbor, std::function<bool(const VfsPath& path)> allowModule)
+{
+	ScriptRequest nrq(neighbor);
+	JS::Compartment* comp = JS::GetCompartmentForRealm(JS::GetCurrentRealmOrNull(nrq.cx));
+	m = std::make_unique<ScriptInterface_impl>(nativeScopeName, neighbor.GetContext(), comp,
+		std::move(allowModule));
+
 	// Profiler stats table isn't thread-safe, so only enable this on the main thread
 	if (Threading::IsMainThread())
 	{
@@ -359,6 +415,7 @@ ScriptInterface::ScriptInterface(const char* nativeScopeName, const char* debugN
 
 ScriptInterface::~ScriptInterface()
 {
+	m->m_context.RunJobs();
 	if (Threading::IsMainThread())
 	{
 		if (g_ScriptStatsTable)
@@ -433,12 +490,17 @@ bool ScriptInterface::ReplaceNondeterministicRNG(boost::rand48& rng)
 
 JSContext* ScriptInterface::GetGeneralJSContext() const
 {
-	return m->m_context->GetGeneralJSContext();
+	return m->m_context.GetGeneralJSContext();
 }
 
-std::shared_ptr<ScriptContext> ScriptInterface::GetContext() const
+ScriptContext& ScriptInterface::GetContext() const
 {
 	return m->m_context;
+}
+
+Script::ModuleLoader& ScriptInterface::GetModuleLoader() const
+{
+	return m->m_ModuleLoader;
 }
 
 void ScriptInterface::CallConstructor(JS::HandleValue ctor, JS::HandleValueArray argv, JS::MutableHandleValue out) const
@@ -451,8 +513,11 @@ void ScriptInterface::CallConstructor(JS::HandleValue ctor, JS::HandleValueArray
 		return;
 	}
 
-	JS::RootedObject ctorObj(rq.cx, &ctor.toObject());
-	out.setObjectOrNull(JS_New(rq.cx, ctorObj, argv));
+	JS::RootedObject objOut(rq.cx);
+	if (!JS::Construct(rq.cx, ctor, argv, &objOut))
+		out.setNull();
+	else
+		out.setObjectOrNull(objOut);
 }
 
 void ScriptInterface::DefineCustomObjectType(JSClass *clasp, JSNative constructor, uint minArgs, JSPropertySpec *ps, JSFunctionSpec *fs, JSPropertySpec *static_ps, JSFunctionSpec *static_fs)
@@ -467,8 +532,8 @@ void ScriptInterface::DefineCustomObjectType(JSClass *clasp, JSNative constructo
 	}
 
 	JS::RootedObject global(rq.cx, rq.glob);
-	JS::RootedObject obj(rq.cx, JS_InitClass(rq.cx, global, nullptr,
-	                                           clasp,
+	JS::RootedObject obj(rq.cx, JS_InitClass(rq.cx, global,
+	                                           clasp, nullptr, clasp->name,
 	                                           constructor, minArgs,     // Constructor, min args
 	                                           ps, fs,                   // Properties, methods
 	                                           static_ps, static_fs));   // Constructor properties, methods
@@ -488,7 +553,7 @@ void ScriptInterface::DefineCustomObjectType(JSClass *clasp, JSNative constructo
 
 JSObject* ScriptInterface::CreateCustomObject(const std::string& typeName) const
 {
-	std::map<std::string, CustomType>::const_iterator it = m_CustomObjectTypes.find(typeName);
+	std::unordered_map<std::string, CustomType>::const_iterator it = m_CustomObjectTypes.find(typeName);
 
 	if (it == m_CustomObjectTypes.end())
 		throw PSERROR_Scripting_TypeDoesNotExist();
@@ -508,11 +573,11 @@ bool ScriptInterface::SetGlobal_(const char* name, JS::HandleValue value, bool r
 		return false;
 	if (found)
 	{
-		JS::Rooted<JS::PropertyDescriptor> desc(rq.cx);
-		if (!JS_GetOwnPropertyDescriptor(rq.cx, global, name, &desc))
+		JS::Rooted<mozilla::Maybe<JS::PropertyDescriptor>> desc(rq.cx);
+		if (!JS_GetOwnPropertyDescriptor(rq.cx, global, name, &desc) || !desc.isSome())
 			return false;
 
-		if (!desc.writable())
+		if (!desc->writable())
 		{
 			if (!replace)
 			{
@@ -522,7 +587,7 @@ bool ScriptInterface::SetGlobal_(const char* name, JS::HandleValue value, bool r
 
 			// This is not supposed to happen, unless the user has called SetProperty with constant = true on the global object
 			// instead of using SetGlobal.
-			if (!desc.configurable())
+			if (!desc->configurable())
 			{
 				ScriptException::Raise(rq, "The global \"%s\" is permanent and cannot be hotloaded", name);
 				return false;
@@ -597,6 +662,7 @@ bool ScriptInterface::LoadScript(const VfsPath& filename, const std::string& cod
 	// TODO: it would probably be better to not implicitly introduce JS scopes.
 	options.setFileAndLine(filenameStr.c_str(), 0);
 	options.setIsRunOnce(false);
+	options.setForceStrictMode();
 
 	JS::SourceText<mozilla::Utf8Unit> src;
 	ENSURE(src.init(rq.cx, code.c_str(), code.length(), JS::SourceOwnership::Borrowed));
@@ -626,6 +692,7 @@ bool ScriptInterface::LoadGlobalScript(const VfsPath& filename, const std::strin
 	JS::RootedValue rval(rq.cx);
 	JS::CompileOptions opts(rq.cx);
 	opts.setFileAndLine(filenameStr.c_str(), 1);
+	opts.setForceStrictMode();
 
 	JS::SourceText<mozilla::Utf8Unit> src;
 	ENSURE(src.init(rq.cx, code.c_str(), code.length(), JS::SourceOwnership::Borrowed));
@@ -638,7 +705,6 @@ bool ScriptInterface::LoadGlobalScript(const VfsPath& filename, const std::strin
 
 bool ScriptInterface::LoadGlobalScriptFile(const VfsPath& path) const
 {
-	ScriptRequest rq(this);
 	if (!VfsFileExists(path))
 	{
 		LOGERROR("File '%s' does not exist", path.string8());
@@ -657,21 +723,7 @@ bool ScriptInterface::LoadGlobalScriptFile(const VfsPath& path) const
 
 	CStr code = file.DecodeUTF8(); // assume it's UTF-8
 
-	uint lineNo = 1;
-	// CompileOptions does not copy the contents of the filename string pointer.
-	// Passing a temporary string there will cause undefined behaviour, so we create a separate string to avoid the temporary.
-	std::string filenameStr = path.string8();
-
-	JS::RootedValue rval(rq.cx);
-	JS::CompileOptions opts(rq.cx);
-	opts.setFileAndLine(filenameStr.c_str(), lineNo);
-	JS::SourceText<mozilla::Utf8Unit> src;
-	ENSURE(src.init(rq.cx, code.c_str(), code.length(), JS::SourceOwnership::Borrowed));
-	if (JS::Evaluate(rq.cx, opts, src, &rval))
-		return true;
-
-	ScriptException::CatchPending(rq);
-	return false;
+	return LoadGlobalScript(path, code);
 }
 
 bool ScriptInterface::Eval(const char* code) const
@@ -681,6 +733,7 @@ bool ScriptInterface::Eval(const char* code) const
 
 	JS::CompileOptions opts(rq.cx);
 	opts.setFileAndLine("(eval)", 1);
+	opts.setForceStrictMode();
 	JS::SourceText<mozilla::Utf8Unit> src;
 	ENSURE(src.init(rq.cx, code, strlen(code), JS::SourceOwnership::Borrowed));
 	if (JS::Evaluate(rq.cx, opts, src, &rval))
@@ -696,6 +749,7 @@ bool ScriptInterface::Eval(const char* code, JS::MutableHandleValue rval) const
 
 	JS::CompileOptions opts(rq.cx);
 	opts.setFileAndLine("(eval)", 1);
+	opts.setForceStrictMode();
 	JS::SourceText<mozilla::Utf8Unit> src;
 	ENSURE(src.init(rq.cx, code, strlen(code), JS::SourceOwnership::Borrowed));
 	if (JS::Evaluate(rq.cx, opts, src, rval))

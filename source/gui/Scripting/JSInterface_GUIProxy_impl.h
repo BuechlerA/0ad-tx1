@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,14 +20,39 @@
 #include "JSInterface_GUIProxy.h"
 
 #include "gui/CGUI.h"
-#include "gui/CGUISetting.h"
 #include "gui/ObjectBases/IGUIObject.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "scriptinterface/FunctionWrapper.h"
-#include "scriptinterface/ScriptExtraHeaders.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptConversions.h"
 #include "scriptinterface/ScriptRequest.h"
 
+#include <js/CallAndConstruct.h>
+#include <js/CallArgs.h>
+#include <js/Class.h>
+#include <js/Object.h>
+#include <js/Proxy.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <js/friend/ErrorMessages.h>
+#include <jsapi.h>
+#include <jspubtd.h>
+#include <map>
+#include <memory>
+#include <cstddef>
 #include <string>
+#include <string_view>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+
+class JSObject;
+class ScriptInterface;
+
+#ifndef INCLUDED_JSI_GUIPROXY_IMP
+#define INCLUDED_JSI_GUIPROXY_IMP
 
 template <typename T>
 JSI_GUIProxy<T>& JSI_GUIProxy<T>::Singleton()
@@ -78,6 +103,17 @@ public:
 		return true;
 	}
 
+	virtual std::vector<std::string_view> getPropsNames() const override
+	{
+		std::vector<std::string_view> result;
+		result.reserve(m_Functions.size());
+
+		for (const auto& [key, value] : m_Functions)
+			result.emplace_back(key);
+
+		return result;
+	}
+
 protected:
 	std::unordered_map<std::string, JS::PersistentRootedObject> m_Functions;
 };
@@ -88,7 +124,7 @@ IGUIObject* IGUIProxyObject::FromPrivateSlot<IGUIObject>(JSObject* obj)
 {
 	if (!obj)
 		return nullptr;
-	if (JS_GetClass(obj) != &JSInterface_GUIProxy::ClassDefinition())
+	if (JS::GetClass(obj) != &JSInterface_GUIProxy::ClassDefinition())
 		return nullptr;
 	return UnsafeFromPrivateSlot<IGUIObject>(obj);
 }
@@ -162,7 +198,8 @@ std::unique_ptr<IGUIProxyObject> JSI_GUIProxy<T>::CreateJSObject(const ScriptReq
 }
 
 template <typename T>
-bool JSI_GUIProxy<T>::get(JSContext* cx, JS::HandleObject proxy, JS::HandleValue UNUSED(receiver), JS::HandleId id, JS::MutableHandleValue vp) const
+bool JSI_GUIProxy<T>::get(JSContext* cx, JS::HandleObject proxy, JS::HandleValue /*receiver*/,
+	JS::HandleId id, JS::MutableHandleValue vp) const
 {
 	ScriptRequest rq(cx);
 
@@ -232,7 +269,7 @@ bool JSI_GUIProxy<T>::get(JSContext* cx, JS::HandleObject proxy, JS::HandleValue
 
 template <typename T>
 bool JSI_GUIProxy<T>::set(JSContext* cx, JS::HandleObject proxy, JS::HandleId id, JS::HandleValue vp,
-							JS::HandleValue UNUSED(receiver), JS::ObjectOpResult& result) const
+	JS::HandleValue /*receiver*/, JS::ObjectOpResult& result) const
 {
 	T* e = IGUIProxyObject::FromPrivateSlot<T>(proxy.get());
 	if (!e)
@@ -267,7 +304,7 @@ bool JSI_GUIProxy<T>::set(JSContext* cx, JS::HandleObject proxy, JS::HandleId id
 	// Use onWhatever to set event handlers
 	if (propName.substr(0, 2) == "on")
 	{
-		if (vp.isPrimitive() || vp.isNull() || !JS_ObjectIsFunction(&vp.toObject()))
+		if (vp.isPrimitive() || vp.isNull() || !JS::IsCallable(&vp.toObject()))
 		{
 			LOGERROR("on- event-handlers must be functions");
 			return result.fail(JSMSG_NOT_FUNCTION);
@@ -307,7 +344,7 @@ bool JSI_GUIProxy<T>::delete_(JSContext* cx, JS::HandleObject proxy, JS::HandleI
 		return result.fail(JSMSG_BAD_PROP_ID);
 
 	// event handlers
-	if (propName.substr(0, 2) == "on")
+	if (std::string_view{propName}.substr(0, 2) == "on")
 	{
 		CStr eventName(propName.substr(2));
 		e->UnsetScriptHandler(eventName);
@@ -317,3 +354,83 @@ bool JSI_GUIProxy<T>::delete_(JSContext* cx, JS::HandleObject proxy, JS::HandleI
 	LOGERROR("Only event handlers can be deleted from GUI objects!");
 	return result.fail(JSMSG_BAD_PROP_ID);
 }
+
+template<typename T>
+bool JSI_GUIProxy<T>::ownPropertyKeys(JSContext* cx, JS::HandleObject proxy, JS::MutableHandleIdVector props) const
+{
+	ScriptRequest rq(cx);
+
+	T* e = IGUIProxyObject::FromPrivateSlot<T>(proxy.get());
+	if (!e)
+		return false;
+
+	// Add common properties.
+	static constexpr std::array<const char*, 3> keys = {
+		"name",
+		"parent",
+		"children"
+	};
+
+	for (const char* key : keys)
+	{
+		JS::RootedString str(cx, JS_NewStringCopyZ(cx, key));
+		if (!str)
+			return false;
+
+		JS::RootedId id(cx);
+		if (!JS_StringToId(cx, str, &id))
+			return false;
+
+		if (!props.append(id))
+			return false;
+	}
+
+	// Add settings.
+	for (const auto& [name, setting] : e->m_Settings)
+	{
+		JS::RootedString str(cx, JS_NewStringCopyZ(cx, name.c_str()));
+		JS::RootedId id(cx);
+		if (!str || !JS_StringToId(cx, str, &id) || !props.append(id))
+			return false;
+	}
+
+	// Add script handlers.
+	for (const auto& [name, scriptHandler] : e->m_ScriptHandlers)
+	{
+		JS::RootedString str(cx, JS_NewStringCopyZ(cx, fmt::format("on{}", name).c_str()));
+		JS::RootedId id(cx);
+		if (!str || !JS_StringToId(cx, str, &id) || !props.append(id))
+			return false;
+	}
+
+	// Add properties from the cache.
+	using PropertyCache = typename PropCache::type;
+	const PropertyCache* data = static_cast<const PropertyCache*>(static_cast<const GUIProxyProps*>(js::GetProxyReservedSlot(proxy, 0).toPrivate()));
+	for (const auto& key : data->getPropsNames()) {
+		JS::RootedString str(cx, JS_NewStringCopyZ(cx, key.data()));
+		JS::RootedId id(cx);
+		if (!str || !JS_StringToId(cx, str, &id) || !props.append(id))
+			return false;
+	}
+
+	return true;
+}
+
+template<typename T>
+bool JSI_GUIProxy<T>::getOwnPropertyDescriptor(JSContext* cx, JS::HandleObject proxy, JS::HandleId id, JS::MutableHandle<mozilla::Maybe<JS::PropertyDescriptor>> desc) const
+{
+	JS::RootedValue value(cx);
+
+	if (!this->get(cx, proxy, JS::UndefinedHandleValue, id, &value))
+		return false;
+
+	if (value.isUndefined())
+	{
+		desc.set(mozilla::Nothing());
+		return true;
+	}
+
+	desc.set(mozilla::Some(JS::PropertyDescriptor::Data(value, JSPROP_ENUMERATE | JSPROP_READONLY)));
+	return true;
+}
+#endif // INCLUDED_JSI_GUIPROXY_IMP

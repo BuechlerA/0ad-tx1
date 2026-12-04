@@ -43,6 +43,10 @@
 				"name": "Force move",
 				"desc": "Modifier to move to a point instead of another action (e.g. gather)."
 			},
+			"session.capture": {
+				"name": "Force capture",
+				"desc": "Modifier to capture instead of another action (e.g. attack)."
+			},
 			"session.attack": {
 				"name": "Force attack",
 				"desc": "Modifier to attack instead of another action (e.g. capture)."
@@ -174,6 +178,14 @@
 			"session.flareactivate": {
 				"name": "Flare (toggle)",
 				"desc": "Set the cursor to Flare. The hotkey can be released."
+			},
+			"session.calltoarms": {
+				"name": "Call to arms",
+				"desc": "Send the selected units on attack move to the specified location after dropping resources."
+			},
+			"session.focusfire": {
+				"name": "Focus Fire",
+				"desc": "Exclusively control a building's arrows without setting a rallypoint."
 			}
 		}
 	}

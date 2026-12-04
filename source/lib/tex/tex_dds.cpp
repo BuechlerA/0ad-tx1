@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -26,12 +26,26 @@
 
 #include "precompiled.h"
 
-#include "lib/byte_order.h"
-#include "lib/bits.h"
-#include "lib/timer.h"
-#include "lib/allocators/shared_ptr.h"
 #include "tex_codec.h"
 
+#include "lib/alignment.h"
+#include "lib/allocators/shared_ptr.h"
+#include "lib/bits.h"
+#include "lib/byte_order.h"
+#include "lib/code_annotation.h"
+#include "lib/debug.h"
+#include "lib/lib.h"
+#include "lib/os_path.h"
+#include "lib/posix/posix_types.h"
+#include "lib/status.h"
+#include "lib/tex/tex.h"
+#include "lib/tex/tex_internal.h"
+#include "lib/timer.h"
+#include "lib/types.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <memory>
 
 // NOTE: the convention is bottom-up for DDS, but there's no way to tell.
 
@@ -226,7 +240,7 @@ struct S3tcDecompressInfo
 	u8* out;
 };
 
-static void s3tc_decompress_level(size_t UNUSED(level), size_t level_w, size_t level_h,
+static void s3tc_decompress_level(size_t /*level*/, size_t level_w, size_t level_h,
 	const u8* RESTRICT level_data, size_t level_data_size, void* RESTRICT cbData)
 {
 	S3tcDecompressInfo* di = (S3tcDecompressInfo*)cbData;
@@ -397,7 +411,7 @@ static Status decode_pf(const DDS_PIXELFORMAT* pf, size_t& bpp, size_t& flags)
 
 	// check struct size
 	if(read_le32(&pf->dwSize) != sizeof(DDS_PIXELFORMAT))
-		WARN_RETURN(ERR::TEX_INVALID_SIZE);
+		return ERR::TEX_INVALID_SIZE;
 
 	// determine type
 	const size_t pf_flags = (size_t)read_le32(&pf->dwFlags);
@@ -432,7 +446,7 @@ static Status decode_pf(const DDS_PIXELFORMAT* pf, size_t& bpp, size_t& flags)
 			// DDS is storing images in a format that requires no processing,
 			// we do not allow any weird orderings that require runtime work.
 			// instead, the artists must export with the correct settings.
-			WARN_RETURN(ERR::TEX_FMT_INVALID);
+			return ERR::TEX_FMT_INVALID;
 		}
 
 		RETURN_STATUS_IF_ERR(tex_validate_plain_format(bpp, (int)flags));
@@ -446,10 +460,10 @@ static Status decode_pf(const DDS_PIXELFORMAT* pf, size_t& bpp, size_t& flags)
 		bpp = pf_bpp;
 
 		if(pf_bpp != 8)
-			WARN_RETURN(ERR::TEX_FMT_INVALID);
+			return ERR::TEX_FMT_INVALID;
 
 		if(pf_a_mask != 0xFF)
-			WARN_RETURN(ERR::TEX_FMT_INVALID);
+			return ERR::TEX_FMT_INVALID;
 		flags |= TEX_GREY;
 
 		RETURN_STATUS_IF_ERR(tex_validate_plain_format(bpp, (int)flags));
@@ -480,12 +494,12 @@ static Status decode_pf(const DDS_PIXELFORMAT* pf, size_t& bpp, size_t& flags)
 			break;
 
 		default:
-			WARN_RETURN(ERR::TEX_FMT_INVALID);
+			return ERR::TEX_FMT_INVALID;
 		}
 	}
 	// .. neither uncompressed nor compressed - invalid
 	else
-		WARN_RETURN(ERR::TEX_FMT_INVALID);
+		return ERR::TEX_FMT_INVALID;
 
 	return INFO::OK;
 }
@@ -499,7 +513,7 @@ static Status decode_sd(const DDS_HEADER* sd, size_t& w, size_t& h, size_t& bpp,
 {
 	// check header size
 	if(read_le32(&sd->dwSize) != sizeof(*sd))
-		WARN_RETURN(ERR::CORRUPTED);
+		return ERR::CORRUPTED;
 
 	// flags (indicate which fields are valid)
 	const size_t sd_flags = (size_t)read_le32(&sd->dwFlags);
@@ -507,7 +521,7 @@ static Status decode_sd(const DDS_HEADER* sd, size_t& w, size_t& h, size_t& bpp,
 	// note: we can't guess dimensions - the image may not be square.
 	const size_t sd_req_flags = DDSD_CAPS|DDSD_HEIGHT|DDSD_WIDTH|DDSD_PIXELFORMAT;
 	if((sd_flags & sd_req_flags) != sd_req_flags)
-		WARN_RETURN(ERR::TEX_INCOMPLETE_HEADER);
+		return ERR::TEX_INCOMPLETE_HEADER;
 
 	// image dimensions
 	h = (size_t)read_le32(&sd->dwHeight);
@@ -537,7 +551,7 @@ static Status decode_sd(const DDS_HEADER* sd, size_t& w, size_t& h, size_t& bpp,
 	if(sd_flags & DDSD_PITCH)
 	{
 		if(sd_pitch_or_size != Align<4>(pitch))
-			DEBUG_WARN_ERR(ERR::CORRUPTED);
+			return ERR::CORRUPTED;
 	}
 	if(sd_flags & DDSD_LINEARSIZE)
 	{
@@ -545,7 +559,7 @@ static Status decode_sd(const DDS_HEADER* sd, size_t& w, size_t& h, size_t& bpp,
 		// so allow values close to that as well
 		const ssize_t totalSize = ssize_t(pitch*stored_h*1.333333f);
 		if(sd_pitch_or_size != pitch*stored_h && std::abs(ssize_t(sd_pitch_or_size)-totalSize) > 64)
-			DEBUG_WARN_ERR(ERR::CORRUPTED);
+			return ERR::CORRUPTED;
 	}
 	// note: both flags set would be invalid; no need to check for that,
 	// though, since one of the above tests would fail.
@@ -559,7 +573,7 @@ static Status decode_sd(const DDS_HEADER* sd, size_t& w, size_t& h, size_t& bpp,
 			// mipmap chain is incomplete
 			// note: DDS includes the base level in its count, hence +1.
 			if(mipmap_count != ceil_log2(std::max(w,h))+1)
-				WARN_RETURN(ERR::TEX_FMT_INVALID);
+				return ERR::TEX_FMT_INVALID;
 			flags |= TEX_MIPMAPS;
 		}
 	}
@@ -569,17 +583,19 @@ static Status decode_sd(const DDS_HEADER* sd, size_t& w, size_t& h, size_t& bpp,
 	{
 		const size_t depth = (size_t)read_le32(&sd->dwDepth);
 		if(depth)
-			WARN_RETURN(ERR::NOT_SUPPORTED);
+			return ERR::NOT_SUPPORTED;
 	}
 
 	// check caps
 	// .. this is supposed to be set, but don't bail if not (pointless)
-	ENSURE(sd->dwCaps & DDSCAPS_TEXTURE);
+	if (!(sd->dwCaps & DDSCAPS_TEXTURE))
+		return ERR::CORRUPTED;
 	// .. sanity check: warn if mipmap flag not set (don't bail if not
 	// because we've already made the decision).
 	const bool mipmap_cap = (sd->dwCaps & DDSCAPS_MIPMAP) != 0;
 	const bool mipmap_flag = (flags & TEX_MIPMAPS) != 0;
-	ENSURE(mipmap_cap == mipmap_flag);
+	if (mipmap_cap != mipmap_flag)
+		return ERR::CORRUPTED;
 	// note: we do not check for cubemaps and volume textures (not supported)
 	// because the file may still have useful data we can read.
 
@@ -601,13 +617,13 @@ bool TexCodecDds::is_ext(const OsPath& extension) const
 }
 
 
-size_t TexCodecDds::hdr_size(const u8* UNUSED(file)) const
+size_t TexCodecDds::hdr_size(const u8* /*file*/) const
 {
 	return 4+sizeof(DDS_HEADER);
 }
 
 
-Status TexCodecDds::decode(u8* RESTRICT data, size_t UNUSED(size), Tex* RESTRICT t) const
+Status TexCodecDds::decode(u8* RESTRICT data, size_t /*size*/, Tex* RESTRICT t) const
 {
 	const DDS_HEADER* sd = (const DDS_HEADER*)(data+4);
 	RETURN_STATUS_IF_ERR(decode_sd(sd, t->m_Width, t->m_Height, t->m_Bpp, t->m_Flags));
@@ -615,7 +631,7 @@ Status TexCodecDds::decode(u8* RESTRICT data, size_t UNUSED(size), Tex* RESTRICT
 }
 
 
-Status TexCodecDds::encode(Tex* RESTRICT UNUSED(t), DynArray* RESTRICT UNUSED(da)) const
+Status TexCodecDds::encode(Tex* RESTRICT, DynArray* RESTRICT) const
 {
 	// note: do not return ERR::NOT_SUPPORTED et al. because that would
 	// break tex_write (which assumes either this, 0 or errors are returned).

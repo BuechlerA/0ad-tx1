@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,21 +20,55 @@
 #include "GUIManager.h"
 
 #include "gui/CGUI.h"
-#include "lib/timer.h"
+#include "gui/SGUIMessage.h"
+#include "lib/debug.h"
+#include "lib/file/vfs/vfs_path.h"
+#include "lib/file/vfs/vfs_util.h"
+#include "lib/utf8.h"
 #include "ps/CLogger.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
-#include "ps/GameSetup/Config.h"
 #include "ps/Profile.h"
+#include "ps/Profiler2.h"
+#include "ps/VideoMode.h"
+#include "ps/XMB/XMBData.h"
+#include "ps/XMB/XMBStorage.h"
 #include "ps/XML/Xeromyces.h"
+#include "ps/containers/StaticVector.h"
 #include "scriptinterface/FunctionWrapper.h"
+#include "scriptinterface/Object.h"
 #include "scriptinterface/ScriptContext.h"
+#include "scriptinterface/ScriptConversions.h"
 #include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "scriptinterface/StructuredClone.h"
+#include "simulation2/system/Component.h"
+
+#include <algorithm>
+#include <iterator>
+#include <js/Equality.h>
+#include <js/GCVector.h>
+#include <js/Promise.h>
+#include <js/RootingAPI.h>
+#include <js/String.h>
+#include <js/Symbol.h>
+#include <js/Value.h>
+#include <js/ValueArray.h>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace
+{
+
+const CStr EVENT_NAME_GAME_LOAD_PROGRESS = "GameLoadProgress";
+const CStr EVENT_NAME_WINDOW_RESIZED = "WindowResized";
+constexpr const char* START_ATLAS{"startAtlas"};
+
+} // anonymous namespace
 
 CGUIManager* g_GUI = nullptr;
-
-const CStr CGUIManager::EventNameWindowResized = "WindowResized";
-
 
 // General TODOs:
 //
@@ -60,16 +94,16 @@ static Status ReloadChangedFileCB(void* param, const VfsPath& path)
 	return static_cast<CGUIManager*>(param)->ReloadChangedFile(path);
 }
 
-CGUIManager::CGUIManager()
+CGUIManager::CGUIManager(ScriptContext& scriptContext, ScriptInterface& scriptInterface) :
+	m_ScriptContext{scriptContext},
+	m_ScriptInterface{scriptInterface}
 {
-	m_ScriptContext = g_ScriptContext;
-	m_ScriptInterface.reset(new ScriptInterface("Engine", "GUIManager", m_ScriptContext));
-	m_ScriptInterface->SetCallbackData(this);
-	m_ScriptInterface->LoadGlobalScripts();
+	m_ScriptInterface.SetCallbackData(this);
+	m_ScriptInterface.LoadGlobalScripts();
 
-	if (!CXeromyces::AddValidator(g_VFS, "gui_page", "gui/gui_page.rng"))
+	if (!g_Xeromyces.AddValidator(g_VFS, "gui_page", "gui/gui_page.rng"))
 		LOGERROR("CGUIManager: failed to load GUI page grammar file 'gui/gui_page.rng'");
-	if (!CXeromyces::AddValidator(g_VFS, "gui", "gui/gui.rng"))
+	if (!g_Xeromyces.AddValidator(g_VFS, "gui", "gui/gui.rng"))
 		LOGERROR("CGUIManager: failed to load GUI XML grammar file 'gui/gui.rng'");
 
 	RegisterFileReloadFunc(ReloadChangedFileCB, this);
@@ -97,41 +131,44 @@ void CGUIManager::SwitchPage(const CStrW& pageName, const ScriptInterface* srcSc
 		initDataClone = Script::WriteStructuredClone(rq, initData);
 	}
 
-	m_PageStack.clear();
-
-	PushPage(pageName, initDataClone, JS::UndefinedHandleValue);
-}
-
-void CGUIManager::PushPage(const CStrW& pageName, Script::StructuredClone initData, JS::HandleValue callbackFunction)
-{
-	// Store the callback handler in the current GUI page before opening the new one
-	if (!m_PageStack.empty() && !callbackFunction.isUndefined())
-		m_PageStack.back().SetCallbackFunction(*m_ScriptInterface, callbackFunction);
-
-	// Push the page prior to loading its contents, because that may push
-	// another GUI page on init which should be pushed on top of this new page.
-	m_PageStack.emplace_back(pageName, initData);
-	m_PageStack.back().LoadPage(m_ScriptContext);
-}
-
-void CGUIManager::PopPage(Script::StructuredClone args)
-{
-	if (m_PageStack.size() < 2)
+	if (!m_PageStack.empty())
 	{
-		debug_warn(L"Tried to pop GUI page when there's < 2 in the stack");
-		return;
+		// Make sure we unfocus anything on the current page.
+		m_PageStack.back().gui->SendFocusMessage(GUIM_LOST_FOCUS);
+		m_PageStack.clear();
 	}
 
-	m_PageStack.pop_back();
-	m_PageStack.back().PerformCallbackFunction(args);
+	OpenChildPage(pageName, initDataClone);
+}
+
+JS::Value CGUIManager::OpenChildPage(const CStrW& pageName, Script::StructuredClone initData)
+{
+	// Store the callback handler in the current GUI page before opening the new one
+	JS::RootedValue promise{m_ScriptInterface.GetGeneralJSContext(), [&]
+		{
+			if (m_PageStack.empty())
+				return JS::UndefinedValue();
+
+			CGUI& currentPage = *m_PageStack.back().gui;
+			// Make sure we unfocus anything on the current page.
+			currentPage.SendFocusMessage(GUIM_LOST_FOCUS);
+			return m_PageStack.back().ReplacePromise(*currentPage.GetScriptInterface());
+		}()};
+
+	// Emplace the page prior to loading its contents, because that may open
+	// another GUI page on init which should be emplaced on top of this new page.
+	m_PageStack.emplace_back(pageName, initData);
+	m_PageStack.back().LoadPage(m_ScriptContext);
+
+	return promise;
 }
 
 CGUIManager::SGUIPage::SGUIPage(const CStrW& pageName, const Script::StructuredClone initData)
-	: m_Name(pageName), initData(initData), inputs(), gui(), callbackFunction()
+	: m_Name(pageName), initData(initData)
 {
 }
 
-void CGUIManager::SGUIPage::LoadPage(std::shared_ptr<ScriptContext> scriptContext)
+void CGUIManager::SGUIPage::LoadPage(ScriptContext& scriptContext)
 {
 	// If we're hotloading then try to grab some data from the previous page
 	Script::StructuredClone hotloadData;
@@ -139,17 +176,21 @@ void CGUIManager::SGUIPage::LoadPage(std::shared_ptr<ScriptContext> scriptContex
 	{
 		std::shared_ptr<ScriptInterface> scriptInterface = gui->GetScriptInterface();
 		ScriptRequest rq(scriptInterface);
-
-		JS::RootedValue global(rq.cx, rq.globalValue());
-		JS::RootedValue hotloadDataVal(rq.cx);
-		ScriptFunction::Call(rq, global, "getHotloadData", &hotloadDataVal);
+		JS::RootedValue hotloadDataVal(rq.cx, gui->GetHotloadData(rq));
 		hotloadData = Script::WriteStructuredClone(rq, hotloadDataVal);
 	}
 
-	g_CursorName = g_DefaultCursor;
+	g_VideoMode.ResetCursor();
 	inputs.clear();
 	gui.reset(new CGUI(scriptContext));
+	const ScriptRequest rq{gui->GetScriptInterface()};
 
+	{
+		JS::RootedString jsName{rq.cx, JS_NewStringCopyZ(rq.cx, START_ATLAS)};
+		JS::RootedValue symbol{rq.cx, JS::SymbolValue(JS::NewSymbol(rq.cx, jsName))};
+		JS::RootedValue nativeScope{rq.cx, JS::ObjectValue(*rq.nativeScope)};
+		Script::SetProperty(rq, nativeScope, START_ATLAS, symbol, true);
+	}
 	gui->AddObjectTypes();
 
 	VfsPath path = VfsPath("gui") / m_Name;
@@ -171,6 +212,7 @@ void CGUIManager::SGUIPage::LoadPage(std::shared_ptr<ScriptContext> scriptContex
 		return;
 	}
 
+	VfsPath rootModule;
 	XERO_ITER_EL(root, node)
 	{
 		if (node.GetNodeName() != elmt_include)
@@ -185,7 +227,6 @@ void CGUIManager::SGUIPage::LoadPage(std::shared_ptr<ScriptContext> scriptContex
 		PROFILE2("load gui xml");
 		PROFILE2_ATTR("name: %s", name.c_str());
 
-		TIMER(nameW.c_str());
 		if (name.back() == '/')
 		{
 			VfsPath currentDirectory = VfsPath("gui") / nameW;
@@ -203,69 +244,83 @@ void CGUIManager::SGUIPage::LoadPage(std::shared_ptr<ScriptContext> scriptContex
 
 	gui->LoadedXmlFiles();
 
-	std::shared_ptr<ScriptInterface> scriptInterface = gui->GetScriptInterface();
-	ScriptRequest rq(scriptInterface);
+	scriptContext.RunJobs();
+	if (gui->m_LoadModuleResult.has_value())
+	{
+		gui->m_LoadModuleResult->moduleNamespace = gui->m_LoadModuleResult->iterator->Get();
+		++gui->m_LoadModuleResult->iterator;
+	}
 
-	JS::RootedValue initDataVal(rq.cx);
 	JS::RootedValue hotloadDataVal(rq.cx);
-	JS::RootedValue global(rq.cx, rq.globalValue());
-
-	if (initData)
-		Script::ReadStructuredClone(rq, initData, &initDataVal);
 
 	if (hotloadData)
 		Script::ReadStructuredClone(rq, hotloadData, &hotloadDataVal);
 
-	if (Script::HasProperty(rq, global, "init") &&
-	    !ScriptFunction::CallVoid(rq, global, "init", initDataVal, hotloadDataVal))
-		LOGERROR("GUI page '%s': Failed to call init() function", utf8_from_wstring(m_Name));
+	sendingPromise = std::make_shared<JS::PersistentRootedObject>(rq.cx);
+	// Assigning to `sendingPromise` isn't possible after `init` has been called because `init` might
+	// replace this page. So a local copy has to be made.
+	const std::shared_ptr<JS::PersistentRootedObject> localPromise{sendingPromise};
+
+	JS::RootedObject returnObject{rq.cx, gui->CallPageInit(rq, initData, hotloadDataVal,
+		utf8_from_wstring(m_Name))};
+
+	*localPromise = returnObject ? returnObject : JS::NewPromiseObject(rq.cx, nullptr);
 }
 
-void CGUIManager::SGUIPage::SetCallbackFunction(ScriptInterface& scriptInterface, JS::HandleValue callbackFunc)
+JS::Value CGUIManager::SGUIPage::ReplacePromise(ScriptInterface& scriptInterface)
 {
-	if (!callbackFunc.isObject())
-	{
-		LOGERROR("Given callback handler is not an object!");
-		return;
-	}
+	const ScriptRequest rq{scriptInterface};
+	receivingPromise = std::make_shared<JS::PersistentRootedObject>(rq.cx,
+			JS::NewPromiseObject(rq.cx, nullptr));
 
-	ScriptRequest rq(scriptInterface);
-
-	if (!JS_ObjectIsFunction(&callbackFunc.toObject()))
-	{
-		LOGERROR("Given callback handler is not a function!");
-		return;
-	}
-
-	callbackFunction = std::make_shared<JS::PersistentRootedValue>(scriptInterface.GetGeneralJSContext(), callbackFunc);
+	return JS::ObjectValue(**receivingPromise);
 }
 
-void CGUIManager::SGUIPage::PerformCallbackFunction(Script::StructuredClone args)
+std::optional<CGUIManager::SGUIPage::CloseResult> CGUIManager::SGUIPage::MaybeClose(const bool topmostPage)
 {
-	if (!callbackFunction)
-		return;
+	if (JS::GetPromiseState(*sendingPromise) == JS::PromiseState::Pending)
+		return std::nullopt;
+
+	// Make sure we unfocus anything on the current page.
+	gui->SendFocusMessage(GUIM_LOST_FOCUS);
+
+	const ScriptRequest rq{gui->GetScriptInterface()};
+	JS::RootedValue arg{rq.cx, JS::GetPromiseResult(*sendingPromise)};
+	const bool rejected{JS::GetPromiseState(*sendingPromise) == JS::PromiseState::Rejected};
+	if (topmostPage)
+	{
+		JS::RootedValue nativeScope{rq.cx, JS::ObjectValue(*rq.nativeScope)};
+		JS::RootedValue symbol{rq.cx};
+		Script::GetProperty(rq, nativeScope, START_ATLAS, &symbol);
+		bool equals;
+		if (!JS::StrictlyEqual(rq.cx, arg, symbol, &equals))
+			throw std::runtime_error{"Error while comparing return value to a symbol."};
+
+		if (equals)
+			return CGUIManager::SGUIPage::CloseResult{nullptr, rejected};
+	}
+	return CGUIManager::SGUIPage::CloseResult{Script::WriteStructuredClone(rq, arg), rejected};
+}
+
+void CGUIManager::SGUIPage::Refocus(const CloseResult& result)
+{
+	ENSURE(receivingPromise);
 
 	std::shared_ptr<ScriptInterface> scriptInterface = gui->GetScriptInterface();
 	ScriptRequest rq(scriptInterface);
 
 	JS::RootedObject globalObj(rq.cx, rq.glob);
 
-	JS::RootedValue funcVal(rq.cx, *callbackFunction);
-
-	// Delete the callback function, so that it is not called again
-	callbackFunction.reset();
+	JS::RootedObject recv(rq.cx, *std::exchange(receivingPromise, nullptr));
 
 	JS::RootedValue argVal(rq.cx);
-	if (args)
-		Script::ReadStructuredClone(rq, args, &argVal);
+	Script::ReadStructuredClone(rq, result.arg, &argVal);
 
-	JS::RootedValueVector paramData(rq.cx);
-	ignore_result(paramData.append(argVal));
+	// This only resolves the promise, it doesn't call the continuation.
+	(result.rejected ? JS::RejectPromise : JS::ResolvePromise)(rq.cx, recv, argVal);
 
-	JS::RootedValue result(rq.cx);
-
-	if(!JS_CallFunctionValue(rq.cx, globalObj, funcVal, paramData, &result))
-		ScriptException::CatchPending(rq);
+	// We return to a page where some object might have been focused.
+	gui->SendFocusMessage(GUIM_GOT_FOCUS);
 }
 
 Status CGUIManager::ReloadChangedFile(const VfsPath& path)
@@ -334,8 +389,7 @@ InReaction CGUIManager::HandleEvent(const SDL_Event_* ev)
 
 void CGUIManager::SendEventToAll(const CStr& eventName) const
 {
-	// Save an immutable copy so iterators aren't invalidated by handlers
-	PageStackType pageStack = m_PageStack;
+	const auto pageStack = GetCopyOfFrozenStack();
 
 	for (const SGUIPage& p : pageStack)
 		p.gui->SendEventToAll(eventName);
@@ -344,45 +398,68 @@ void CGUIManager::SendEventToAll(const CStr& eventName) const
 
 void CGUIManager::SendEventToAll(const CStr& eventName, JS::HandleValueArray paramData) const
 {
-	// Save an immutable copy so iterators aren't invalidated by handlers
-	PageStackType pageStack = m_PageStack;
+	const auto pageStack = GetCopyOfFrozenStack();
 
 	for (const SGUIPage& p : pageStack)
 		p.gui->SendEventToAll(eventName, paramData);
 }
 
-void CGUIManager::TickObjects()
+std::optional<bool> CGUIManager::TickObjects()
 {
 	PROFILE3("gui tick");
 
 	// We share the script context with everything else that runs in the same thread.
 	// This call makes sure we trigger GC regularly even if the simulation is not running.
-	m_ScriptInterface->GetContext()->MaybeIncrementalGC(1.0f);
+	m_ScriptContext.MaybeIncrementalGC();
 
-	// Save an immutable copy so iterators aren't invalidated by tick handlers
-	PageStackType pageStack = m_PageStack;
+	const auto pageStack = GetCopyOfFrozenStack();
 
 	for (const SGUIPage& p : pageStack)
-		p.gui->TickObjects();
+	{
+		const ScriptRequest rq{p.gui->GetScriptInterface()};
+		JS::RootedObject newSendingPromise{rq.cx, p.gui->TickObjects(rq, p.initData,
+			utf8_from_wstring(p.m_Name))};
+		if (newSendingPromise)
+			(*p.sendingPromise) = newSendingPromise;
+	}
+
+	m_ScriptContext.RunJobs();
+
+	while (!m_PageStack.empty())
+	{
+		const size_t stackSize{m_PageStack.size()};
+		const std::optional<SGUIPage::CloseResult> result{
+			m_PageStack.back().MaybeClose(stackSize == 1)};
+		if (!result.has_value())
+			break;
+		ENSURE(m_PageStack.size() == stackSize);
+		m_PageStack.pop_back();
+		if (m_PageStack.empty())
+			return !result.value().arg;
+		else
+			m_PageStack.back().Refocus(result.value());
+
+		m_ScriptContext.RunJobs();
+	}
+	return std::nullopt;
 }
 
-void CGUIManager::Draw() const
+void CGUIManager::Draw(CCanvas2D& canvas) const
 {
-	PROFILE3_GPU("gui");
+	PROFILE3("gui");
 
 	for (const SGUIPage& p : m_PageStack)
-		p.gui->Draw();
+		p.gui->Draw(canvas);
 }
 
 void CGUIManager::UpdateResolution()
 {
-	// Save an immutable copy so iterators aren't invalidated by event handlers
-	PageStackType pageStack = m_PageStack;
+	const auto pageStack = GetCopyOfFrozenStack();
 
 	for (const SGUIPage& p : pageStack)
 	{
 		p.gui->UpdateResolution();
-		p.gui->SendEventToAll(EventNameWindowResized);
+		p.gui->SendEventToAll(EVENT_NAME_WINDOW_RESIZED);
 	}
 }
 
@@ -393,11 +470,27 @@ bool CGUIManager::TemplateExists(const std::string& templateName) const
 
 const CParamNode& CGUIManager::GetTemplate(const std::string& templateName)
 {
-	const CParamNode& templateRoot = m_TemplateLoader.GetTemplateFileData(templateName).GetChild("Entity");
+	const CParamNode& templateRoot = m_TemplateLoader.GetTemplateFileData(templateName).GetOnlyChild();
 	if (!templateRoot.IsOk())
 		LOGERROR("Invalid template found for '%s'", templateName.c_str());
 
 	return templateRoot;
+}
+
+void CGUIManager::DisplayLoadProgress(int percent, const wchar_t* pending_task)
+{
+	const ScriptInterface& scriptInterface = *(GetActiveGUI()->GetScriptInterface());
+	ScriptRequest rq(scriptInterface);
+
+	JS::RootedValueVector paramData(rq.cx);
+
+	std::ignore = paramData.append(JS::NumberValue(percent));
+
+	JS::RootedValue valPendingTask(rq.cx);
+	Script::ToJSVal(rq, &valPendingTask, pending_task);
+	std::ignore = paramData.append(valPendingTask);
+
+	SendEventToAll(EVENT_NAME_GAME_LOAD_PROGRESS, paramData);
 }
 
 // This returns a shared_ptr to make sure the CGUI doesn't get deallocated
@@ -407,4 +500,11 @@ std::shared_ptr<CGUI> CGUIManager::top() const
 {
 	ENSURE(m_PageStack.size());
 	return m_PageStack.back().gui;
+}
+
+PS::StaticVector<CGUIManager::SGUIPage, 16> CGUIManager::GetCopyOfFrozenStack() const
+{
+	PS::StaticVector<CGUIManager::SGUIPage, 16> stack;
+	std::copy(m_PageStack.begin(), m_PageStack.end(), std::back_inserter(stack));
+	return stack;
 }

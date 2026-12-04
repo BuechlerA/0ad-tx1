@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,61 +19,73 @@
 
 #include "Simulation2.h"
 
-#include "scriptinterface/FunctionWrapper.h"
-#include "scriptinterface/ScriptContext.h"
-#include "scriptinterface/ScriptInterface.h"
-#include "scriptinterface/JSON.h"
-#include "scriptinterface/StructuredClone.h"
-
-#include "simulation2/MessageTypes.h"
-#include "simulation2/system/ComponentManager.h"
-#include "simulation2/system/ParamNode.h"
-#include "simulation2/system/SimContext.h"
-#include "simulation2/components/ICmpAIManager.h"
-#include "simulation2/components/ICmpCommandQueue.h"
-#include "simulation2/components/ICmpTemplateManager.h"
-
 #include "graphics/MapReader.h"
 #include "graphics/Terrain.h"
-#include "lib/timer.h"
+#include "lib/debug.h"
+#include "lib/file/file_system.h"
 #include "lib/file/vfs/vfs_util.h"
+#include "lib/os_path.h"
+#include "lib/path.h"
+#include "lib/sysdep/filesystem.h"
+#include "lib/timer.h"
+#include "lib/types.h"
+#include "lib/utf8.h"
+#include "maths/Fixed.h"
 #include "maths/MathUtil.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/ConfigDB.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
 #include "ps/Loader.h"
 #include "ps/Profile.h"
+#include "ps/Profiler2.h"
 #include "ps/Pyrogenesis.h"
 #include "ps/Util.h"
-#include "ps/XML/Xeromyces.h"
+#include "scriptinterface/FunctionWrapper.h"
+#include "scriptinterface/JSON.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptContext.h"
+#include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
+#include "scriptinterface/StructuredClone.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/components/ICmpAIManager.h"
+#include "simulation2/components/ICmpCommandQueue.h"
+#include "simulation2/components/ICmpPathfinder.h"
+#include "simulation2/helpers/Player.h"
+#include "simulation2/helpers/SimulationCommand.h"
+#include "simulation2/system/Component.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
+#include <js/CallArgs.h>
+#include <js/RootingAPI.h>
+#include <js/Value.h>
 #include <memory>
+#include <set>
+#include <sstream>
 
 class CSimulation2Impl
 {
 public:
-	CSimulation2Impl(CUnitManager* unitManager, std::shared_ptr<ScriptContext> cx, CTerrain* terrain) :
-		m_SimContext(), m_ComponentManager(m_SimContext, cx),
-		m_EnableOOSLog(false), m_EnableSerializationTest(false), m_RejoinTestTurn(-1), m_TestingRejoin(false),
-		m_MapSettings(cx->GetGeneralJSContext()), m_InitAttributes(cx->GetGeneralJSContext())
+	CSimulation2Impl(CUnitManager* unitManager, ScriptContext& cx, CTerrain* terrain) :
+		m_SimContext{terrain, unitManager},
+		m_ComponentManager{m_SimContext, cx},
+		m_InitAttributes{cx.GetGeneralJSContext()},
+		m_MapSettings{cx.GetGeneralJSContext()},
+		// Tests won't have config initialised
+		m_EnableOOSLog{CConfigDB::GetIfInitialised("ooslog", false)},
+		m_EnableSerializationTest{CConfigDB::GetIfInitialised("serializationtest", false)},
+		// Handle bogus values of the arg
+		m_RejoinTestTurn{std::max(CConfigDB::GetIfInitialised("rejointest", -1), -1)}
 	{
-		m_SimContext.m_UnitManager = unitManager;
-		m_SimContext.m_Terrain = terrain;
 		m_ComponentManager.LoadComponentTypes();
 
 		RegisterFileReloadFunc(ReloadChangedFileCB, this);
-
-		// Tests won't have config initialised
-		if (CConfigDB::IsInitialised())
-		{
-			CFG_GET_VAL("ooslog", m_EnableOOSLog);
-			CFG_GET_VAL("serializationtest", m_EnableSerializationTest);
-			CFG_GET_VAL("rejointest", m_RejoinTestTurn);
-			if (m_RejoinTestTurn < 0) // Handle bogus values of the arg
-				m_RejoinTestTurn = -1;
-		}
 
 		if (m_EnableOOSLog)
 		{
@@ -102,8 +114,8 @@ public:
 		componentManager.AddSystemComponents(skipScriptedComponents, skipAI);
 	}
 
-	static bool LoadDefaultScripts(CComponentManager& componentManager, std::set<VfsPath>* loadedScripts);
-	static bool LoadScripts(CComponentManager& componentManager, std::set<VfsPath>* loadedScripts, const VfsPath& path);
+	static void LoadDefaultScripts(CComponentManager& componentManager, std::set<VfsPath>* loadedScripts);
+	static void LoadScripts(CComponentManager& componentManager, std::set<VfsPath>* loadedScripts, const VfsPath& path);
 	static bool LoadTriggerScripts(CComponentManager& componentManager, JS::HandleValue mapSettings, std::set<VfsPath>* loadedScripts);
 	Status ReloadChangedFile(const VfsPath& path);
 
@@ -117,6 +129,7 @@ public:
 	static void UpdateComponents(CSimContext& simContext, fixed turnLengthFixed, const std::vector<SimulationCommand>& commands);
 	static void UpdateComponentsStart(CSimContext& simContext, const std::vector<SimulationCommand>& commands);
 	static void UpdateComponentsFinish(CSimContext& simContext, fixed turnLengthFixed);
+	static void UpdateComponentsTail(CSimContext& simContext, bool pushAICommands);
 	void Interpolate(float simFrameLength, float frameOffset, float realFrameLength);
 
 	void DumpState();
@@ -134,28 +147,30 @@ public:
 
 	uint32_t m_TurnNumber;
 
-	// tx1-mainline: with m_DeferTurnWork (set by CGame), the GC and the AI's setup after a turn are left
-	// pending, for CGame to run in later frames; whatever is still pending runs before anything that needs it.
+	// tx1-mainline: with m_DeferTurnWork (set by CGame), a turn runs over several frames: its start (TurnStart, the
+	// queued commands) in the turn's frame, then FinishTurn (the Update messages on), then FinishTurnTail (the AI's
+	// read of the state, the pathfinder's grid), then the GC, then the AI's scripts a player per frame. Whatever is
+	// still pending runs before anything that needs it (CompleteTurn).
 	bool m_DeferTurnWork = false;
-	bool m_PendingGC = false;
-	bool m_PendingShrinkingGC = false;
-	bool m_PendingAIStart = false;
-	void RunDeferredGC();
-	void StartDeferredAI();
-	// tx1-mainline: and the turn itself in two halves: its start (TurnStart, the queued commands) in the turn's
-	// frame, the rest (the Update messages on) in the next one, by FinishTurn.
 	bool m_PendingTurnFinish = false;
+	bool m_PendingTurnTail = false;
+	bool m_PendingGC = false;
+	bool m_PendingAIPush = false;
 	fixed m_PendingTurnLength;
 	void FinishTurn();
+	void FinishTurnTail();
+	void RunDeferredGC();
+	void PushDeferredAICommands();
+	void CompleteTurn();
 
-	bool m_EnableOOSLog;
+	bool m_EnableOOSLog{false};
 	OsPath m_OOSLogPath;
 
 	// Functions and data for the serialization test mode: (see Update() for relevant comments)
 
-	bool m_EnableSerializationTest;
-	int m_RejoinTestTurn;
-	bool m_TestingRejoin;
+	bool m_EnableSerializationTest{false};
+	int m_RejoinTestTurn{-1};
+	bool m_TestingRejoin{false};
 
 	// Secondary simulation (NB: order matters for destruction).
 	std::unique_ptr<CComponentManager> m_SecondaryComponentManager;
@@ -189,7 +204,7 @@ public:
 		for (const SimulationCommand& command : commands)
 		{
 			JS::RootedValue tmpCommand(rqNew.cx, Script::CloneValueFromOtherCompartment(newScript, oldScript, command.data));
-			Script::FreezeObject(rqNew, tmpCommand, true);
+			Script::DeepFreezeObject(rqNew, tmpCommand);
 			SimulationCommand cmd(command.player, rqNew.cx, tmpCommand);
 			newCommands.emplace_back(std::move(cmd));
 		}
@@ -197,31 +212,27 @@ public:
 	}
 };
 
-bool CSimulation2Impl::LoadDefaultScripts(CComponentManager& componentManager, std::set<VfsPath>* loadedScripts)
+void CSimulation2Impl::LoadDefaultScripts(CComponentManager& componentManager, std::set<VfsPath>* loadedScripts)
 {
-	return (
-		LoadScripts(componentManager, loadedScripts, L"simulation/components/interfaces/") &&
-		LoadScripts(componentManager, loadedScripts, L"simulation/helpers/") &&
-		LoadScripts(componentManager, loadedScripts, L"simulation/components/")
-	);
+	LoadScripts(componentManager, loadedScripts, L"simulation/components/interfaces/");
+	LoadScripts(componentManager, loadedScripts, L"simulation/helpers/");
+	LoadScripts(componentManager, loadedScripts, L"simulation/components/");
 }
 
-bool CSimulation2Impl::LoadScripts(CComponentManager& componentManager, std::set<VfsPath>* loadedScripts, const VfsPath& path)
+void CSimulation2Impl::LoadScripts(CComponentManager& componentManager, std::set<VfsPath>* loadedScripts, const VfsPath& path)
 {
 	VfsPaths pathnames;
 	if (vfs::GetPathnames(g_VFS, path, L"*.js", pathnames) < 0)
-		return false;
+		throw CSimulation2::LoadScriptError{"Error enumerating " + path.string8()};
 
-	bool ok = true;
 	for (const VfsPath& scriptPath : pathnames)
 	{
 		if (loadedScripts)
 			loadedScripts->insert(scriptPath);
 		LOGMESSAGE("Loading simulation script '%s'", scriptPath.string8());
 		if (!componentManager.LoadScript(scriptPath))
-			ok = false;
+			throw CSimulation2::LoadScriptError{"Error loading " + scriptPath.string8()};
 	}
-	return ok;
 }
 
 bool CSimulation2Impl::LoadTriggerScripts(CComponentManager& componentManager, JS::HandleValue mapSettings, std::set<VfsPath>* loadedScripts)
@@ -300,19 +311,19 @@ void CSimulation2Impl::DumpSerializationTestState(SerializationTestState& state,
 {
 	if (!state.hash.empty())
 	{
-		std::ofstream file (OsString(path / (L"hash." + suffix)).c_str(), std::ofstream::out | std::ofstream::trunc);
+		std::ofstream file (OsString(path / (L"hash." + suffix)), std::ofstream::out | std::ofstream::trunc);
 		file << Hexify(state.hash);
 	}
 
 	if (!state.debug.str().empty())
 	{
-		std::ofstream file (OsString(path / (L"debug." + suffix)).c_str(), std::ofstream::out | std::ofstream::trunc);
+		std::ofstream file (OsString(path / (L"debug." + suffix)), std::ofstream::out | std::ofstream::trunc);
 		file << state.debug.str();
 	}
 
 	if (!state.state.str().empty())
 	{
-		std::ofstream file (OsString(path / (L"state." + suffix)).c_str(), std::ofstream::out | std::ofstream::trunc | std::ofstream::binary);
+		std::ofstream file (OsString(path / (L"state." + suffix)), std::ofstream::out | std::ofstream::trunc | std::ofstream::binary);
 		file << state.state.str();
 	}
 }
@@ -377,9 +388,8 @@ void CSimulation2Impl::InitRNGSeedAI()
 void CSimulation2Impl::Update(int turnLength, const std::vector<SimulationCommand>& commands)
 {
 	// tx1-mainline: anything the last turn left pending runs first, in the order it would have run.
-	FinishTurn();
+	CompleteTurn();
 	RunDeferredGC();
-	StartDeferredAI();
 
 	PROFILE3("sim update");
 	PROFILE2_ATTR("turn %d", (int)m_TurnNumber);
@@ -439,17 +449,23 @@ void CSimulation2Impl::Update(int turnLength, const std::vector<SimulationComman
 
 		m_SecondaryTerrain = std::make_unique<CTerrain>();
 
-		m_SecondaryContext = std::make_unique<CSimContext>();
-		m_SecondaryContext->m_Terrain = m_SecondaryTerrain.get();
+		m_SecondaryContext = std::make_unique<CSimContext>(m_SecondaryTerrain.get());
 
 		m_SecondaryComponentManager = std::make_unique<CComponentManager>(*m_SecondaryContext, scriptInterface.GetContext());
 		m_SecondaryComponentManager->LoadComponentTypes();
 
 		m_SecondaryLoadedScripts = std::make_unique<std::set<VfsPath>>();
-		ENSURE(LoadDefaultScripts(*m_SecondaryComponentManager, m_SecondaryLoadedScripts.get()));
+		LoadDefaultScripts(*m_SecondaryComponentManager, m_SecondaryLoadedScripts.get());
 		ResetComponentState(*m_SecondaryComponentManager, false, false);
 
 		ScriptRequest rq(scriptInterface);
+
+		// Clone InitAttributes.
+		{
+			const ScriptRequest rq2(m_SecondaryComponentManager->GetScriptInterface());
+			const JS::RootedValue initAttributesCloned(rq2.cx, Script::CloneValueFromOtherCompartment(m_SecondaryComponentManager->GetScriptInterface(), scriptInterface, m_InitAttributes));
+			m_SecondaryComponentManager->GetScriptInterface().SetGlobal("InitAttributes", initAttributesCloned, true, true, true);
+		}
 
 		// Load the trigger scripts after we have loaded the simulation.
 		{
@@ -476,7 +492,7 @@ void CSimulation2Impl::Update(int turnLength, const std::vector<SimulationComman
 			Script::GetProperty(rq, m_InitAttributes, "map", mapFile);
 
 			VfsPath mapfilename = VfsPath(mapFile).ChangeExtension(L".pmp");
-			mapReader->LoadMap(mapfilename, *scriptInterface.GetContext(), JS::UndefinedHandleValue,
+			mapReader->LoadMap(mapfilename, scriptInterface.GetContext(), JS::UndefinedHandleValue,
 				m_SecondaryTerrain.get(), NULL, NULL, NULL, NULL, NULL, NULL,
 				NULL, NULL, m_SecondaryContext.get(), INVALID_PLAYER, true); // throws exception on failure
 		}
@@ -524,39 +540,12 @@ void CSimulation2Impl::Update(int turnLength, const std::vector<SimulationComman
 		}
 	}
 
-	// Run the GC occasionally
-	// No delay because a lot of garbage accumulates in one turn and in non-visual replays there are
-	// much more turns in the same time than in normal games.
-	// Every 500 turns we run a shrinking GC, which decommits unused memory and frees all JIT code.
-	// Based on testing, this seems to be a good compromise between memory usage and performance.
-	// Also check the comment about gcPreserveCode in the ScriptInterface code and this forum topic:
-	// http://www.wildfiregames.com/forum/index.php?showtopic=18466&p=300323
-	//
 	// (TODO: we ought to schedule this for a frame where we're not
 	// running the sim update, to spread the load)
-	if (m_DeferTurnWork && !m_EnableOOSLog && !m_EnableSerializationTest)
-	{
-		// tx1-mainline: both wait for a later frame. Nothing changes the simulation's state before the next
-		// turn, so the AI reads the same state then, and computes the same commands.
-		m_PendingGC = true;
-		m_PendingShrinkingGC = m_TurnNumber % 500 == 0;
-		m_PendingAIStart = true;
-		++m_TurnNumber;
-		return;
-	}
-
-	if (m_TurnNumber % 500 == 0)
-		scriptInterface.GetContext()->ShrinkingGC();
-	else
-		scriptInterface.GetContext()->MaybeIncrementalGC(0.0f);
+	scriptInterface.GetContext().MaybeIncrementalGC();
 
 	if (m_EnableOOSLog)
 		DumpState();
-
-	// Start computing AI for the next turn
-	CmpPtr<ICmpAIManager> cmpAIManager(m_SimContext, SYSTEM_ENTITY);
-	if (cmpAIManager)
-		cmpAIManager->StartComputation();
 
 	++m_TurnNumber;
 }
@@ -568,10 +557,22 @@ void CSimulation2Impl::FinishTurn()
 	m_PendingTurnFinish = false;
 	PROFILE3("sim update finish");
 	UpdateComponentsFinish(m_SimContext, m_PendingTurnLength);
-	// As at the end of Update: the GC and the AI's setup wait for later frames too.
+	m_PendingTurnTail = true;
+}
+
+void CSimulation2Impl::FinishTurnTail()
+{
+	FinishTurn();
+	if (!m_PendingTurnTail)
+		return;
+	m_PendingTurnTail = false;
+	PROFILE3("sim update tail");
+	// The AI reads the state here, as in an undeferred turn; its scripts run in later frames (CGame::Update),
+	// and their commands are queued by PushDeferredAICommands before anything reads the queue.
+	UpdateComponentsTail(m_SimContext, false);
+	m_PendingAIPush = true;
+	// As at the end of Update: the GC waits for a later frame too.
 	m_PendingGC = true;
-	m_PendingShrinkingGC = m_TurnNumber % 500 == 0;
-	m_PendingAIStart = true;
 	++m_TurnNumber;
 }
 
@@ -580,27 +581,33 @@ void CSimulation2Impl::RunDeferredGC()
 	if (!m_PendingGC)
 		return;
 	m_PendingGC = false;
-	if (m_PendingShrinkingGC)
-		m_ComponentManager.GetScriptInterface().GetContext()->ShrinkingGC();
-	else
-		m_ComponentManager.GetScriptInterface().GetContext()->MaybeIncrementalGC(0.0f);
+	m_ComponentManager.GetScriptInterface().GetContext().MaybeIncrementalGC();
 }
 
-void CSimulation2Impl::StartDeferredAI()
+void CSimulation2Impl::PushDeferredAICommands()
 {
-	if (!m_PendingAIStart)
+	if (!m_PendingAIPush)
 		return;
-	m_PendingAIStart = false;
+	m_PendingAIPush = false;
+	PROFILE3("AI push commands");
 	CmpPtr<ICmpAIManager> cmpAIManager(m_SimContext, SYSTEM_ENTITY);
 	if (cmpAIManager)
-		cmpAIManager->StartComputation();
+		cmpAIManager->PushCommands();   // computes whatever is left first
+}
+
+void CSimulation2Impl::CompleteTurn()
+{
+	FinishTurn();
+	FinishTurnTail();
+	PushDeferredAICommands();
 }
 
 void CSimulation2Impl::UpdateComponents(CSimContext& simContext, fixed turnLengthFixed, const std::vector<SimulationCommand>& commands)
 {
-	// tx1-mainline: in two halves, which a deferred turn runs in different frames.
+	// tx1-mainline: in three parts, which a deferred turn runs in different frames.
 	UpdateComponentsStart(simContext, commands);
 	UpdateComponentsFinish(simContext, turnLengthFixed);
+	UpdateComponentsTail(simContext, true);
 }
 
 void CSimulation2Impl::UpdateComponentsStart(CSimContext& simContext, const std::vector<SimulationCommand>& commands)
@@ -620,10 +627,6 @@ void CSimulation2Impl::UpdateComponentsStart(CSimContext& simContext, const std:
 		componentManager.BroadcastMessage(msgTurnStart);
 	}
 
-	// Push AI commands onto the queue before we use them
-	CmpPtr<ICmpAIManager> cmpAIManager(simContext, SYSTEM_ENTITY);
-	if (cmpAIManager)
-		cmpAIManager->PushCommands();
 
 	CmpPtr<ICmpCommandQueue> cmpCommandQueue(simContext, SYSTEM_ENTITY);
 	if (cmpCommandQueue)
@@ -674,6 +677,23 @@ void CSimulation2Impl::UpdateComponentsFinish(CSimContext& simContext, fixed tur
 
 	// Clean up any entities destroyed during the simulation update
 	componentManager.FlushDestroyedComponents();
+}
+
+void CSimulation2Impl::UpdateComponentsTail(CSimContext& simContext, bool pushAICommands)
+{
+	CComponentManager& componentManager = simContext.GetComponentManager();
+	CmpPtr<ICmpPathfinder> cmpPathfinder(simContext, SYSTEM_ENTITY);
+
+	// Compute AI immediately at turn's end.
+	// (tx1-mainline: StartComputation reads the state now; without pushAICommands the computation and the push
+	// are left to the caller, which does both before the command queue is read or the state saved.)
+	CmpPtr<ICmpAIManager> cmpAIManager(simContext, SYSTEM_ENTITY);
+	if (cmpAIManager)
+	{
+		cmpAIManager->StartComputation();
+		if (pushAICommands)
+			cmpAIManager->PushCommands();
+	}
 
 	// Process all remaining moves
 	if (cmpPathfinder)
@@ -681,6 +701,8 @@ void CSimulation2Impl::UpdateComponentsFinish(CSimContext& simContext, fixed tur
 		cmpPathfinder->UpdateGrid();
 		cmpPathfinder->StartProcessingMoves(false);
 	}
+
+	componentManager.GetScriptInterface().GetContext().RunJobs();
 }
 
 void CSimulation2Impl::Interpolate(float simFrameLength, float frameOffset, float realFrameLength)
@@ -703,7 +725,7 @@ void CSimulation2Impl::DumpState()
 	std::stringstream name;\
 	name << std::setw(5) << std::setfill('0') << m_TurnNumber << ".txt";
 	const OsPath path = m_OOSLogPath / name.str();
-	std::ofstream file (OsString(path).c_str(), std::ofstream::out | std::ofstream::trunc);
+	std::ofstream file (OsString(path), std::ofstream::out | std::ofstream::trunc);
 
 	if (!DirectoryExists(m_OOSLogPath))
 	{
@@ -722,21 +744,18 @@ void CSimulation2Impl::DumpState()
 
 	m_ComponentManager.DumpDebugState(file, true);
 
-	std::ofstream binfile (OsString(path.ChangeExtension(L".dat")).c_str(), std::ofstream::out | std::ofstream::trunc | std::ofstream::binary);
+	std::ofstream binfile (OsString(path.ChangeExtension(L".dat")), std::ofstream::out | std::ofstream::trunc | std::ofstream::binary);
 	m_ComponentManager.SerializeState(binfile);
 }
 
 ////////////////////////////////////////////////////////////////
 
-CSimulation2::CSimulation2(CUnitManager* unitManager, std::shared_ptr<ScriptContext> cx, CTerrain* terrain) :
-	m(new CSimulation2Impl(unitManager, cx, terrain))
+CSimulation2::CSimulation2(CUnitManager* unitManager, ScriptContext& cx, CTerrain* terrain) :
+	m(std::make_unique<CSimulation2Impl>(unitManager, cx, terrain))
 {
 }
 
-CSimulation2::~CSimulation2()
-{
-	delete m;
-}
+CSimulation2::~CSimulation2() = default;
 
 // Forward all method calls to the appropriate CSimulation2Impl/CComponentManager methods:
 
@@ -783,7 +802,7 @@ void CSimulation2::DestroyEntity(entity_id_t ent)
 
 void CSimulation2::FlushDestroyedEntities()
 {
-	m->FinishTurn();        // tx1-mainline: the turn that destroyed them finishes first
+	m->CompleteTurn();      // tx1-mainline: the turn that destroyed them finishes first
 	m->m_ComponentManager.FlushDestroyedComponents();
 }
 
@@ -870,14 +889,14 @@ float CSimulation2::GetLastFrameOffset() const
 	return m->m_LastFrameOffset;
 }
 
-bool CSimulation2::LoadScripts(const VfsPath& path)
+void CSimulation2::LoadScripts(const VfsPath& path)
 {
-	return m->LoadScripts(m->m_ComponentManager, &m->m_LoadedScripts, path);
+	m->LoadScripts(m->m_ComponentManager, &m->m_LoadedScripts, path);
 }
 
-bool CSimulation2::LoadDefaultScripts()
+void CSimulation2::LoadDefaultScripts()
 {
-	return m->LoadDefaultScripts(m->m_ComponentManager, &m->m_LoadedScripts);
+	m->LoadDefaultScripts(m->m_ComponentManager, &m->m_LoadedScripts);
 }
 
 void CSimulation2::SetStartupScript(const std::string& code)
@@ -944,7 +963,7 @@ void CSimulation2::LoadMapSettings()
 	// Initialize here instead of in Update()
 	ScriptFunction::CallVoid(rq, global, "LoadMapSettings", m->m_MapSettings);
 
-	Script::FreezeObject(rq, m->m_InitAttributes, true);
+	Script::DeepFreezeObject(rq, m->m_InitAttributes);
 	GetScriptInterface().SetGlobal("InitAttributes", m->m_InitAttributes, true, true, true);
 
 	if (!m->m_StartupScript.empty())
@@ -971,22 +990,20 @@ void CSimulation2::ResetState(bool skipScriptedComponents, bool skipAI)
 
 bool CSimulation2::ComputeStateHash(std::string& outHash, bool quick)
 {
-	m->FinishTurn();        // tx1-mainline: the state as the turn left it
-	m->StartDeferredAI();
+	m->CompleteTurn();      // tx1-mainline: the state as the turn left it, the AI's commands queued
 	return m->m_ComponentManager.ComputeStateHash(outHash, quick);
 }
 
 bool CSimulation2::DumpDebugState(std::ostream& stream)
 {
-	m->FinishTurn();        // tx1-mainline: the state as the turn left it
+	m->CompleteTurn();      // tx1-mainline: the state as the turn left it
 	stream << "sim turn: " << m->m_TurnNumber << std::endl;
 	return m->m_ComponentManager.DumpDebugState(stream, true);
 }
 
 bool CSimulation2::SerializeState(std::ostream& stream)
 {
-	m->FinishTurn();        // tx1-mainline: the state as the turn left it
-	m->StartDeferredAI();
+	m->CompleteTurn();      // tx1-mainline: the state as the turn left it, the AI's commands queued
 	return m->m_ComponentManager.SerializeState(stream);
 }
 
@@ -1042,11 +1059,6 @@ static std::vector<std::string> GetJSONData(const VfsPath& path)
 std::vector<std::string> CSimulation2::GetRMSData()
 {
 	return GetJSONData(L"maps/random/");
-}
-
-std::vector<std::string> CSimulation2::GetCivData()
-{
-	return GetJSONData(L"simulation/data/civs/");
 }
 
 std::vector<std::string> CSimulation2::GetVictoryConditiondData()
@@ -1105,9 +1117,8 @@ void CSimulation2::SetDeferTurnWork(bool defer)
 	m->m_DeferTurnWork = defer;
 	if (!defer)
 	{
-		m->FinishTurn();
+		m->CompleteTurn();
 		m->RunDeferredGC();
-		m->StartDeferredAI();
 	}
 }
 
@@ -1116,12 +1127,22 @@ void CSimulation2::FinishDeferredTurn()
 	m->FinishTurn();
 }
 
+void CSimulation2::FinishDeferredTurnTail()
+{
+	m->FinishTurnTail();
+}
+
 void CSimulation2::RunDeferredGC()
 {
 	m->RunDeferredGC();
 }
 
-void CSimulation2::StartDeferredAI()
+bool CSimulation2::HasDeferredAICommands() const
 {
-	m->StartDeferredAI();
+	return m->m_PendingAIPush;
+}
+
+void CSimulation2::PushDeferredAICommands()
+{
+	m->PushDeferredAICommands();
 }

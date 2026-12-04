@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -20,26 +20,26 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
-/*
- * support routines for 2d texture access/writing.
- */
-
 #include "precompiled.h"
+
 #include "tex.h"
 
-#include <math.h>
-#include <stdlib.h>
-#include <algorithm>
-
-#include "lib/timer.h"
-#include "lib/bits.h"
+#include "lib/alignment.h"
+#include "lib/allocators/dynarray.h"
 #include "lib/allocators/shared_ptr.h"
-#include "lib/sysdep/cpu.h"
+#include "lib/bits.h"
+#include "lib/debug.h"
+#include "lib/posix/posix_types.h"
+#include "lib/tex/tex_codec.h"
+#include "lib/timer.h"
 
-#include "tex_codec.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
 
-
-static const StatusDefinition texStatusDefinitions[] = {
+static const StatusDefinition texStatusDefinitions[] =
+{
+	{ ERR::TEX_UNKNOWN_FORMAT, L"Unknown texture format" },
 	{ ERR::TEX_FMT_INVALID, L"Invalid/unsupported texture format" },
 	{ ERR::TEX_INVALID_COLOR_TYPE, L"Invalid color type" },
 	{ ERR::TEX_NOT_8BIT_PRECISION, L"Not 8-bit channel precision" },
@@ -60,33 +60,32 @@ STATUS_ADD_DEFINITIONS(texStatusDefinitions);
 Status Tex::validate() const
 {
 	if(m_Flags & TEX_UNDEFINED_FLAGS)
-		WARN_RETURN(ERR::_1);
+		return ERR::_1;
 
-	// pixel data (only check validity if the image is still in memory;
-	// ogl_tex frees the data after uploading to GL)
+	// pixel data (only check validity if the image is still in memory).
 	if(m_Data)
 	{
 		// file size smaller than header+pixels.
 		// possible causes: texture file header is invalid,
 		// or file wasn't loaded completely.
 		if(m_DataSize < m_Ofs + m_Width*m_Height*m_Bpp/8)
-			WARN_RETURN(ERR::_2);
+			return ERR::_2;
 	}
 
 	// bits per pixel
 	// (we don't bother checking all values; a sanity check is enough)
 	if(m_Bpp % 4 || m_Bpp > 32)
-		WARN_RETURN(ERR::_3);
+		return ERR::_3;
 
 	// flags
 	// .. DXT value
 	const size_t dxt = m_Flags & TEX_DXT;
 	if(dxt != 0 && dxt != 1 && dxt != DXT1A && dxt != 3 && dxt != 5)
-		WARN_RETURN(ERR::_4);
+		return ERR::_4;
 	// .. orientation
 	const size_t orientation = m_Flags & TEX_ORIENTATION;
 	if(orientation == (TEX_BOTTOM_UP|TEX_TOP_DOWN))
-		WARN_RETURN(ERR::_5);
+		return ERR::_5;
 
 	return INFO::OK;
 }
@@ -254,7 +253,7 @@ static Status add_mipmaps(Tex* t, size_t w, size_t h, size_t bpp, void* newData,
 {
 	// this code assumes the image is of POT dimension; we don't
 	// go to the trouble of implementing image scaling because
-	// the only place this is used (ogl_tex_upload) requires POT anyway.
+	// the only place this is used (backend textures) requires POT anyway.
 	if(!is_pow2(w) || !is_pow2(h))
 		WARN_RETURN(ERR::TEX_INVALID_SIZE);
 	t->m_Flags |= TEX_MIPMAPS;	// must come before tex_img_size!
@@ -286,10 +285,7 @@ TIMER_ADD_CLIENT(tc_plain_transform);
 // somewhat optimized (loops are hoisted, cache associativity accounted for)
 static Status plain_transform(Tex* t, size_t transforms)
 {
-TIMER_ACCRUE(tc_plain_transform);
-
-	// (this is also called directly instead of through ogl_tex, so
-	// we need to validate)
+	TIMER_ACCRUE(tc_plain_transform);
 	CHECK_TEX(t);
 
 	// extract texture info
@@ -479,12 +475,14 @@ Status Tex::transform(size_t transforms)
 			return INFO::OK;
 
 		Status ret = tex_codec_transform(this, remaining_transforms);
+		UpdateMIPLevels();
 		if(ret != INFO::OK)
 			break;
 	}
 
 	// last chance
 	RETURN_STATUS_IF_ERR(plain_transform(this, remaining_transforms));
+	UpdateMIPLevels();
 	return INFO::OK;
 }
 
@@ -601,6 +599,9 @@ Status Tex::wrap(size_t w, size_t h, size_t bpp, size_t flags, const std::shared
 	m_Ofs      = ofs;
 
 	CHECK_TEX(this);
+
+	UpdateMIPLevels();
+
 	return INFO::OK;
 }
 
@@ -614,9 +615,7 @@ void Tex::free()
 
 	m_Data.reset();
 
-	// do not zero out the fields! that could lead to trouble since
-	// ogl_tex_upload followed by ogl_tex_free is legit, but would
-	// cause OglTex_validate to fail (since its Tex.w is == 0).
+	// TODO: refactor fields zeroing.
 }
 
 
@@ -633,7 +632,7 @@ u8* Tex::get_data()
 
 	u8* p = m_Data.get();
 	if(!p)
-		return 0;
+		return nullptr;
 	return p + m_Ofs;
 }
 
@@ -673,7 +672,8 @@ u32 Tex::get_average_color() const
 }
 
 
-static void add_level_size(size_t UNUSED(level), size_t UNUSED(level_w), size_t UNUSED(level_h), const u8* RESTRICT UNUSED(level_data), size_t level_dataSize, void* RESTRICT cbData)
+static void add_level_size(size_t /*level*/, size_t /*level_w*/, size_t /*level_h*/,
+	const u8* RESTRICT /*level_data*/, size_t level_dataSize, void* RESTRICT cbData)
 {
 	size_t* ptotal_size = (size_t*)cbData;
 	*ptotal_size += level_dataSize;
@@ -724,10 +724,10 @@ Status Tex::decode(const std::shared_ptr<u8>& Data, size_t DataSize)
 	// make sure the entire header is available
 	const size_t min_hdr_size = c->hdr_size(0);
 	if(DataSize < min_hdr_size)
-		WARN_RETURN(ERR::TEX_INCOMPLETE_HEADER);
+		return ERR::TEX_INCOMPLETE_HEADER;
 	const size_t hdr_size = c->hdr_size(Data.get());
 	if(DataSize < hdr_size)
-		WARN_RETURN(ERR::TEX_INCOMPLETE_HEADER);
+		return ERR::TEX_INCOMPLETE_HEADER;
 
 	m_Data = Data;
 	m_DataSize = DataSize;
@@ -737,13 +737,15 @@ Status Tex::decode(const std::shared_ptr<u8>& Data, size_t DataSize)
 
 	// sanity checks
 	if(!m_Width || !m_Height || m_Bpp > 32)
-		WARN_RETURN(ERR::TEX_FMT_INVALID);
+		return ERR::TEX_FMT_INVALID;
 	if(m_DataSize < m_Ofs + img_size())
-		WARN_RETURN(ERR::TEX_INVALID_SIZE);
+		return ERR::TEX_INVALID_SIZE;
 
 	flip_to_global_orientation(this);
 
 	CHECK_TEX(this);
+
+	UpdateMIPLevels();
 
 	return INFO::OK;
 }
@@ -774,4 +776,40 @@ Status Tex::encode(const OsPath& extension, DynArray* da)
 	}
 
 	return INFO::OK;
+}
+
+void Tex::UpdateMIPLevels()
+{
+	m_MIPLevels.clear();
+
+	if (m_Flags & TEX_MIPMAPS)
+	{
+		// We add one because we need to account the smallest 1x1 level.
+		m_MIPLevels.reserve(ceil_log2(std::max(m_Width, m_Height)) + 1);
+	}
+
+	u8* levelData = m_Data.get();
+	levelData += m_Ofs;
+
+	const u32 dataPadding = (m_Flags & TEX_DXT) != 0 ? 4 : 1;
+	u32 levelWidth = m_Width, levelHeight = m_Height;
+	for (;;)
+	{
+		const u32 levelDataSize = round_up(levelWidth, dataPadding) * round_up(levelHeight, dataPadding) * m_Bpp / 8;
+		m_MIPLevels.emplace_back();
+		m_MIPLevels.back().data = levelData;
+		m_MIPLevels.back().dataSize = levelDataSize;
+		m_MIPLevels.back().width = levelWidth;
+		m_MIPLevels.back().height = levelHeight;
+
+		if (!(m_Flags & TEX_MIPMAPS))
+			break;
+
+		if (levelWidth == 1 && levelHeight == 1)
+			break;
+
+		levelData += levelDataSize;
+		levelWidth = std::max<u32>(levelWidth / 2, 1);
+		levelHeight = std::max<u32>(levelHeight / 2, 1);
+	}
 }

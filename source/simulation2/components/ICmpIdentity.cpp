@@ -1,4 +1,4 @@
-/* Copyright (C) 2019 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -21,6 +21,7 @@
 
 #include "simulation2/system/InterfaceScripted.h"
 #include "simulation2/scripting/ScriptComponent.h"
+#include <optional>
 
 
 BEGIN_INTERFACE_WRAPPER(Identity)
@@ -31,14 +32,20 @@ class CCmpIdentityScripted : public ICmpIdentity
 public:
 	DEFAULT_SCRIPT_WRAPPER(IdentityScripted)
 
-	virtual std::string GetSelectionGroupName()
+	std::string GetSelectionGroupName() override
 	{
 		return m_Script.Call<std::string>("GetSelectionGroupName");
 	}
 
-	virtual std::wstring GetPhenotype()
+	std::wstring GetPhenotype() override
 	{
 		return m_Script.Call<std::wstring>("GetPhenotype");
+	}
+
+	std::wstring GetCiv() override
+	{
+		std::optional<std::wstring> civ{m_Script.Call<std::optional<std::wstring>>("GetCiv")};
+		return !civ || !civ.has_value() ? L"" : *civ;
 	}
 };
 

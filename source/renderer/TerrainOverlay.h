@@ -1,4 +1,4 @@
-/* Copyright (C) 2012 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -23,12 +23,21 @@
 #ifndef INCLUDED_TERRAINOVERLAY
 #define INCLUDED_TERRAINOVERLAY
 
-#include "lib/ogl.h"
+#include "graphics/ShaderTechniquePtr.h"
+#include "lib/code_annotation.h"
+#include "lib/posix/posix_types.h"
+#include "lib/types.h"
 
+#include <cstddef>
+#include <memory>
+
+class CSimContext;
+class CTerrain;
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class ITexture; }
+namespace Renderer::Backend { class IVertexInputLayout; }
 struct CColor;
 struct SColor4ub;
-class CTerrain;
-class CSimContext;
 
 /**
  * Common interface for terrain-tile-based and texture-based debug overlays.
@@ -43,21 +52,22 @@ class ITerrainOverlay
 public:
 	virtual ~ITerrainOverlay();
 
-	virtual void RenderBeforeWater() { }
+	virtual void RenderBeforeWater(Renderer::Backend::IDeviceCommandContext*) { }
 
-	virtual void RenderAfterWater(int UNUSED(cullGroup)) { }
-
+	virtual void RenderAfterWater(Renderer::Backend::IDeviceCommandContext*, int /*cullGroup*/) { }
 	/**
 	 * Draw all ITerrainOverlay objects that exist
 	 * and that should be drawn before water.
 	 */
-	static void RenderOverlaysBeforeWater();
+	static void RenderOverlaysBeforeWater(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
 	 * Draw all ITerrainOverlay objects that exist
 	 * and that should be drawn after water.
 	 */
-	static void RenderOverlaysAfterWater(int cullGroup);
+	static void RenderOverlaysAfterWater(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext, int cullGroup);
 
 protected:
 	ITerrainOverlay(int priority);
@@ -124,46 +134,62 @@ protected:
 	 * @param i  <i>i</i> coordinate of tile being processed
 	 * @param j  <i>j</i> coordinate of tile being processed
 	 */
-	virtual void ProcessTile(ssize_t i, ssize_t j) = 0;
+	virtual void ProcessTile(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		ssize_t i, ssize_t j) = 0;
 
 	/**
 	 * Draw a filled quad on top of the current tile.
 	 *
 	 * @param color  color to draw. May be transparent (alpha &lt; 1)
-	 * @param draw_hidden  true if hidden tiles (i.e. those behind other tiles)
+	 * @param drawHidden  true if hidden tiles (i.e. those behind other tiles)
 	 * should be drawn
 	 */
-	void RenderTile(const CColor& color, bool draw_hidden);
+	void RenderTile(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CColor& color, bool drawHidden);
 
 	/**
 	 * Draw a filled quad on top of the given tile.
 	 */
-	void RenderTile(const CColor& color, bool draw_hidden, ssize_t i, ssize_t j);
+	void RenderTile(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CColor& color, bool drawHidden, ssize_t i, ssize_t j);
 
 	/**
 	 * Draw an outlined quad on top of the current tile.
 	 *
 	 * @param color  color to draw. May be transparent (alpha &lt; 1)
-	 * @param line_width  width of lines in pixels. 1 is a sensible value
-	 * @param draw_hidden  true if hidden tiles (i.e. those behind other tiles)
+	 * @param lineWidth  width of lines in pixels. 1 is a sensible value
+	 * @param drawHidden  true if hidden tiles (i.e. those behind other tiles)
 	 * should be drawn
 	 */
-	void RenderTileOutline(const CColor& color, int line_width, bool draw_hidden);
+	void RenderTileOutline(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CColor& color, bool drawHidden);
 
 	/**
 	 * Draw an outlined quad on top of the given tile.
 	 */
-	void RenderTileOutline(const CColor& color, int line_width, bool draw_hidden, ssize_t i, ssize_t j);
+	void RenderTileOutline(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CColor& color, bool drawHidden, ssize_t i, ssize_t j);
 
 private:
 	// Process all tiles
-	virtual void RenderBeforeWater();
+	void RenderBeforeWater(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext) override;
 
 	// Temporary storage of tile coordinates, so ProcessTile doesn't need to
 	// pass it to RenderTile/etc (and doesn't have a chance to get it wrong)
 	ssize_t m_i, m_j;
 
 	CTerrain* m_Terrain;
+
+	CShaderTechniquePtr m_OverlayTechTile, m_OverlayTechTileHidden;
+	CShaderTechniquePtr m_OverlayTechOutline, m_OverlayTechOutlineHidden;
+
+	Renderer::Backend::IVertexInputLayout* m_VertexInputLayout = nullptr;
 };
 
 /**
@@ -176,7 +202,7 @@ class TerrainTextureOverlay : public ITerrainOverlay
 public:
 	TerrainTextureOverlay(float texelsPerTile, int priority = 100);
 
-	virtual ~TerrainTextureOverlay();
+	~TerrainTextureOverlay() override;
 
 protected:
 	/**
@@ -194,11 +220,11 @@ protected:
 	SColor4ub GetColor(size_t idx, u8 alpha) const;
 
 private:
-	void RenderAfterWater(int cullGroup);
+	void RenderAfterWater(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext, int cullGroup) override;
 
 	float m_TexelsPerTile;
-	GLuint m_Texture;
-	GLsizei m_TextureW, m_TextureH;
+	std::unique_ptr<Renderer::Backend::ITexture> m_Texture;
 };
 
 #endif // INCLUDED_TERRAINOVERLAY

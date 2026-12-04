@@ -5,7 +5,7 @@
 	},
 	"Environment": {
 		"SunColor": { "r": 1.03162, "g": 0.99521, "b": 0.865752, "a": 0 },
-		"SunElevation": 1.85,
+		"SunElevation": 1.95,
 		"SunRotation": 0.0,
 		"AmbientColor": { "r": 0.364706, "g": 0.376471, "b": 0.419608 },
 		"Water": {
@@ -67,14 +67,14 @@
 		"tree4": "gaia/tree/palm_palmyra",
 		"tree5": "gaia/tree/palm_tropical",
 		"fruitBush": "gaia/fruit/date",
-		"chicken": "gaia/fauna_peacock",
+		"startingAnimal": "gaia/fauna_peacock",
 		"mainHuntableAnimal": "gaia/fauna_peacock",
 		"fish": "gaia/fish/generic",
 		"secondaryHuntableAnimal": "gaia/fauna_elephant_asian",
-		"stoneLarge": "gaia/rock/temperate_large_02",
-		"stoneSmall": "gaia/rock/tropical_small",
+		"stoneLarge": "gaia/rock/india_large",
+		"stoneSmall": "gaia/rock/india_small",
 		"metalLarge": "gaia/ore/india_01",
-		"metalSmall": "gaia/ore/alpine_small"
+		"metalSmall": "gaia/ore/india_small_01"
 	},
 	"Decoratives": {
 		"grass": "actor|props/flora/grass_tropic_field.xml",
@@ -83,14 +83,14 @@
 		"lillies": "actor|props/flora/water_lillies.xml",
 		"rockLarge": "actor|geology/stone_india_small.xml",
 		"rockMedium": "actor|geology/stone_india_small.xml",
-		"bushMedium": "gaia/tree/bush_tropic",
+		"bushMedium": "actor|flora/trees/tropic_bush_biome.xml",
 		"bushSmall": "actor|props/flora/plant_tropic_large.xml",
-		"tree": "gaia/tree/palm_areca"
+		"tree": "actor|flora/trees/palm_nipa.xml"
 	},
 	"ResourceCounts": {
 		"trees": {
-			"min": 1000,
-			"max": 6000,
+			"min": 900,
+			"max": 1500,
 			"forestProbability": 0.8
 		}
 	}

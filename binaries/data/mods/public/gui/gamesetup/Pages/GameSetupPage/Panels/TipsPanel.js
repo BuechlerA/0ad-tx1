@@ -6,7 +6,7 @@ class TipsPanel
 {
 	constructor(gameSettingsPanel)
 	{
-		let available = !g_IsNetworked && Engine.ConfigDB_GetValue("user", this.Config) == "true";
+		const available = !g_IsNetworked && Engine.ConfigDB_GetValue("user", this.Config) == "true";
 
 		this.spTips = Engine.GetGUIObjectByName("spTips");
 		this.spTips.hidden = !available;
@@ -24,11 +24,11 @@ class TipsPanel
 
 	onPress()
 	{
-		Engine.ConfigDB_CreateAndWriteValueToFile(
+		Engine.ConfigDB_CreateAndSaveValue(
 			"user",
 			this.Config,
-			String(this.displaySPTips.checked),
-			"config/user.cfg");
+			String(this.displaySPTips.checked)
+		);
 	}
 
 	onGameSettingsPanelResize(settingsPanel)

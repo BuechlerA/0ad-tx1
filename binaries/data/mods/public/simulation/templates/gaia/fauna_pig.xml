@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Entity parent="template_unit_fauna_herd_domestic">
+  <Auras datatype="tokens">
+    structures/corral_garrison_medium
+  </Auras>
   <Cost>
     <BuildTime>50</BuildTime>
     <Resources>
@@ -18,6 +21,9 @@
     <SpecificName>Sus scrofa domesticus</SpecificName>
     <Icon>gaia/fauna_pig.png</Icon>
   </Identity>
+  <Loot>
+    <xp>15</xp>
+  </Loot>
   <ResourceSupply>
     <Max>150</Max>
     <MaxGatherers>4</MaxGatherers>
@@ -35,6 +41,7 @@
   </StatusBars>
   <UnitMotion>
     <WalkSpeed op="mul">0.45</WalkSpeed>
+    <Acceleration op="mul">0.45</Acceleration>
   </UnitMotion>
   <VisualActor>
     <Actor>fauna/pig1.xml</Actor>

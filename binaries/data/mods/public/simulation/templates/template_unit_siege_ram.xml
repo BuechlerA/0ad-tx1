@@ -20,6 +20,10 @@
       <metal>150</metal>
     </Resources>
   </Cost>
+  <Footprint replace="">
+    <Square width="8.0" depth="12.0"/>
+    <Height>5.0</Height>
+  </Footprint>
   <GarrisonHolder>
     <Max>10</Max>
     <EjectHealth>0.1</EjectHealth>
@@ -44,7 +48,8 @@
   <Resistance>
     <Entity>
       <Damage>
-        <Pierce>50</Pierce>
+        <Hack>7</Hack>
+        <Pierce>35</Pierce>
       </Damage>
     </Entity>
   </Resistance>
@@ -59,6 +64,7 @@
   </Sound>
   <UnitMotion>
     <WalkSpeed op="mul">0.8</WalkSpeed>
+    <Acceleration op="mul">0.8</Acceleration>
   </UnitMotion>
   <Vision>
     <Range>80</Range>

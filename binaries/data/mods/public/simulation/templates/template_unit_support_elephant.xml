@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Entity parent="template_unit_support">
-  <Auras datatype="tokens">
-    units/elephant_worker
-  </Auras>
+<Entity parent="builder|template_unit_support">
   <Cost>
     <BuildTime>15</BuildTime>
     <Resources>
@@ -19,7 +16,6 @@
   <Identity>
     <GenericName>Worker Elephant</GenericName>
     <VisibleClasses datatype="tokens">Elephant</VisibleClasses>
-    <Formations disable=""/>
   </Identity>
   <Loot>
     <food>10</food>
@@ -51,6 +47,7 @@
   </Selectable>
   <Sound>
     <SoundGroups>
+      <order_build>actor/fauna/animal/elephant_order.xml</order_build>
       <select>actor/fauna/animal/elephant_select.xml</select>
       <order_garrison>actor/fauna/animal/elephant_order.xml</order_garrison>
       <order_gather>actor/fauna/animal/elephant_order.xml</order_gather>
@@ -66,10 +63,13 @@
   </StatusBars>
   <UnitAI>
     <CanPatrol>false</CanPatrol>
+    <Formations disable=""/>
   </UnitAI>
   <UnitMotion>
     <PassabilityClass>large</PassabilityClass>
     <WalkSpeed op="mul">0.6</WalkSpeed>
+    <Acceleration op="mul">0.3</Acceleration>
+    <Weight op="mul">5.0</Weight>
   </UnitMotion>
   <Vision>
     <Range>50</Range>

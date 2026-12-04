@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,15 +19,20 @@
 #define INCLUDED_PARTICLEEMITTERTYPE
 
 #include "graphics/Texture.h"
-#include "lib/ogl.h"
+#include "lib/code_annotation.h"
 #include "lib/file/vfs/vfs_path.h"
+#include "lib/types.h"
 #include "maths/BoundingBoxAligned.h"
 
-class CVector3D;
+#include <memory>
+#include <string>
+#include <vector>
+
 class CParticleEmitter;
 class CParticleManager;
-class IParticleVar;
+class CVector3D;
 class IParticleEffector;
+class IParticleVar;
 
 /**
  * Particle emitter type - stores the common state data for all emitters of that
@@ -74,6 +79,14 @@ private:
 		VAR__MAX
 	};
 
+	enum class BlendMode
+	{
+		ADD,
+		SUBTRACT,
+		OVERLAY,
+		MULTIPLY
+	};
+
 	int GetVariableID(const std::string& name);
 
 	bool LoadXML(const VfsPath& path);
@@ -93,9 +106,7 @@ private:
 
 	CTexturePtr m_Texture;
 
-	GLenum m_BlendEquation;
-	GLenum m_BlendFuncSrc;
-	GLenum m_BlendFuncDst;
+	BlendMode m_BlendMode = BlendMode::ADD;
 	bool m_StartFull;
 	bool m_UseRelativeVelocity;
 

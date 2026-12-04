@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,39 +19,42 @@
 
 #include "Replay.h"
 
-#include "graphics/TerrainTextureManager.h"
-#include "lib/timer.h"
+#include "lib/code_generation.h"
+#include "lib/debug.h"
 #include "lib/file/file_system.h"
-#include "lib/res/h_mgr.h"
-#include "lib/tex/tex.h"
+#include "lib/path.h"
+#include "lib/timer.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
+#include "ps/Errors.h"
 #include "ps/Game.h"
-#include "ps/GameSetup/GameSetup.h"
 #include "ps/GameSetup/CmdLineArgs.h"
+#include "ps/GameSetup/GameSetup.h"
 #include "ps/GameSetup/Paths.h"
 #include "ps/Loader.h"
 #include "ps/Mod.h"
 #include "ps/Profile.h"
 #include "ps/ProfileViewer.h"
+#include "ps/Profiler2.h"
 #include "ps/Pyrogenesis.h"
-#include "ps/Mod.h"
 #include "ps/Util.h"
 #include "ps/VisualReplay.h"
-#include "scriptinterface/FunctionWrapper.h"
+#include "scriptinterface/JSON.h"
 #include "scriptinterface/Object.h"
 #include "scriptinterface/ScriptContext.h"
 #include "scriptinterface/ScriptInterface.h"
 #include "scriptinterface/ScriptRequest.h"
 #include "scriptinterface/ScriptStats.h"
-#include "scriptinterface/JSON.h"
+#include "simulation2/Simulation2.h"
 #include "simulation2/components/ICmpGuiInterface.h"
 #include "simulation2/helpers/Player.h"
 #include "simulation2/helpers/SimulationCommand.h"
-#include "simulation2/Simulation2.h"
-#include "simulation2/system/CmpPtr.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
 
 #include <ctime>
 #include <fstream>
+#include <memory>
 
 /**
  * Number of turns between two saved profiler snapshots.
@@ -77,15 +80,15 @@ void CReplayLogger::StartGame(JS::MutableHandleValue attribs)
 	Script::SetProperty(rq, attribs, "timestamp", (double)std::time(nullptr));
 
 	// Add engine version and currently loaded mods for sanity checks when replaying
-	Script::SetProperty(rq, attribs, "engine_version", engine_version);
+	Script::SetProperty(rq, attribs, "engine_serialization_version", PS_SERIALIZATION_VERSION);
 	JS::RootedValue mods(rq.cx);
 	Script::ToJSVal(rq, &mods, g_Mods.GetEnabledModsData());
 	Script::SetProperty(rq, attribs, "mods", mods);
 
 	m_Directory = createDateIndexSubdirectory(VisualReplay::GetDirectoryPath());
-	debug_printf("Writing replay to %s\n", m_Directory.string8().c_str());
+	debug_printf("FILES| Replay written to '%s'\n", m_Directory.string8().c_str());
 
-	m_Stream = new std::ofstream(OsString(m_Directory / L"commands.txt").c_str(), std::ofstream::out | std::ofstream::trunc);
+	m_Stream = new std::ofstream(OsString(m_Directory / L"commands.txt"), std::ofstream::out | std::ofstream::trunc);
 	*m_Stream << "start " << Script::StringifyJSON(rq, attribs, false) << "\n";
 }
 
@@ -129,10 +132,16 @@ void CReplayLogger::SaveMetadata(const CSimulation2& simulation)
 	const OsPath fileName = g_Game->GetReplayLogger().GetDirectory() / L"metadata.json";
 	CreateDirectories(fileName.Parent(), 0700);
 
-	std::ofstream stream (OsString(fileName).c_str(), std::ofstream::out | std::ofstream::trunc);
-	stream << Script::StringifyJSON(rq, &metadata, false);
-	stream.close();
-	debug_printf("Saved replay metadata to %s\n", fileName.string8().c_str());
+	std::ofstream stream (OsString(fileName), std::ofstream::out | std::ofstream::trunc);
+	if (stream)
+	{
+		stream << Script::StringifyJSON(rq, &metadata, false);
+		stream.close();
+		debug_printf("FILES| Replay metadata written to '%s'\n", fileName.string8().c_str());
+	}
+	else
+		debug_printf("FILES| Failed to write replay metadata to '%s'\n", fileName.string8().c_str());
+
 }
 
 OsPath CReplayLogger::GetDirectory() const
@@ -156,7 +165,7 @@ void CReplayPlayer::Load(const OsPath& path)
 {
 	ENSURE(!m_Stream);
 
-	m_Stream = new std::ifstream(OsString(path).c_str());
+	m_Stream = new std::ifstream(OsString(path));
 	ENSURE(m_Stream->good());
 }
 
@@ -192,7 +201,7 @@ void CReplayPlayer::Replay(const bool serializationtest, const int rejointesttur
 	g_ProfileViewer.AddRootTable(g_ScriptStatsTable);
 
 	const int contextSize = 384 * 1024 * 1024;
-	const int heapGrowthBytesGCTrigger = 20 * 1024 * 1024;
+	const int heapGrowthBytesGCTrigger = 12 * 1024 * 1024;
 	g_ScriptContext = ScriptContext::CreateContext(contextSize, heapGrowthBytesGCTrigger);
 
 	std::vector<SimulationCommand> commands;
@@ -248,14 +257,6 @@ void CReplayPlayer::Replay(const bool serializationtest, const int rejointesttur
 			if (ooslog)
 				g_Game->GetSimulation2()->EnableOOSLog();
 
-			// Need some stuff for terrain movement costs:
-			// (TODO: this ought to be independent of any graphics code)
-			new CTerrainTextureManager;
-			g_TexMan.LoadTerrainTextures();
-
-			// Initialise h_mgr so it doesn't crash when emitting sounds
-			h_mgr_init();
-
 			ScriptRequest rq(g_Game->GetSimulation2()->GetScriptInterface());
 			JS::RootedValue attribs(rq.cx);
 			ENSURE(Script::ParseJSON(rq, attribsStr, &attribs));
@@ -282,7 +283,7 @@ void CReplayPlayer::Replay(const bool serializationtest, const int rejointesttur
 			ScriptRequest rq(g_Game->GetSimulation2()->GetScriptInterface());
 			JS::RootedValue data(rq.cx);
 			Script::ParseJSON(rq, line, &data);
-			Script::FreezeObject(rq, data, true);
+			Script::DeepFreezeObject(rq, data);
 			commands.emplace_back(SimulationCommand(player, rq.cx, data));
 		}
 		else if (type == "hash" || type == "hash-quick")
@@ -309,7 +310,7 @@ void CReplayPlayer::Replay(const bool serializationtest, const int rejointesttur
 				g_ProfileViewer.SaveToFile();
 		}
 		else
-			debug_printf("Unrecognised replay token %s\n", type.c_str());
+			debug_printf("Unrecognized replay token %s\n", type.c_str());
 	}
 	}
 
@@ -328,9 +329,6 @@ void CReplayPlayer::Replay(const bool serializationtest, const int rejointesttur
 	// Must be explicitly destructed here to avoid callbacks from the JSAPI trying to use g_Profiler2 when
 	// it's already destructed.
 	g_ScriptContext.reset();
-
-	// Clean up
-	delete &g_TexMan;
 
 	delete &g_Profiler;
 	delete &g_ProfileViewer;

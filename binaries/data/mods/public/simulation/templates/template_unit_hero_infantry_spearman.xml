@@ -4,28 +4,25 @@
     <Melee>
       <AttackName>Spear</AttackName>
       <Damage>
-        <Hack>12</Hack>
-        <Pierce>10</Pierce>
+        <Hack>15</Hack>
+        <Pierce>12</Pierce>
       </Damage>
       <MaxRange>4</MaxRange>
       <PrepareTime>450</PrepareTime>
-      <RepeatTime>900</RepeatTime>
+      <RepeatTime>1000</RepeatTime>
       <Bonuses>
         <BonusCavMelee>
           <Classes>Cavalry</Classes>
-          <Multiplier>3.0</Multiplier>
+          <Multiplier>2.5</Multiplier>
         </BonusCavMelee>
       </Bonuses>
-      <PreferredClasses datatype="tokens">Human</PreferredClasses>
+      <PreferredClasses datatype="tokens">Unit+!Ship</PreferredClasses>
     </Melee>
   </Attack>
   <Identity>
     <GenericName>Hero Spearman</GenericName>
-    <Tooltip>Counters: 3× vs Cavalry.</Tooltip>
+    <Tooltip>Counters: 2.5× vs Cavalry.</Tooltip>
     <VisibleClasses datatype="tokens">Melee Spearman</VisibleClasses>
-    <Formations datatype="tokens">
-      special/formations/testudo
-    </Formations>
   </Identity>
   <Resistance>
     <Entity>
@@ -40,4 +37,9 @@
       <attack_melee>attack/weapon/spear_attack.xml</attack_melee>
     </SoundGroups>
   </Sound>
+  <UnitAI>
+    <Formations datatype="tokens">
+      special/formations/testudo
+    </Formations>
+  </UnitAI>
 </Entity>

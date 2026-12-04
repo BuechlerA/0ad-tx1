@@ -8,7 +8,7 @@
         <prop actor="props/structures/athenians/gym_shields.xml" attachpoint="root"/>
         <prop actor="props/structures/athenians/gym_props.xml" attachpoint="root"/>
         <prop actor="props/structures/athenians/gym_tiles.xml" attachpoint="root"/>
-        <prop actor="props/structures/decals/dirt_5x5.xml" attachpoint="root"/>
+        <prop actor="props/structures/decals/dirt_8x8.xml" attachpoint="root"/>
         <prop actor="props/structures/athenians/gym_trees.xml" attachpoint="root"/>
         <prop actor="props/structures/athenians/gym_decor.xml" attachpoint="root"/>
       </props>
@@ -18,6 +18,14 @@
         <texture file="structural/hele_struct_spec.png" name="specTex"/>
         <texture file="structural/ao/athen_gym.png" name="aoTex"/>
       </textures>
+    </variant>
+  </group>
+  <group>
+    <variant name="ungarrisoned" frequency="1"/>
+    <variant name="garrisoned">
+      <props>
+        <prop actor="props/special/common/garrison_flag_hele.xml" attachpoint="garrisoned" selectable="false"/>
+      </props>
     </variant>
   </group>
   <group>

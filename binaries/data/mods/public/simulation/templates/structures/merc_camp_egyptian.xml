@@ -28,9 +28,12 @@
     <GenericName>Egyptian Mercenary Camp</GenericName>
     <SpecificName>Stratopedeia Misthophorōn</SpecificName>
     <Classes datatype="tokens">MercenaryCamp</Classes>
+    <VisibleClasses datatype="tokens">-Village Town</VisibleClasses>
     <Tooltip>Capture this structure to train mercenaries from Hellenistic Egypt.</Tooltip>
     <Icon>structures/military_settlement.png</Icon>
-    <RequiredTechnology>phase_town</RequiredTechnology>
+    <Requirements>
+      <Techs datatype="tokens">-phase_village phase_town</Techs>
+    </Requirements>
   </Identity>
   <Loot>
     <wood>20</wood>
@@ -40,14 +43,6 @@
   <Obstruction>
     <Static width="23.5" depth="23.5"/>
   </Obstruction>
-  <ProductionQueue>
-    <Entities datatype="tokens">
-      units/{civ}/infantry_spearman_merc_b
-      units/{civ}/infantry_swordsman_merc_b
-      units/{civ}/cavalry_spearman_merc_b
-      units/{civ}/cavalry_javelineer_merc_b
-    </Entities>
-  </ProductionQueue>
   <Sound>
     <SoundGroups>
       <select>interface/select/building/sel_gymnasium.xml</select>
@@ -58,6 +53,14 @@
     <DecayRate>1</DecayRate>
   </TerritoryDecay>
   <TerritoryInfluence disable=""/>
+  <Trainer>
+    <Entities datatype="tokens">
+      units/{civ}/infantry_spearman_merc_b
+      units/{civ}/infantry_swordsman_merc_b
+      units/{civ}/cavalry_spearman_merc_b
+      units/{civ}/cavalry_javelineer_merc_b
+    </Entities>
+  </Trainer>
   <VisualActor>
     <Actor>structures/mercenaries/camp_egyptian.xml</Actor>
     <FoundationActor>structures/fndn_7x7.xml</FoundationActor>

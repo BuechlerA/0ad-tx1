@@ -25,7 +25,7 @@ function registerConfigChangeHandler(handler)
  */
 function fireConfigChangeHandlers(changes)
 {
-	for (let handler of g_ConfigChangeHandlers)
+	for (const handler of g_ConfigChangeHandlers)
 		handler(changes);
 }
 
@@ -34,7 +34,7 @@ function fireConfigChangeHandlers(changes)
  */
 function loadCivData(selectableOnly, gaia)
 {
-	let civData = loadCivFiles(selectableOnly);
+	const civData = loadCivFiles(selectableOnly);
 
 	translateObjectKeys(civData, ["Name", "Description", "History", "Special"]);
 
@@ -47,8 +47,8 @@ function loadCivData(selectableOnly, gaia)
 // A sorting function for arrays of objects with 'name' properties, ignoring case
 function sortNameIgnoreCase(x, y)
 {
-	let lowerX = x.name.toLowerCase();
-	let lowerY = y.name.toLowerCase();
+	const lowerX = x.name.toLowerCase();
+	const lowerY = y.name.toLowerCase();
 
 	if (lowerX < lowerY)
 		return -1;
@@ -67,7 +67,7 @@ function escapeText(text)
 
 function unescapeText(text)
 {
-	return text.replace(/\\\\/g, "\\").replace(/\\\[/g, "\[");
+	return text.replace(/\\\\/g, "\\").replace(/\\\[/g, "[");
 }
 
 /**
@@ -83,11 +83,11 @@ function escapeQuotation(text)
  */
 function playerDataToStringifiedTeamList(playerData)
 {
-	let teamList = {};
+	const teamList = {};
 
-	for (let pData of playerData)
+	for (const pData of playerData)
 	{
-		let team = pData.Team === undefined ? -1 : pData.Team;
+		const team = pData.Team === undefined ? -1 : pData.Team;
 		if (!teamList[team])
 			teamList[team] = [];
 		teamList[team].push(pData);
@@ -99,7 +99,7 @@ function playerDataToStringifiedTeamList(playerData)
 
 function stringifiedTeamListToPlayerData(stringifiedTeamList)
 {
-	let teamList = {};
+	let teamList;
 	try
 	{
 		teamList = JSON.parse(unescapeText(stringifiedTeamList));
@@ -110,10 +110,10 @@ function stringifiedTeamListToPlayerData(stringifiedTeamList)
 		return [];
 	}
 
-	let playerData = [];
+	const playerData = [];
 
-	for (let team in teamList)
-		for (let pData of teamList[team])
+	for (const team in teamList)
+		for (const pData of teamList[team])
 		{
 			pData.Team = team;
 			playerData.push(pData);
@@ -154,30 +154,39 @@ function tryAutoComplete(text, autoCompleteList)
 	if (!lastWord.length)
 		return text;
 
+	const matchingWords = [];
 	for (var word of autoCompleteList)
 	{
 		if (word.toLowerCase().indexOf(lastWord.toLowerCase()) != 0)
 			continue;
 
-		text = wordSplit.join(" ");
-		if (text.length > 0)
-			text += " ";
+		matchingWords.push(word);
 
-		text += word;
-		break;
+		if (matchingWords.length > 1)
+			break;
 	}
+
+	if (matchingWords.length != 1)
+		return text;
+
+	text = wordSplit.join(" ");
+	if (text.length > 0)
+		text += " ";
+
+	text += matchingWords[0];
+
 	return text;
 }
 
 function autoCompleteText(guiObject, words)
 {
-	let text = guiObject.caption;
+	const text = guiObject.caption;
 	if (!text.length)
 		return;
 
-	let bufferPosition = guiObject.buffer_position;
-	let textTillBufferPosition = text.substring(0, bufferPosition);
-	let newText = tryAutoComplete(textTillBufferPosition, words);
+	const bufferPosition = guiObject.buffer_position;
+	const textTillBufferPosition = text.substring(0, bufferPosition);
+	const newText = tryAutoComplete(textTillBufferPosition, words);
 
 	guiObject.caption = newText + text.substring(bufferPosition);
 	guiObject.buffer_position = bufferPosition + (newText.length - textTillBufferPosition.length);
@@ -193,8 +202,8 @@ function soundNotification(type)
 	if (Engine.ConfigDB_GetValue("user", "sound.notify." + type) != "true")
 		return;
 
-	let notificationType = g_SoundNotifications[type];
-	let timeNow = Date.now();
+	const notificationType = g_SoundNotifications[type];
+	const timeNow = Date.now();
 
 	if (!notificationType.lastInteractionTime || timeNow > notificationType.lastInteractionTime + notificationType.threshold)
 		Engine.PlayUISound(notificationType.soundfile, false);
@@ -209,15 +218,68 @@ function soundNotification(type)
  */
 function horizontallySpaceObjects(parentName, margin = 0)
 {
-	let objects = Engine.GetGUIObjectByName(parentName).children;
+	const objects = Engine.GetGUIObjectByName(parentName).children;
 	for (let i = 0; i < objects.length; ++i)
 	{
-		let size = objects[i].size;
-		let width = size.right - size.left;
-		size.left = i * (width + margin) + margin;
-		size.right = (i + 1) * (width + margin);
-		objects[i].size = size;
+		const obj = objects[i];
+		const width = obj.size.right - obj.size.left;
+		obj.size.left = i * (width + margin) + margin;
+		obj.size.right = (i + 1) * (width + margin);
 	}
+}
+
+/**
+ * Change the width of a GUIObject to make the caption fits nicely.
+ * @param {Object} object - The GUIObject to consider.
+ * @param {Object} align - Directions to change the side either "left" or "right" for horizontal and "top" or "bottom" for vertical.
+ * @param {Object} margin - Margins to be added to the width and height (can be negative).
+ */
+function resizeGUIObjectToCaption(object, align, margin = {})
+{
+	const textSize = object.getPreferredTextSize();
+	// Sizes are now floating point, we should limit the value to next int number.
+	textSize.width = Math.ceil(textSize.width);
+	textSize.height = Math.ceil(textSize.height);
+
+	if (align.horizontal)
+	{
+		const width = textSize.width + (margin.horizontal || 0);
+		switch (align.horizontal)
+		{
+		case "right":
+			object.size.right = object.size.left + width;
+			break;
+		case "left":
+			object.size.left = object.size.right - width;
+			break;
+		case "center":
+		{
+			const oldWidth = object.size.right - object.size.left;
+			const widthDiff = width - oldWidth;
+			object.size.right += (widthDiff / 2);
+			object.size.left -= (widthDiff / 2);
+			break;
+		}
+		default:
+		}
+	}
+
+	if (align.vertical)
+	{
+		const height = textSize.height + (margin.vertical || 0);
+		switch (align.vertical)
+		{
+		case "bottom":
+			object.size.bottom = object.size.top + height;
+			break;
+		case "top":
+			object.size.top = object.size.bottom - height;
+			break;
+		default:
+		}
+	}
+
+	return object.size;
 }
 
 /**
@@ -225,7 +287,7 @@ function horizontallySpaceObjects(parentName, margin = 0)
  */
 function hideRemaining(parentName, start = 0)
 {
-	let objects = Engine.GetGUIObjectByName(parentName).children;
+	const objects = Engine.GetGUIObjectByName(parentName).children;
 
 	for (let i = start; i < objects.length; ++i)
 		objects[i].hidden = true;
@@ -233,8 +295,41 @@ function hideRemaining(parentName, start = 0)
 
 function getBuildString()
 {
-	return sprintf(translate("Build: %(buildDate)s (%(revision)s)"), {
+	return sprintf(translate("Build: %(buildDate)s (%(version)s)"), {
 		"buildDate": Engine.GetBuildDate(),
-		"revision": Engine.GetBuildRevision()
+		"version": Engine.GetBuildVersion()
 	});
+}
+
+/**
+ * Opens a page. If that page completes with an object with a @a nextPage
+ *	property that page is opened with the @a args property of that object.
+ *	That continues untill there is no @a nextPage property in the completion
+ *	value. If there is no @a nextPage in the completion value the
+ *	@a completionValue is returned.
+ * @param {String} page - The page first opened.
+ * @param args - passed to the first page opened.
+ */
+async function pageLoop(page, args)
+{
+	let completionValue = { "nextPage": page, "args": args };
+	while (completionValue?.nextPage != null)
+		completionValue = await Engine.OpenChildPage(completionValue.nextPage, completionValue.args);
+
+	return completionValue;
+}
+
+function formatXmppAnnouncement(subject, text)
+{
+	var message = "";
+	const subjectTrimmed = subject.trim();
+	const textTrimmed = text.trim();
+	if (subjectTrimmed.length > 0)
+		message += subjectTrimmed;
+	if (subjectTrimmed.length > 0 && textTrimmed.length > 0)
+		message += "\n\n";
+	if (textTrimmed.length > 0)
+		message += textTrimmed;
+
+	return message;
 }

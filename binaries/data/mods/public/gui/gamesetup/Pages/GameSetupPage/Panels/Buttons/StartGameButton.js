@@ -5,8 +5,6 @@ class StartGameButton
 		this.setupWindow = setupWindow;
 		this.gameStarted = false;
 
-		this.buttonHiddenChangeHandlers = new Set();
-
 		this.startGameButton = Engine.GetGUIObjectByName("startGameButton");
 		this.startGameButton.caption = this.Caption;
 		this.startGameButton.onPress = this.onPress.bind(this);
@@ -15,21 +13,14 @@ class StartGameButton
 		setupWindow.controls.playerAssignmentsController.registerPlayerAssignmentsChangeHandler(this.update.bind(this));
 	}
 
-	registerButtonHiddenChangeHandler(handler)
-	{
-		this.buttonHiddenChangeHandlers.add(handler);
-	}
-
 	onLoad()
 	{
 		this.startGameButton.hidden = !g_IsController;
-		for (let handler of this.buttonHiddenChangeHandlers)
-			handler();
 	}
 
 	update()
 	{
-		let isEveryoneReady = this.isEveryoneReady();
+		const isEveryoneReady = this.isEveryoneReady();
 		this.startGameButton.enabled = !this.gameStarted && isEveryoneReady;
 		this.startGameButton.tooltip =
 			!g_IsNetworked || isEveryoneReady ?
@@ -42,7 +33,7 @@ class StartGameButton
 		if (!g_IsNetworked)
 			return true;
 
-		for (let guid in g_PlayerAssignments)
+		for (const guid in g_PlayerAssignments)
 			if (g_PlayerAssignments[guid].player != -1 &&
 				g_PlayerAssignments[guid].status == this.setupWindow.controls.readyController.NotReady)
 				return false;

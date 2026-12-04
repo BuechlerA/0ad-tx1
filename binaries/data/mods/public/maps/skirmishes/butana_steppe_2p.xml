@@ -40,27 +40,11 @@
 {
   "CircularMap": true,
   "Description": "South of the Sahara, East of the Nile, lies a semi-arid region today known as the Butana Steppe.",
-  "Keywords": [
-    "new"
-  ],
+  "Keywords": [],
   "Name": "Island of Mero\u00eb (2)",
   "PlayerData": [
-    {
-      "Color": {
-        "b": 255,
-        "g": 255,
-        "r": 0
-      },
-      "Name": "West Player"
-    },
-    {
-      "Color": {
-        "b": 0,
-        "g": 0,
-        "r": 255
-      },
-      "Name": "East Player"
-    }
+    {},
+    {}
   ],
   "Preview": "butana_steppe_2p.png",
   "VictoryConditions": [
@@ -2475,25 +2459,25 @@
 			<Actor seed="5338"/>
 		</Entity>
 		<Entity uid="566">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="374.08027" z="530.89368"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="19602"/>
 		</Entity>
 		<Entity uid="567">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="672.06006" z="253.37198"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="26556"/>
 		</Entity>
 		<Entity uid="568">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="296.55677" z="109.33153"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="34112"/>
 		</Entity>
 		<Entity uid="569">
-			<Template>actor|particle/dust_storm_reddish.xml</Template>
+			<Template>actor|particle/dust_storm_red.xml</Template>
 			<Position x="762.62049" z="731.16761"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="36712"/>
@@ -12574,56 +12558,56 @@
 			<Actor seed="23256"/>
 		</Entity>
 		<Entity uid="2403">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="781.19727" z="422.32096"/>
 			<Orientation y="-2.52845"/>
 			<Actor seed="32480"/>
 		</Entity>
 		<Entity uid="2404">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="785.27082" z="418.21241"/>
 			<Orientation y="-2.51172"/>
 			<Actor seed="12890"/>
 		</Entity>
 		<Entity uid="2405">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="789.4867" z="414.22214"/>
 			<Orientation y="-2.33568"/>
 			<Actor seed="33780"/>
 		</Entity>
 		<Entity uid="2406">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="793.15906" z="410.72934"/>
 			<Orientation y="-1.9645"/>
 			<Actor seed="63476"/>
 		</Entity>
 		<Entity uid="2407">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="251.46305" z="365.7584"/>
 			<Orientation y="-2.81072"/>
 			<Actor seed="48618"/>
 		</Entity>
 		<Entity uid="2408">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="255.62678" z="361.56943"/>
 			<Orientation y="-2.56399"/>
 			<Actor seed="5192"/>
 		</Entity>
 		<Entity uid="2409">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="258.11496" z="358.65912"/>
 			<Orientation y="-2.34285"/>
 			<Actor seed="39352"/>
 		</Entity>
 		<Entity uid="2410">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="260.54825" z="355.89127"/>
 			<Orientation y="-2.2714"/>

@@ -1,4 +1,4 @@
-/* Copyright (C) 2019 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -23,7 +23,13 @@
 #include "ps/Profile.h"
 #include "renderer/Scene.h"
 
+#include <cstddef>
+#include <memory>
 #include <unordered_map>
+#include <utility>
+#include <vector>
+
+class CFrustum;
 
 static Status ReloadChangedFileCB(void* param, const VfsPath& path)
 {
@@ -82,7 +88,7 @@ struct EmitterHasNoParticles
 	}
 };
 
-void CParticleManager::RenderSubmit(SceneCollector& collector, const CFrustum& UNUSED(frustum))
+void CParticleManager::RenderSubmit(SceneCollector& collector, const CFrustum&)
 {
 	PROFILE("submit unattached particles");
 

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Entity parent="template_unit_fauna_wild_aggressive">
+<Entity parent="template_unit_fauna_wild_defensive">
   <Attack>
     <Melee>
       <AttackName>Fangs</AttackName>
@@ -25,6 +25,9 @@
     <SpecificName>Canis lupus</SpecificName>
     <Icon>gaia/fauna_wolf.png</Icon>
   </Identity>
+  <Loot>
+    <xp>8</xp>
+  </Loot>
   <StatusBars>
     <HeightOffset>3.0</HeightOffset>
   </StatusBars>

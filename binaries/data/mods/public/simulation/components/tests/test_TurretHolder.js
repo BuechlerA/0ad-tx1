@@ -1,7 +1,10 @@
 Engine.LoadHelperScript("Player.js");
+Engine.LoadComponentScript("interfaces/Diplomacy.js");
 Engine.LoadComponentScript("interfaces/TurretHolder.js");
+Engine.LoadComponentScript("interfaces/Turretable.js");
 Engine.LoadComponentScript("interfaces/UnitAI.js");
 Engine.LoadComponentScript("TurretHolder.js");
+Engine.LoadComponentScript("Turretable.js");
 
 AddMock(SYSTEM_ENTITY, IID_PlayerManager, {
 	"GetPlayerByID": id => id
@@ -22,7 +25,7 @@ AddMock(turretHolderID, IID_Position, {
 	"IsInWorld": () => true
 });
 
-for (let entity of entitiesToTest)
+for (const entity of entitiesToTest)
 {
 	AddMock(entity, IID_Position, {
 		"GetPosition": () => new Vector3D(4, 3, 25),
@@ -36,16 +39,14 @@ for (let entity of entitiesToTest)
 	});
 }
 
-AddMock(player, IID_Player, {
+AddMock(player, IID_Diplomacy, {
 	"IsAlly": id => id != enemyPlayer,
 	"IsMutualAlly": id => id != enemyPlayer,
-	"GetPlayerID": () => player
 });
 
-AddMock(alliedPlayer, IID_Player, {
+AddMock(alliedPlayer, IID_Diplomacy, {
 	"IsAlly": id => true,
 	"IsMutualAlly": id => true,
-	"GetPlayerID": () => alliedPlayer
 });
 
 let cmpTurretHolder = ConstructComponent(turretHolderID, "TurretHolder", {
@@ -70,22 +71,22 @@ let cmpTurretHolder = ConstructComponent(turretHolderID, "TurretHolder", {
 	}
 });
 
-let siegeEngineID = entitiesToTest[0];
+const siegeEngineID = entitiesToTest[0];
 AddMock(siegeEngineID, IID_Identity, {
 	"GetClassesList": () => ["Siege"]
 });
 
-let archerID = entitiesToTest[1];
+const archerID = entitiesToTest[1];
 AddMock(archerID, IID_Identity, {
 	"GetClassesList": () => ["Infantry", "Ranged"]
 });
 
-let cavID = entitiesToTest[2];
+const cavID = entitiesToTest[2];
 AddMock(cavID, IID_Identity, {
 	"GetClassesList": () => ["Infantry", "Cavalry"]
 });
 
-let infID = entitiesToTest[3];
+const infID = entitiesToTest[3];
 AddMock(infID, IID_Identity, {
 	"GetClassesList": () => ["Infantry"]
 });
@@ -122,3 +123,100 @@ TS_ASSERT(cmpTurretHolder.OccupyTurretPoint(cavID, cmpTurretHolder.turretPoints[
 TS_ASSERT(cmpTurretHolder.LeaveTurretPoint(archerID));
 TS_ASSERT(!cmpTurretHolder.LeaveTurretPoint(cavID, false, cmpTurretHolder.turretPoints[1]));
 TS_ASSERT(cmpTurretHolder.LeaveTurretPoint(cavID, false, cmpTurretHolder.turretPoints[2]));
+
+// Incremental Turret creation.
+cmpTurretHolder = ConstructComponent(turretHolderID, "TurretHolder", {
+	"TurretPoints": {
+		"Turret": {
+			"X": "15.0",
+			"Y": "5.0",
+			"Z": "6.0",
+			"Template": "units/iber/cavalry_javelineer_c"
+		}
+	}
+});
+
+let spawned = 100;
+Engine.AddEntity = function() {
+	++spawned;
+	if (spawned > 101)
+	{
+		ConstructComponent(spawned, "Turretable", {});
+	}
+	if (spawned > 102)
+	{
+		AddMock(spawned, IID_Ownership, {
+			"GetOwner": () => player,
+			"SetOwner": () => {}
+		});
+	}
+	if (spawned > 103)
+	{
+		AddMock(spawned, IID_Position, {
+			"GetPosition": () => new Vector3D(4, 3, 25),
+			"GetRotation": () => new Vector3D(4, 0, 6),
+			"SetTurretParent": () => {},
+			"IsInWorld": () => true
+		});
+	}
+	return spawned;
+};
+
+const GetUpgradedTemplate = (_, template) => template === "units/iber/cavalry_javelineer_b" ? "units/iber/cavalry_javelineer_a" : template;
+Engine.RegisterGlobal("GetUpgradedTemplate", GetUpgradedTemplate);
+cmpTurretHolder.OnOwnershipChanged({
+	"to": 1,
+	"from": INVALID_PLAYER
+});
+TS_ASSERT(!cmpTurretHolder.OccupiesTurretPoint(spawned));
+cmpTurretHolder.OnOwnershipChanged({
+	"to": 1,
+	"from": INVALID_PLAYER
+});
+TS_ASSERT(!cmpTurretHolder.OccupiesTurretPoint(spawned));
+cmpTurretHolder.OnOwnershipChanged({
+	"to": 1,
+	"from": INVALID_PLAYER
+});
+TS_ASSERT(!cmpTurretHolder.OccupiesTurretPoint(spawned));
+cmpTurretHolder.OnOwnershipChanged({
+	"to": 1,
+	"from": INVALID_PLAYER
+});
+TS_ASSERT(cmpTurretHolder.OccupiesTurretPoint(spawned));
+
+// Normal turret creation.
+Engine.AddEntity = function(t) {
+	++spawned;
+	// Check that we're using the upgraded template.
+	TS_ASSERT(t, "units/iber/cavalry_javelineer_a");
+	ConstructComponent(spawned, "Turretable", {});
+	AddMock(spawned, IID_Ownership, {
+		"GetOwner": () => player,
+		"SetOwner": () => {}
+	});
+	AddMock(spawned, IID_Position, {
+		"GetPosition": () => new Vector3D(4, 3, 25),
+		"GetRotation": () => new Vector3D(4, 0, 6),
+		"SetTurretParent": () => {},
+		"IsInWorld": () => true
+	});
+	return spawned;
+};
+
+cmpTurretHolder = ConstructComponent(turretHolderID, "TurretHolder", {
+	"TurretPoints": {
+		"Turret": {
+			"X": "15.0",
+			"Y": "5.0",
+			"Z": "6.0",
+			"Template": "units/iber/cavalry_javelineer_b"
+		}
+	}
+});
+
+cmpTurretHolder.OnOwnershipChanged({
+	"to": 1,
+	"from": INVALID_PLAYER
+});
+TS_ASSERT(cmpTurretHolder.OccupiesTurretPoint(spawned));

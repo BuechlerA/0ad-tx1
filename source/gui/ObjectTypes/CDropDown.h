@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -28,12 +28,20 @@ GUI Object - Drop Down (list)
 #ifndef INCLUDED_CDROPDOWN
 #define INCLUDED_CDROPDOWN
 
+#include "gui/CGUISetting.h"
 #include "gui/CGUISprite.h"
 #include "gui/ObjectBases/IGUIObject.h"
 #include "gui/ObjectTypes/CList.h"
+#include "gui/SettingTypes/CGUIColor.h"
+#include "lib/input.h"
+#include "lib/types.h"
+#include "maths/Rect.h"
 #include "maths/Vector2D.h"
+#include "ps/CStr.h"
 
 #include <string>
+
+class CGUI;
 
 /**
  * Drop Down
@@ -50,7 +58,6 @@ class CDropDown : public CList
 
 public:
 	CDropDown(CGUI& pGUI);
-	virtual ~CDropDown();
 
 	/**
 	 * @see IGUIObject#HandleMessage()
@@ -67,12 +74,19 @@ public:
 	 */
 	virtual void Draw(CCanvas2D& canvas);
 
+	virtual void CreateJSObject();
+
 	// This is one of the few classes we actually need to redefine this function
 	//  this is because the size of the control changes whether it is open
 	//  or closed.
 	virtual bool IsMouseOver() const;
 
 	virtual float GetBufferedZ() const;
+
+	/**
+	 * Calculate the preferred text size of the currently selected item displayed in the header.
+	 */
+	virtual CSize2D GetPreferredHeaderTextSize() const;
 
 protected:
 	/**

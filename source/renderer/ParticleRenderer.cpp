@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,21 +19,41 @@
 
 #include "ParticleRenderer.h"
 
+#include "graphics/Camera.h"
+#include "graphics/Color.h"
 #include "graphics/ParticleEmitter.h"
+#include "graphics/ParticleEmitterType.h"
 #include "graphics/ShaderDefines.h"
 #include "graphics/ShaderManager.h"
-#include "graphics/TextureManager.h"
+#include "graphics/ShaderTechnique.h"
+#include "graphics/ShaderTechniquePtr.h"
+#include "lib/debug.h"
+#include "maths/BoundingBoxAligned.h"
+#include "maths/Matrix3D.h"
+#include "maths/Vector3D.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
 #include "ps/Profile.h"
 #include "renderer/DebugRenderer.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
+
+#include <algorithm>
+#include <iterator>
+#include <utility>
+#include <vector>
 
 struct ParticleRendererInternals
 {
 	int frameNumber;
-	CShaderTechniquePtr shader;
-	CShaderTechniquePtr shaderSolid;
-	std::vector<CParticleEmitter*> emitters[CRenderer::CULL_MAX];
+	CShaderTechniquePtr techAdd;
+	CShaderTechniquePtr techSubtract;
+	CShaderTechniquePtr techOverlay;
+	CShaderTechniquePtr techMultiply;
+	CShaderTechniquePtr techWireframe;
+	std::vector<CParticleEmitter*> emitters[CSceneRenderer::CULL_MAX];
 };
 
 ParticleRenderer::ParticleRenderer()
@@ -54,8 +74,8 @@ void ParticleRenderer::Submit(int cullGroup, CParticleEmitter* emitter)
 
 void ParticleRenderer::EndFrame()
 {
-	for (int cullGroup = 0; cullGroup < CRenderer::CULL_MAX; ++cullGroup)
-		m->emitters[cullGroup].clear();
+	for (std::vector<CParticleEmitter*>& cullGroupEmitters : m->emitters)
+		cullGroupEmitters.clear();
 	// this should leave the capacity unchanged, which is okay since it
 	// won't be very large or very variable
 }
@@ -86,69 +106,96 @@ void ParticleRenderer::PrepareForRendering(const CShaderDefines& context)
 
 	// Can't load the shader in the constructor because it's called before the
 	// renderer initialisation is complete, so load it the first time through here
-	if (!m->shader)
+	if (!m->techWireframe)
 	{
-		m->shader = g_Renderer.GetShaderManager().LoadEffect(str_particle, context, CShaderDefines());
-		m->shaderSolid = g_Renderer.GetShaderManager().LoadEffect(str_particle_solid, context, CShaderDefines());
+		m->techAdd = g_Renderer.GetShaderManager().LoadEffect(str_particle_add, context);
+		m->techSubtract = g_Renderer.GetShaderManager().LoadEffect(str_particle_subtract, context);
+		m->techOverlay = g_Renderer.GetShaderManager().LoadEffect(str_particle_overlay, context);
+		m->techMultiply = g_Renderer.GetShaderManager().LoadEffect(str_particle_multiply, context);
+		CShaderDefines contextWithWireframe = context;
+		contextWithWireframe.Add(str_MODE_WIREFRAME, str_1);
+		m->techWireframe = g_Renderer.GetShaderManager().LoadEffect(str_particle_solid, contextWithWireframe);
 	}
 
 	++m->frameNumber;
 
-	for (int cullGroup = 0; cullGroup < CRenderer::CULL_MAX; ++cullGroup)
+	for (std::vector<CParticleEmitter*>& cullGroupEmitters : m->emitters)
 	{
 		PROFILE("update emitters");
-		for (size_t i = 0; i < m->emitters[cullGroup].size(); ++i)
+		for (CParticleEmitter* emitter : cullGroupEmitters)
 		{
-			CParticleEmitter* emitter = m->emitters[cullGroup][i];
 			emitter->UpdateArrayData(m->frameNumber);
 			emitter->PrepareForRendering();
 		}
 	}
 
-	for (int cullGroup = 0; cullGroup < CRenderer::CULL_MAX; ++cullGroup)
+	CMatrix3D worldToCamera;
+	g_Renderer.GetSceneRenderer().GetViewCamera().GetOrientation().GetInverse(worldToCamera);
+	for (std::vector<CParticleEmitter*>& cullGroupEmitters : m->emitters)
 	{
 		// Sort back-to-front by distance from camera
 		PROFILE("sort emitters");
-		CMatrix3D worldToCam;
-		g_Renderer.GetViewCamera().GetOrientation().GetInverse(worldToCam);
-		std::stable_sort(m->emitters[cullGroup].begin(), m->emitters[cullGroup].end(), SortEmitterDistance(worldToCam));
+		std::stable_sort(cullGroupEmitters.begin(), cullGroupEmitters.end(), SortEmitterDistance(worldToCamera));
 	}
 
 	// TODO: should batch by texture here when possible, maybe
 }
 
-void ParticleRenderer::RenderParticles(int cullGroup, bool solidColor)
+void ParticleRenderer::Upload(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-	CShaderTechniquePtr shader = solidColor ? m->shaderSolid : m->shader;
+	for (std::vector<CParticleEmitter*>& cullGroupEmitters : m->emitters)
+		for (CParticleEmitter* emitter : cullGroupEmitters)
+			emitter->UploadData(deviceCommandContext);
+}
 
-	std::vector<CParticleEmitter*>& emitters = m->emitters[cullGroup];
-
-	shader->BeginPass();
-
-	shader->GetShader()->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-	shader->GetShader()->Uniform(str_modelViewMatrix, g_Renderer.GetViewCamera().GetOrientation().GetInverse());
-
-	if (!solidColor)
-		glEnable(GL_BLEND);
-	glDepthMask(0);
-
-	for (size_t i = 0; i < emitters.size(); ++i)
+void ParticleRenderer::RenderParticles(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	int cullGroup, bool wireframe)
+{
+	CShaderTechnique* lastTech = nullptr;
+	for (CParticleEmitter* emitter : m->emitters[cullGroup])
 	{
-		CParticleEmitter* emitter = emitters[i];
+		CShaderTechnique* currentTech = nullptr;
+		if (wireframe)
+		{
+			currentTech = m->techWireframe.get();
+		}
+		else
+		{
+			switch (emitter->m_Type->m_BlendMode)
+			{
+			case CParticleEmitterType::BlendMode::ADD: currentTech = m->techAdd.get(); break;
+			case CParticleEmitterType::BlendMode::SUBTRACT: currentTech = m->techSubtract.get(); break;
+			case CParticleEmitterType::BlendMode::OVERLAY: currentTech = m->techOverlay.get(); break;
+			case CParticleEmitterType::BlendMode::MULTIPLY: currentTech = m->techMultiply.get(); break;
+			}
+		}
+		ENSURE(currentTech);
+		if (lastTech != currentTech)
+		{
+			if (lastTech)
+				deviceCommandContext->EndPass();
+			lastTech = currentTech;
+			deviceCommandContext->SetGraphicsPipelineState(lastTech->GetGraphicsPipelineState());
+			deviceCommandContext->BeginPass();
 
-		emitter->Bind(shader->GetShader());
-		emitter->RenderArray(shader->GetShader());
+			Renderer::Backend::IShaderProgram* shader = lastTech->GetShader();
+			const CMatrix3D transform =
+				g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+			const CMatrix3D modelViewMatrix =
+				g_Renderer.GetSceneRenderer().GetViewCamera().GetOrientation().GetInverse();
+			deviceCommandContext->SetUniform(
+				shader->GetBindingSlot(str_transform), transform.AsFloatArray());
+			deviceCommandContext->SetUniform(
+				shader->GetBindingSlot(str_modelViewMatrix), modelViewMatrix.AsFloatArray());
+		}
+		emitter->Bind(deviceCommandContext, lastTech->GetShader());
+		emitter->RenderArray(deviceCommandContext);
 	}
 
-	CVertexBuffer::Unbind();
-
-	pglBlendEquationEXT(GL_FUNC_ADD);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-	glDisable(GL_BLEND);
-	glDepthMask(1);
-
-	shader->EndPass();
+	if (lastTech)
+		deviceCommandContext->EndPass();
 }
 
 void ParticleRenderer::RenderBounds(int cullGroup)
@@ -157,6 +204,6 @@ void ParticleRenderer::RenderBounds(int cullGroup)
 	{
 		const CBoundingBoxAligned bounds =
 			emitter->m_Type->CalculateBounds(emitter->GetPosition(), emitter->GetParticleBounds());
-		g_Renderer.GetDebugRenderer().DrawBoundingBox(bounds, CColor(0.0f, 1.0f, 0.0f, 1.0f));
+		g_Renderer.GetDebugRenderer().DrawBoundingBox(bounds, CColor(0.0f, 1.0f, 0.0f, 1.0f), true);
 	}
 }

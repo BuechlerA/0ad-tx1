@@ -5,6 +5,7 @@
   </Cost>
   <Decay>
     <DelayTime>0.0</DelayTime>
+    <SinkProb>1.0</SinkProb>
     <SinkRate>0.0</SinkRate>
     <SinkAccel>2.0</SinkAccel>
   </Decay>
@@ -15,7 +16,9 @@
     <Classes datatype="tokens">-Organic</Classes>
     <VisibleClasses datatype="tokens">Siege</VisibleClasses>
     <GenericName>Siege</GenericName>
-    <RequiredTechnology>phase_city</RequiredTechnology>
+    <Requirements>
+      <Techs datatype="tokens">phase_city</Techs>
+    </Requirements>
   </Identity>
   <Position>
     <Anchor>pitch-roll</Anchor>
@@ -26,8 +29,14 @@
   </Repairable>
   <Resistance>
     <Entity>
+      <ApplyStatus>
+        <Poisoned>
+          <Duration>0.0</Duration>
+          <BlockChance>1</BlockChance>
+        </Poisoned>
+      </ApplyStatus>
       <Damage>
-        <Hack>1</Hack>
+        <Hack>6</Hack>
         <Pierce>25</Pierce>
         <Crush>5</Crush>
       </Damage>
@@ -46,6 +55,7 @@
       <select>attack/siege/siege_select.xml</select>
       <order_walk>attack/siege/ram_move.xml</order_walk>
       <order_attack>attack/siege/ram_move.xml</order_attack>
+      <order_attack_move>attack/siege/ram_move.xml</order_attack_move>
       <trained>attack/siege/ram_trained.xml</trained>
     </SoundGroups>
   </Sound>
@@ -60,5 +70,8 @@
   <UnitMotion>
     <PassabilityClass>large</PassabilityClass>
     <RunMultiplier>1</RunMultiplier>
+    <InstantTurnAngle>0.75</InstantTurnAngle>
+    <Acceleration op="mul">0.15</Acceleration>
+    <Weight op="mul">5.0</Weight>
   </UnitMotion>
 </Entity>

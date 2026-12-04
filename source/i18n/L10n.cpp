@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -25,21 +25,76 @@
 #include "i18n/L10n.h"
 
 #include "gui/GUIManager.h"
-#include "lib/external_libraries/tinygettext.h"
-#include "lib/file/file_system.h"
+#include "lib/code_annotation.h"
+#include "lib/debug.h"
+#include "lib/file/vfs/vfs_util.h"
+#include "lib/path.h"
 #include "lib/utf8.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/ConfigDB.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
 #include "ps/GameSetup/GameSetup.h"
+#include "scriptinterface/ScriptInterface.h"
 
-#include <boost/algorithm/string.hpp>
-#include <boost/concept_check.hpp>
+#include <algorithm>
+#include <boost/algorithm/string/predicate.hpp>
+#include <cstdint>
+#include <cstring>
+#include <exception>
 #include <sstream>
 #include <string>
+#include <tinygettext/dictionary.hpp>
+#include <tinygettext/log.hpp>
+#include <tinygettext/po_parser.hpp>
+#include <unicode/bytestream.h>
+#include <unicode/calendar.h>
+#include <unicode/numfmt.h>
+#include <unicode/smpdtfmt.h>
+#include <unicode/timezone.h>
+#include <unicode/unistr.h>
+#include <unicode/unum.h>
+#include <utility>
 
 namespace
 {
+/**
+ * Determines the list of locales that the game supports.
+ *
+ * LoadListOfAvailableLocales() checks the locale codes of the translation
+ * files in the 'l10n' folder of the virtual filesystem. If it finds a
+ * translation file prefixed with a locale code followed by a dot, it
+ * determines that the game supports that locale.
+ */
+std::vector<icu::Locale> LoadListOfAvailableLocales()
+{
+	// US is always available.
+	std::vector<icu::Locale> availableLocales{icu::Locale::getUS()};
+
+	VfsPaths filenames;
+	if (vfs::GetPathnames(g_VFS, L"l10n/", L"*.po", filenames) < 0)
+		return availableLocales;
+
+	availableLocales.reserve(filenames.size());
+
+	for (const VfsPath& path : filenames)
+	{
+		// Note: PO files follow this naming convention: "l10n/<locale code>.<mod name>.po". For example: "l10n/gl.public.po".
+		const std::string filename = utf8_from_wstring(path.string()).substr(strlen("l10n/"));
+		const size_t lengthToFirstDot = filename.find('.');
+		const std::string localeCode = filename.substr(0, lengthToFirstDot);
+		icu::Locale locale(icu::Locale::createCanonical(localeCode.c_str()));
+		const auto it = std::find(availableLocales.begin(), availableLocales.end(), locale);
+		if (it != availableLocales.end())
+			continue;
+
+		availableLocales.push_back(std::move(locale));
+	}
+	availableLocales.shrink_to_fit();
+
+	return availableLocales;
+}
 
 Status ReloadChangedFileCB(void* param, const VfsPath& path)
 {
@@ -80,44 +135,41 @@ void ReadPoIntoDictionary(const std::string& poContent, tinygettext::Dictionary*
  *        parsing.
  * @return ICU date formatter.
  */
-icu::DateFormat* CreateDateTimeInstance(const L10n::DateTimeType& type, const icu::DateFormat::EStyle& style, const icu::Locale& locale)
+std::unique_ptr<icu::DateFormat> CreateDateTimeInstance(const L10n::DateTimeType& type, const icu::DateFormat::EStyle& style, const icu::Locale& locale)
 {
 	switch (type)
 	{
 	case L10n::Date:
-		return icu::SimpleDateFormat::createDateInstance(style, locale);
+		return std::unique_ptr<icu::DateFormat>{
+			icu::SimpleDateFormat::createDateInstance(style, locale)};
 
 	case L10n::Time:
-		return icu::SimpleDateFormat::createTimeInstance(style, locale);
+		return std::unique_ptr<icu::DateFormat>{
+			icu::SimpleDateFormat::createTimeInstance(style, locale)};
 
 	case L10n::DateTime:
 	default:
-		return icu::SimpleDateFormat::createDateTimeInstance(style, style, locale);
+		return std::unique_ptr<icu::DateFormat>{
+			icu::SimpleDateFormat::createDateTimeInstance(style, style, locale)};
 	}
 }
 
 } // anonymous namespace
 
-void L10n::DictionaryDeleter::operator()(tinygettext::Dictionary* dictionary)
-{
-	delete dictionary;
-}
-
 L10n::L10n()
-	: m_Dictionary(new tinygettext::Dictionary()), currentLocaleIsOriginalGameLocale(false), useLongStrings(false)
+	: m_Dictionary(std::make_unique<tinygettext::Dictionary>())
 {
 	// Determine whether or not to print tinygettext messages to the standard
 	// error output, which it tinygettext's default behavior, but not ours.
-	bool tinygettext_debug = false;
-	CFG_GET_VAL("tinygettext.debug", tinygettext_debug);
-	if (!tinygettext_debug)
+	if (!g_ConfigDB.Get("tinygettext.debug", false))
 	{
 		tinygettext::Log::log_info_callback = 0;
 		tinygettext::Log::log_warning_callback = 0;
 		tinygettext::Log::log_error_callback = 0;
 	}
 
-	LoadListOfAvailableLocales();
+	m_AvailableLocales = LoadListOfAvailableLocales();
+
 	ReevaluateCurrentLocaleAndReload();
 
 	// Handle hotloading
@@ -129,18 +181,13 @@ L10n::~L10n()
 	UnregisterFileReloadFunc(ReloadChangedFileCB, this);
 }
 
-icu::Locale L10n::GetCurrentLocale() const
+const icu::Locale& L10n::GetCurrentLocale() const
 {
-	return currentLocale;
+	return m_CurrentLocale;
 }
 
 bool L10n::SaveLocale(const std::string& localeCode) const
 {
-	if (localeCode == "long" && InDevelopmentCopy())
-	{
-		g_ConfigDB.SetValueString(CFG_USER, "locale", "long");
-		return true;
-	}
 	return SaveLocale(icu::Locale(icu::Locale::createCanonical(localeCode.c_str())));
 }
 
@@ -192,23 +239,27 @@ std::wstring L10n::GetFallbackToAvailableDictLocale(const icu::Locale& locale) c
 {
 	std::wstringstream stream;
 
-	auto checkLangAndCountry = [&locale](const std::unique_ptr<icu::Locale>& l) {
-		return strcmp(locale.getLanguage(), l->getLanguage()) == 0
-		       && strcmp(locale.getCountry(), l->getCountry()) == 0;
+	const auto checkLangAndCountry = [&locale](const icu::Locale& l)
+	{
+		return strcmp(locale.getLanguage(), l.getLanguage()) == 0
+			&& strcmp(locale.getCountry(), l.getCountry()) == 0;
 	};
 
 	if (strcmp(locale.getCountry(), "") != 0
-	    && std::find_if(availableLocales.begin(), availableLocales.end(), checkLangAndCountry) != availableLocales.end())
+		&& std::find_if(m_AvailableLocales.begin(), m_AvailableLocales.end(), checkLangAndCountry) !=
+		m_AvailableLocales.end())
 	{
 		stream << locale.getLanguage() << L"_" << locale.getCountry();
 		return stream.str();
 	}
 
-	auto checkLang = [&locale](const std::unique_ptr<icu::Locale>& l) {
-		return strcmp(locale.getLanguage(), l->getLanguage()) == 0;
+	const auto checkLang = [&locale](const icu::Locale& l)
+	{
+		return strcmp(locale.getLanguage(), l.getLanguage()) == 0;
 	};
 
-	if (std::find_if(availableLocales.begin(), availableLocales.end(), checkLang) != availableLocales.end())
+	if (std::find_if(m_AvailableLocales.begin(), m_AvailableLocales.end(), checkLang) !=
+		m_AvailableLocales.end())
 	{
 		stream << locale.getLanguage();
 		return stream.str();
@@ -249,22 +300,11 @@ void L10n::GetDictionaryLocale(const std::string& configLocaleString, icu::Local
 // Try to find the best dictionary locale based on user configuration and system locale, set the currentLocale and reload the dictionary.
 void L10n::ReevaluateCurrentLocaleAndReload()
 {
-	std::string locale;
-	CFG_GET_VAL("locale", locale);
+	const std::string locale{g_ConfigDB.Get("locale", std::string{})};
 
-	if (locale == "long")
-	{
-		// Set ICU to en_US to have a valid language for displaying dates
-		currentLocale = icu::Locale::getUS();
-		currentLocaleIsOriginalGameLocale = false;
-		useLongStrings = true;
-	}
-	else
-	{
-		GetDictionaryLocale(locale, currentLocale);
-		currentLocaleIsOriginalGameLocale = (currentLocale == icu::Locale::getUS()) == 1;
-		useLongStrings = false;
-	}
+	GetDictionaryLocale(locale, m_CurrentLocale);
+	m_CurrentLocaleIsOriginalGameLocale = (m_CurrentLocale == icu::Locale::getUS()) == 1;
+
 	LoadDictionaryForCurrentLocale();
 }
 
@@ -280,19 +320,14 @@ std::vector<std::string> L10n::GetAllLocales() const
 }
 
 
-bool L10n::UseLongStrings() const
-{
-	return useLongStrings;
-};
-
 std::vector<std::string> L10n::GetSupportedLocaleBaseNames() const
 {
 	std::vector<std::string> supportedLocaleCodes;
-	for (const std::unique_ptr<icu::Locale>& locale : availableLocales)
+	for (const icu::Locale& locale : m_AvailableLocales)
 	{
-		if (!InDevelopmentCopy() && strcmp(locale->getBaseName(), "long") == 0)
+		if (!InDevelopmentCopy() && strcmp(locale.getBaseName(), "long") == 0)
 			continue;
-		supportedLocaleCodes.push_back(locale->getBaseName());
+		supportedLocaleCodes.push_back(locale.getBaseName());
 	}
 	return supportedLocaleCodes;
 }
@@ -300,9 +335,9 @@ std::vector<std::string> L10n::GetSupportedLocaleBaseNames() const
 std::vector<std::wstring> L10n::GetSupportedLocaleDisplayNames() const
 {
 	std::vector<std::wstring> supportedLocaleDisplayNames;
-	for (const std::unique_ptr<icu::Locale>& locale : availableLocales)
+	for (const icu::Locale& locale : m_AvailableLocales)
 	{
-		if (strcmp(locale->getBaseName(), "long") == 0)
+		if (strcmp(locale.getBaseName(), "long") == 0)
 		{
 			if (InDevelopmentCopy())
 				supportedLocaleDisplayNames.push_back(wstring_from_utf8(Translate("Long strings")));
@@ -310,7 +345,7 @@ std::vector<std::wstring> L10n::GetSupportedLocaleDisplayNames() const
 		}
 
 		icu::UnicodeString utf16LocaleDisplayName;
-		locale->getDisplayName(*locale, utf16LocaleDisplayName);
+		locale.getDisplayName(locale, utf16LocaleDisplayName);
 		char localeDisplayName[512];
 		icu::CheckedArrayByteSink sink(localeDisplayName, ARRAY_SIZE(localeDisplayName));
 		utf16LocaleDisplayName.toUTF8(sink);
@@ -323,7 +358,7 @@ std::vector<std::wstring> L10n::GetSupportedLocaleDisplayNames() const
 
 std::string L10n::GetCurrentLocaleString() const
 {
-	return currentLocale.getName();
+	return m_CurrentLocale.getName();
 }
 
 std::string L10n::GetLocaleLanguage(const std::string& locale) const
@@ -352,7 +387,7 @@ std::string L10n::GetLocaleScript(const std::string& locale) const
 
 std::string L10n::Translate(const std::string& sourceString) const
 {
-	if (!currentLocaleIsOriginalGameLocale)
+	if (!m_CurrentLocaleIsOriginalGameLocale)
 		return m_Dictionary->translate(sourceString);
 
 	return sourceString;
@@ -360,7 +395,7 @@ std::string L10n::Translate(const std::string& sourceString) const
 
 std::string L10n::TranslateWithContext(const std::string& context, const std::string& sourceString) const
 {
-	if (!currentLocaleIsOriginalGameLocale)
+	if (!m_CurrentLocaleIsOriginalGameLocale)
 		return m_Dictionary->translate_ctxt(context, sourceString);
 
 	return sourceString;
@@ -368,7 +403,7 @@ std::string L10n::TranslateWithContext(const std::string& context, const std::st
 
 std::string L10n::TranslatePlural(const std::string& singularSourceString, const std::string& pluralSourceString, int number) const
 {
-	if (!currentLocaleIsOriginalGameLocale)
+	if (!m_CurrentLocaleIsOriginalGameLocale)
 		return m_Dictionary->translate_plural(singularSourceString, pluralSourceString, number);
 
 	if (number == 1)
@@ -379,7 +414,7 @@ std::string L10n::TranslatePlural(const std::string& singularSourceString, const
 
 std::string L10n::TranslatePluralWithContext(const std::string& context, const std::string& singularSourceString, const std::string& pluralSourceString, int number) const
 {
-	if (!currentLocaleIsOriginalGameLocale)
+	if (!m_CurrentLocaleIsOriginalGameLocale)
 		return m_Dictionary->translate_ctxt_plural(context, singularSourceString, pluralSourceString, number);
 
 	if (number == 1)
@@ -410,24 +445,21 @@ UDate L10n::ParseDateTime(const std::string& dateTimeString, const std::string& 
 	icu::UnicodeString utf16DateTimeString = icu::UnicodeString::fromUTF8(dateTimeString.c_str());
 	icu::UnicodeString utf16DateTimeFormat = icu::UnicodeString::fromUTF8(dateTimeFormat.c_str());
 
-	icu::DateFormat* dateFormatter = new icu::SimpleDateFormat(utf16DateTimeFormat, locale, success);
-	UDate date = dateFormatter->parse(utf16DateTimeString, success);
-	delete dateFormatter;
-
-	return date;
+	const icu::SimpleDateFormat dateFormatter{utf16DateTimeFormat, locale, success};
+	return dateFormatter.parse(utf16DateTimeString, success);
 }
 
 std::string L10n::LocalizeDateTime(const UDate dateTime, const DateTimeType& type, const icu::DateFormat::EStyle& style) const
 {
 	icu::UnicodeString utf16Date;
 
-	icu::DateFormat* dateFormatter = CreateDateTimeInstance(type, style, currentLocale);
+	const std::unique_ptr<const icu::DateFormat> dateFormatter{
+		CreateDateTimeInstance(type, style, m_CurrentLocale)};
 	dateFormatter->format(dateTime, utf16Date);
 	char utf8Date[512];
 	icu::CheckedArrayByteSink sink(utf8Date, ARRAY_SIZE(utf8Date));
 	utf16Date.toUTF8(sink);
 	ENSURE(!sink.Overflowed());
-	delete dateFormatter;
 
 	return std::string(utf8Date, sink.NumberOfBytesWritten());
 }
@@ -439,21 +471,21 @@ std::string L10n::FormatMillisecondsIntoDateString(const UDate milliseconds, con
 	std::string resultString;
 
 	icu::UnicodeString unicodeFormat = icu::UnicodeString::fromUTF8(formatString.c_str());
-	icu::SimpleDateFormat* dateFormat = new icu::SimpleDateFormat(unicodeFormat, status);
+	icu::SimpleDateFormat dateFormat{unicodeFormat, status};
 	if (U_FAILURE(status))
 		LOGERROR("Error creating SimpleDateFormat: %s", u_errorName(status));
 
 	status = U_ZERO_ERROR;
-	icu::Calendar* calendar = useLocalTimezone ?
-		icu::Calendar::createInstance(currentLocale, status) :
-		icu::Calendar::createInstance(*icu::TimeZone::getGMT(), currentLocale, status);
+	std::unique_ptr<icu::Calendar> calendar{
+		useLocalTimezone ?
+			icu::Calendar::createInstance(m_CurrentLocale, status) :
+			icu::Calendar::createInstance(*icu::TimeZone::getGMT(), m_CurrentLocale, status)};
 
 	if (U_FAILURE(status))
 		LOGERROR("Error creating calendar: %s", u_errorName(status));
 
-	dateFormat->adoptCalendar(calendar);
-	dateFormat->format(milliseconds, dateString);
-	delete dateFormat;
+	dateFormat.adoptCalendar(calendar.release());
+	dateFormat.format(milliseconds, dateString);
 
 	dateString.toUTF8String(resultString);
 	return resultString;
@@ -463,7 +495,8 @@ std::string L10n::FormatDecimalNumberIntoString(double number) const
 {
 	UErrorCode success = U_ZERO_ERROR;
 	icu::UnicodeString utf16Number;
-	icu::NumberFormat* numberFormatter = icu::NumberFormat::createInstance(currentLocale, UNUM_DECIMAL, success);
+	std::unique_ptr<icu::NumberFormat> numberFormatter{
+		icu::NumberFormat::createInstance(m_CurrentLocale, UNUM_DECIMAL, success)};
 	numberFormatter->format(number, utf16Number);
 	char utf8Number[512];
 	icu::CheckedArrayByteSink sink(utf8Number, ARRAY_SIZE(utf8Number));
@@ -475,7 +508,8 @@ std::string L10n::FormatDecimalNumberIntoString(double number) const
 
 VfsPath L10n::LocalizePath(const VfsPath& sourcePath) const
 {
-	VfsPath localizedPath = sourcePath.Parent() / L"l10n" / wstring_from_utf8(currentLocale.getLanguage()) / sourcePath.Filename();
+	VfsPath localizedPath = sourcePath.Parent() / L"l10n" /
+		wstring_from_utf8(m_CurrentLocale.getLanguage()) / sourcePath.Filename();
 	if (!VfsFileExists(localizedPath))
 		return sourcePath;
 
@@ -494,9 +528,7 @@ Status L10n::ReloadChangedFile(const VfsPath& path)
 	if (!VfsFileExists(path))
 		return INFO::OK;
 
-	std::wstring dictName = GetFallbackToAvailableDictLocale(currentLocale);
-	if (useLongStrings)
-		dictName = L"long";
+	std::wstring dictName = GetFallbackToAvailableDictLocale(m_CurrentLocale);
 	if (dictName.empty())
 		return INFO::OK;
 
@@ -524,22 +556,14 @@ Status L10n::ReloadChangedFile(const VfsPath& path)
 
 void L10n::LoadDictionaryForCurrentLocale()
 {
-	m_Dictionary.reset(new tinygettext::Dictionary());
+	m_Dictionary = std::make_unique<tinygettext::Dictionary>();
 	VfsPaths filenames;
 
-	if (useLongStrings)
+	std::wstring dictName = GetFallbackToAvailableDictLocale(m_CurrentLocale);
+	if (vfs::GetPathnames(g_VFS, L"l10n/", dictName.append(L".*.po").c_str(), filenames) < 0)
 	{
-		if (vfs::GetPathnames(g_VFS, L"l10n/", L"long.*.po", filenames) < 0)
-			return;
-	}
-	else
-	{
-		std::wstring dictName = GetFallbackToAvailableDictLocale(currentLocale);
-		if (vfs::GetPathnames(g_VFS, L"l10n/", dictName.append(L".*.po").c_str(), filenames) < 0)
-		{
-			LOGERROR("No files for the dictionary found, but at this point the input should already be validated!");
-			return;
-		}
+		LOGERROR("No files for the dictionary found, but at this point the input should already be validated!");
+		return;
 	}
 
 	for (const VfsPath& path : filenames)
@@ -548,33 +572,5 @@ void L10n::LoadDictionaryForCurrentLocale()
 		file.Load(g_VFS, path);
 		std::string content = file.DecodeUTF8();
 		ReadPoIntoDictionary(content, m_Dictionary.get());
-	}
-}
-
-void L10n::LoadListOfAvailableLocales()
-{
-	availableLocales.clear();
-
-	// US is always available.
-	availableLocales.emplace_back(new icu::Locale(icu::Locale::getUS()));
-
-	VfsPaths filenames;
-	if (vfs::GetPathnames(g_VFS, L"l10n/", L"*.po", filenames) < 0)
-		return;
-
-	for (const VfsPath& path : filenames)
-	{
-		// Note: PO files follow this naming convention: "l10n/<locale code>.<mod name>.po". For example: "l10n/gl.public.po".
-		std::string filename = utf8_from_wstring(path.string()).substr(strlen("l10n/"));
-		size_t lengthToFirstDot = filename.find('.');
-		std::string localeCode = filename.substr(0, lengthToFirstDot);
-		std::unique_ptr<icu::Locale> locale = std::make_unique<icu::Locale>(icu::Locale::createCanonical(localeCode.c_str()));
-		auto it = std::find_if(availableLocales.begin(), availableLocales.end(), [&locale](const std::unique_ptr<icu::Locale>& l) {
-			return *locale == *l;
-		});
-		if (it != availableLocales.end())
-			continue;
-
-		availableLocales.push_back(std::move(locale));
 	}
 }

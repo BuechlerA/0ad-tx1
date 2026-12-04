@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,34 +24,54 @@
 #define INCLUDED_CGUI
 
 #include "gui/GUITooltip.h"
-#include "gui/SettingTypes/CGUIColor.h"
+#include "gui/IGUIScrollBar.h"
 #include "gui/SGUIIcon.h"
+#include "gui/SGUIMessage.h"
 #include "gui/SGUIStyle.h"
+#include "gui/SettingTypes/CGUIColor.h"
+#include "lib/code_annotation.h"
+#include "lib/file/vfs/vfs_path.h"
 #include "lib/input.h"
+#include "lib/types.h"
 #include "maths/Rect.h"
-#include "maths/Size2D.h"
 #include "maths/Vector2D.h"
-#include "ps/XML/Xeromyces.h"
-#include "scriptinterface/ScriptForward.h"
+#include "ps/CStr.h"
+#include "scriptinterface/ModuleLoader.h"
+#include "scriptinterface/StructuredClone.h"
 
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
 #include <map>
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
+
+class CCanvas2D;
+class CGUISprite;
+class CGUISpriteInstance;
+class CSize2D;
+class GUIProxyProps;
+class IGUIObject;
+class JSObject;
+class ScriptContext;
+class ScriptInterface;
+class ScriptRequest;
+class XMBData;
+class XMBElement;
+namespace JS { class HandleValueArray; }
+namespace JS { class Value; }
+namespace js { class BaseProxyHandler; }
+struct SDL_Event_;
+struct SGUIImageEffects;
 
 extern const double SELECT_DBLCLICK_RATE;
 
-class CCanvas2D;
-class CGUISpriteInstance;
-class CGUISprite;
-class IGUIObject;
-struct SGUIImageEffects;
-struct SGUIScrollBarStyle;
-
-class GUIProxyProps;
-
-using map_pObjects = std::map<CStr, IGUIObject*>;
+using map_pObjects = std::map<CStr, std::unique_ptr<IGUIObject>>;
 
 /**
  * The main object that represents a whole GUI page.
@@ -62,10 +82,10 @@ class CGUI
 
 private:
 	// Private typedefs
-	using ConstructObjectFunction = IGUIObject* (*)(CGUI&);
+	using ConstructObjectFunction = std::unique_ptr<IGUIObject> (*)(CGUI&);
 
 public:
-	CGUI(const std::shared_ptr<ScriptContext>& context);
+	CGUI(ScriptContext& context);
 	~CGUI();
 
 	/**
@@ -73,11 +93,17 @@ public:
 	 */
 	void AddObjectTypes();
 
+	JS::Value GetHotloadData(const ScriptRequest& rq);
+
+	JSObject* CallPageInit(const ScriptRequest& rq, Script::StructuredClone initDataVal,
+		JS::HandleValue hotloadDataVal, const std::string_view scriptName);
+
 	/**
 	 * Performs processing that should happen every frame
 	 * (including sending the "Tick" event to scripts)
 	 */
-	void TickObjects();
+	JSObject* TickObjects(const ScriptRequest& rq, Script::StructuredClone initData,
+		const std::string_view scriptName);
 
 	/**
 	 * Sends a specified script event to every object
@@ -97,7 +123,7 @@ public:
 	/**
 	 * Displays the whole GUI
 	 */
-	void Draw();
+	void Draw(CCanvas2D& canvas);
 
 	/**
 	 * Draw GUI Sprite
@@ -136,14 +162,14 @@ public:
 	/**
 	 * Allows the JS side to modify the hotkey setting assigned to a GUI object.
 	 */
-	void SetObjectHotkey(IGUIObject* pObject, const CStr& hotkeyTag);
-	void UnsetObjectHotkey(IGUIObject* pObject, const CStr& hotkeyTag);
+	void SetObjectHotkey(IGUIObject& object, const CStr& hotkeyTag);
+	void UnsetObjectHotkey(IGUIObject& object, const CStr& hotkeyTag);
 
 	/**
 	 * Allows the JS side to modify the style setting assigned to a GUI object.
 	 */
-	void SetObjectStyle(IGUIObject* pObject, const CStr& styleName);
-	void UnsetObjectStyle(IGUIObject* pObject);
+	void SetObjectStyle(IGUIObject& object, const CStr& styleName);
+	void UnsetObjectStyle(IGUIObject& object);
 
 	/**
 	 * Allows the JS side to add or remove global hotkeys.
@@ -166,7 +192,17 @@ public:
 
 	/**
 	 * Returns the GUI object with the desired name, or nullptr
-	 * if no match is found,
+	 * if no match is found.
+	 *
+	 * @param Name String name of object
+	 * @return Matching object, or nullptr
+	 */
+	IGUIObject* TryFindObjectByName(const CStr& Name) const;
+
+	/**
+	 * Returns the GUI object with the desired name, or nullptr
+	 * and logs an error if no match is found.
+	 * .
 	 *
 	 * @param Name String name of object
 	 * @return Matching object, or nullptr
@@ -262,7 +298,7 @@ private:
 	 * The CGUI takes ownership of the child object and links the parent with the child.
 	 * Returns false on failure to take over ownership of the child object.
 	 */
-	bool AddObject(IGUIObject& parent, IGUIObject& child);
+	void AddObject(IGUIObject& parent, std::unique_ptr<IGUIObject> child);
 
 	/**
 	 * You input the name of the object type, and let's
@@ -272,7 +308,7 @@ private:
 	 * @param str Name of object type
 	 * @return Newly constructed IGUIObject (but constructed as a subclass)
 	 */
-	IGUIObject* ConstructObject(const CStr& str);
+	std::unique_ptr<IGUIObject> ConstructObject(const CStr& str);
 
 public:
 	/**
@@ -286,6 +322,11 @@ public:
 	 * pObject can be nullptr to remove all focus.
 	 */
 	void SetFocusedObject(IGUIObject* pObject);
+
+	/**
+	 * Alert the focussed object of this GUIPage that the focus of the page has changed.
+	 */
+	void SendFocusMessage(EGUIMessageType msg);
 
 	/**
 	 * Reads a string value and modifies the given value of type T if successful.
@@ -364,7 +405,8 @@ private:
 	 *
 	 * @see LoadXmlFile()
 	 */
-	void Xeromyces_ReadRootObjects(const XMBData& xmb, XMBElement element, std::unordered_set<VfsPath>& Paths);
+	void Xeromyces_ReadRootObjects(const XMBData& xmb, XMBElement element,
+		std::unordered_set<VfsPath>& Paths);
 
 	/**
 	 * Reads in the root element \<sprites\> (the DOMElement).
@@ -423,7 +465,9 @@ private:
 	 *
 	 * @see LoadXmlFile()
 	 */
-	IGUIObject* Xeromyces_ReadObject(const XMBData& xmb, XMBElement element, IGUIObject* pParent, std::vector<std::pair<CStr, CStr> >& NameSubst, std::unordered_set<VfsPath>& Paths, u32 nesting_depth);
+	void Xeromyces_ReadObject(const XMBData& xmb, XMBElement element, IGUIObject& parent,
+		std::vector<std::pair<CStr, CStr> >& NameSubst, std::unordered_set<VfsPath>& Paths,
+		u32 nesting_depth);
 
 	/**
 	 * Reads in the element \<repeat\>, which repeats its child \<object\>s
@@ -431,7 +475,9 @@ private:
 	 * 'var' enclosed in square brackets) in its descendants' names with "[0]",
 	 * "[1]", etc.
 	 */
-	void Xeromyces_ReadRepeat(const XMBData& xmb, XMBElement element, IGUIObject* pParent, std::vector<std::pair<CStr, CStr> >& NameSubst, std::unordered_set<VfsPath>& Paths, u32 nesting_depth);
+	void Xeromyces_ReadRepeat(const XMBData& xmb, XMBElement element, IGUIObject& parent,
+		std::vector<std::pair<CStr, CStr> >& NameSubst, std::unordered_set<VfsPath>& Paths,
+		u32 nesting_depth);
 
 	/**
 	 * Reads in the element \<script\> (the XMBElement) and executes
@@ -656,6 +702,8 @@ private:
 	static const CStr EventNameMouseLeftPress;
 	static const CStr EventNameMouseWheelDown;
 	static const CStr EventNameMouseWheelUp;
+	static const CStr EventNameMouseWheelLeft;
+	static const CStr EventNameMouseWheelRight;
 	static const CStr EventNameMouseLeftDoubleClick;
 	static const CStr EventNameMouseLeftRelease;
 	static const CStr EventNameMouseRightDoubleClick;
@@ -683,6 +731,16 @@ private:
 	std::map<CStr, const SGUIIcon> m_Icons;
 
 public:
+	struct ModuleArtifact
+	{
+		ModuleArtifact(const ScriptRequest& rq, VfsPath filename);
+
+		Script::ModuleLoader::Result result;
+		Script::ModuleLoader::Result::iterator iterator{result.begin()};
+		JS::PersistentRootedObject moduleNamespace;
+	};
+	std::optional<ModuleArtifact> m_LoadModuleResult;
+
 	/**
 	 * Map from event names to object which listen to a given event.
 	 */

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,12 +19,17 @@
 
 #include "NetSession.h"
 
-#include "NetClient.h"
-#include "NetMessage.h"
-#include "NetServer.h"
-#include "NetStats.h"
+#include "lib/code_generation.h"
+#include "lib/debug.h"
+#include "network/NetClient.h"
+#include "network/NetEnet.h"
+#include "network/NetMessage.h"
+#include "network/NetServer.h"
+#include "network/NetStats.h"
 #include "ps/CLogger.h"
-#include "ps/Profile.h"
+#include "ps/ProfileViewer.h"
+
+#include <cstddef>
 
 constexpr int NETCLIENT_POLL_TIMEOUT = 50;
 
@@ -60,12 +65,8 @@ bool CNetClientSession::Connect(const CStr& server, const u16 port, ENetHost* en
 	ENSURE(!m_Host);
 	ENSURE(!m_Server);
 
-	// Create ENet host
-	ENetHost* host;
-	if (enetClient != nullptr)
-		host = enetClient;
-	else
-		host = enet_host_create(NULL, 1, CHANNEL_COUNT, 0, 0);
+	// Create ENet host if necessary.
+	ENetHost* host = enetClient != nullptr ? enetClient : PS::Enet::CreateHost(nullptr, 1, CHANNEL_COUNT);
 
 	if (!host)
 		return false;
@@ -138,6 +139,7 @@ void CNetClientSession::Poll()
 		enet_address_get_host_ip(&event.peer->address, hostname, ARRAY_SIZE(hostname));
 		LOGMESSAGE("Net client: Connected to %s:%u", hostname, (unsigned int)event.peer->address.port);
 		m_Connected = true;
+		m_WasConnected = true;
 
 		m_IncomingMessages.push(event);
 	}
@@ -181,7 +183,10 @@ void CNetClientSession::ProcessPolledMessages()
 		else if (event.type == ENET_EVENT_TYPE_DISCONNECT)
 		{
 			// This deletes the session, so we must break;
-			m_Client.HandleDisconnect(event.data);
+			if (event.data == 0 && !m_WasConnected)
+				m_Client.HandleDisconnect(NDR_CONNECTION_REQUEST_TIMED_OUT);
+			else
+				m_Client.HandleDisconnect(event.data);
 			break;
 		}
 		else if (event.type == ENET_EVENT_TYPE_RECEIVE)

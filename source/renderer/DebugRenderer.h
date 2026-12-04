@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,6 +18,11 @@
 #ifndef INCLUDED_DEBUGRENDERER
 #define INCLUDED_DEBUGRENDERER
 
+#include "graphics/ShaderTechniquePtr.h"
+#include "ps/CStrIntern.h"
+
+#include <cstddef>
+#include <unordered_map>
 #include <vector>
 
 class CBoundingBoxAligned;
@@ -25,7 +30,7 @@ class CBrush;
 class CCamera;
 class CMatrix3D;
 class CVector3D;
-
+namespace Renderer::Backend { class IVertexInputLayout; }
 struct CColor;
 
 // Helper for unoptimized rendering of geometrics primitives. Should not be
@@ -33,11 +38,15 @@ struct CColor;
 class CDebugRenderer
 {
 public:
+	void Initialize();
+
 	/**
 	 * Render the line in world space.
 	 */
-	void DrawLine(const CVector3D& from, const CVector3D& to, const CColor& color, const float width);
-	void DrawLine(const std::vector<CVector3D>& line, const CColor& color, const float width);
+	void DrawLine(const CVector3D& from, const CVector3D& to,
+		const CColor& color, const float width, const bool depthTestEnabled = true);
+	void DrawLine(const std::vector<CVector3D>& line,
+		const CColor& color, const float width, const bool depthTestEnabled = true);
 
 	/**
 	 * Render the circle in world space oriented to the view camera.
@@ -50,29 +59,43 @@ public:
 	 * @param intermediates determines how many intermediate distance planes should
 	 * be hinted at between the near and far planes
 	 */
-	void DrawCameraFrustum(const CCamera& camera, const CColor& color, int intermediates = 0);
+	void DrawCameraFrustum(const CCamera& camera, const CColor& color, int intermediates = 0, bool wireframe = false);
 
 	/**
 	 * Render the surfaces of the bound box as triangles.
 	 */
-	void DrawBoundingBox(const CBoundingBoxAligned& boundingBox, const CColor& color);
-	void DrawBoundingBox(const CBoundingBoxAligned& boundingBox, const CColor& color, const CMatrix3D& transform);
-
-	/**
-	 * Render the outline of the bound box as lines.
-	 */
-	void DrawBoundingBoxOutline(const CBoundingBoxAligned& boundingBox, const CColor& color);
-	void DrawBoundingBoxOutline(const CBoundingBoxAligned& boundingBox, const CColor& color, const CMatrix3D& transform);
+	void DrawBoundingBox(const CBoundingBoxAligned& boundingBox, const CColor& color, bool wireframe = false);
+	void DrawBoundingBox(const CBoundingBoxAligned& boundingBox, const CColor& color, const CMatrix3D& transform, bool wireframe = false);
 
 	/**
 	 * Render the surfaces of the brush as triangles.
 	 */
-	void DrawBrush(const CBrush& brush, const CColor& color);
+	void DrawBrush(const CBrush& brush, const CColor& color, bool wireframe = false);
 
-	/**
-	 * Render the outline of the brush as lines.
-	 */
-	void DrawBrushOutline(const CBrush& brush, const CColor& color);
+private:
+	const CShaderTechniquePtr& GetShaderTechnique(
+		const CStrIntern name, const CColor& color, const bool depthTestEnabled = true,
+		const bool wireframe = false);
+
+	struct ShaderTechniqueKey
+	{
+		CStrIntern name;
+		bool transparent;
+		bool depthTestEnabled;
+		bool wireframe;
+	};
+	struct ShaderTechniqueKeyHash
+	{
+		size_t operator()(const ShaderTechniqueKey& key) const;
+	};
+	struct ShaderTechniqueKeyEqual
+	{
+		bool operator()(const ShaderTechniqueKey& lhs, const ShaderTechniqueKey& rhs) const;
+	};
+	std::unordered_map<ShaderTechniqueKey, CShaderTechniquePtr, ShaderTechniqueKeyHash, ShaderTechniqueKeyEqual>
+		m_ShaderTechniqueMapping;
+
+	Renderer::Backend::IVertexInputLayout* m_VertexInputLayout = nullptr;
 };
 
 #endif // INCLUDED_DEBUGRENDERER

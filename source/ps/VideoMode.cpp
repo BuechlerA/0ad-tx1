@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,22 +19,56 @@
 
 #include "VideoMode.h"
 
+#include "graphics/Camera.h"
 #include "graphics/GameView.h"
+#include "graphics/ShaderDefines.h"
+#include "graphics/ShaderProgram.h"
 #include "gui/GUIManager.h"
 #include "lib/config2.h"
-#include "lib/external_libraries/libsdl.h"
-#include "lib/ogl.h"
-#include "lib/sysdep/gfx.h"
+#include "lib/debug.h"
+#include "lib/file/vfs/vfs.h"
+#include "lib/path.h"
+#include "lib/status.h"
+#include "lib/sysdep/os.h"
 #include "lib/tex/tex.h"
+#include "lib/types.h"
 #include "ps/CConsole.h"
 #include "ps/CLogger.h"
-#include "ps/ConfigDB.h"
 #include "ps/CStr.h"
+#include "ps/ConfigDB.h"
 #include "ps/Filesystem.h"
 #include "ps/Game.h"
 #include "ps/GameSetup/Config.h"
 #include "ps/Pyrogenesis.h"
 #include "renderer/Renderer.h"
+#include "renderer/backend/IDevice.h"
+#include "renderer/backend/dummy/DeviceForward.h"
+#include "renderer/backend/gl/DeviceForward.h"
+#include "renderer/backend/vulkan/DeviceForward.h"
+#include "scriptinterface/ScriptInterface.h"
+
+#include <SDL.h>
+#include <SDL_error.h>
+#include <SDL_events.h>
+#include <SDL_mouse.h>
+#include <SDL_pixels.h>
+#include <SDL_stdinc.h>
+#include <SDL_surface.h>
+#include <SDL_version.h>
+#include <SDL_video.h>
+#include <algorithm>
+#include <cstdlib>
+#include <sstream>
+#include <string>
+#include <string_view>
+
+#if OS_MACOSX && SDL_VERSION_ATLEAST(2, 0, 6)
+#include "ps/DllLoader.h"
+
+#include <SDL_vulkan.h>
+#endif
+
+using namespace std::literals;
 
 namespace
 {
@@ -44,6 +78,51 @@ int DEFAULT_WINDOW_H = 768;
 
 int DEFAULT_FULLSCREEN_W = 1024;
 int DEFAULT_FULLSCREEN_H = 768;
+
+const wchar_t DEFAULT_CURSOR_NAME[] = L"default-arrow";
+
+Renderer::Backend::Backend GetFallbackBackend(const Renderer::Backend::Backend backend)
+{
+	Renderer::Backend::Backend fallback = Renderer::Backend::Backend::DUMMY;
+	// We use a switch instead of a list to have compile-time checks for missed
+	// values and because a linear priority list doesn't work for general case.
+	switch (backend)
+	{
+	case Renderer::Backend::Backend::GL:
+		fallback = Renderer::Backend::Backend::GL_ARB;
+		break;
+	case Renderer::Backend::Backend::GL_ARB:
+		fallback = Renderer::Backend::Backend::DUMMY;
+		break;
+	case Renderer::Backend::Backend::DUMMY:
+		break;
+	case Renderer::Backend::Backend::VULKAN:
+		fallback = Renderer::Backend::Backend::GL;
+		break;
+	}
+	return fallback;
+}
+
+std::string_view GetBackendName(const Renderer::Backend::Backend backend)
+{
+	std::string_view name{"Unknown"};
+	switch (backend)
+	{
+	case Renderer::Backend::Backend::GL:
+		name = "GL";
+		break;
+	case Renderer::Backend::Backend::GL_ARB:
+		name = "GL ARB";
+		break;
+	case Renderer::Backend::Backend::DUMMY:
+		name = "Dummy";
+		break;
+	case Renderer::Backend::Backend::VULKAN:
+		name = "Vulkan";
+		break;
+	}
+	return name;
+}
 
 } // anonymous namespace
 
@@ -59,46 +138,301 @@ extern void wutil_EnableHiDPIOnWindows();
 
 CVideoMode g_VideoMode;
 
+class CVideoMode::CCursor
+{
+public:
+	enum class CursorBackend
+	{
+		SDL,
+		SYSTEM
+	};
+
+	CCursor();
+	~CCursor();
+
+	void SetCursor(const CStrW& name);
+	void ResetCursor();
+
+private:
+	CursorBackend m_CursorBackend = CursorBackend::SYSTEM;
+	SDL_Surface* m_CursorSurface = nullptr;
+	SDL_Cursor* m_Cursor = nullptr;
+	CStrW m_CursorName;
+};
+
+CVideoMode::CCursor::CCursor()
+{
+	if (g_ConfigDB.Get("cursorbackend", std::string{}) == "sdl")
+		m_CursorBackend = CursorBackend::SDL;
+	else
+		m_CursorBackend = CursorBackend::SYSTEM;
+
+	ResetCursor();
+}
+
+CVideoMode::CCursor::~CCursor()
+{
+	if (m_Cursor)
+		SDL_FreeCursor(m_Cursor);
+	if (m_CursorSurface)
+		SDL_FreeSurface(m_CursorSurface);
+}
+
+void CVideoMode::CCursor::SetCursor(const CStrW& name)
+{
+	if (m_CursorBackend == CursorBackend::SYSTEM || m_CursorName == name)
+		return;
+	m_CursorName = name;
+
+	if (m_Cursor)
+		SDL_FreeCursor(m_Cursor);
+	if (m_CursorSurface)
+		SDL_FreeSurface(m_CursorSurface);
+
+	if (name.empty())
+	{
+		SDL_ShowCursor(SDL_DISABLE);
+		return;
+	}
+
+	const VfsPath pathBaseName(VfsPath(L"art/textures/cursors") / name);
+
+	// Read pixel offset of the cursor's hotspot [the bit of it that's
+	// drawn at (g_mouse_x,g_mouse_y)] from file.
+	int hotspotX = 0, hotspotY = 0;
+	{
+		const VfsPath pathHotspotName = pathBaseName.ChangeExtension(L".txt");
+		std::shared_ptr<u8> buffer;
+		size_t size;
+		if (g_VFS->LoadFile(pathHotspotName, buffer, size) != INFO::OK)
+		{
+			LOGERROR("Can't load hotspot for cursor: %s", pathHotspotName.string8().c_str());
+			return;
+		}
+		std::wstringstream s(std::wstring(reinterpret_cast<const wchar_t*>(buffer.get()), size));
+		s >> hotspotX >> hotspotY;
+	}
+
+	const VfsPath pathImageName = pathBaseName.ChangeExtension(L".png");
+
+	std::shared_ptr<u8> file;
+	size_t fileSize;
+	if (g_VFS->LoadFile(pathImageName, file, fileSize) != INFO::OK)
+	{
+		LOGERROR("Can't load image for cursor: %s", pathImageName.string8().c_str());
+		return;
+	}
+
+	Tex t;
+	if (t.decode(file, fileSize) != INFO::OK)
+	{
+		LOGERROR("Can't decode image for cursor");
+		return;
+	}
+
+	// Convert to required BGRA format.
+	const size_t flags = (t.m_Flags | TEX_BGR) & ~TEX_DXT;
+	if (t.transform_to(flags) != INFO::OK)
+	{
+		LOGERROR("Can't transform image for cursor");
+		return;
+	}
+	void* imageBGRA = t.get_data();
+	if (!imageBGRA)
+	{
+		LOGERROR("Transformed image is empty for cursor");
+		return;
+	}
+
+	m_CursorSurface = SDL_CreateRGBSurfaceFrom(imageBGRA,
+		static_cast<int>(t.m_Width), static_cast<int>(t.m_Height), 32,
+		static_cast<int>(t.m_Width * 4),
+		0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
+	if (!m_CursorSurface)
+	{
+		LOGERROR("Can't create surface for cursor: %s", SDL_GetError());
+		return;
+	}
+	const float scale = g_VideoMode.GetScale();
+	if (scale != 1.0)
+	{
+		SDL_Surface* scaledSurface = SDL_CreateRGBSurface(0,
+			m_CursorSurface->w * scale,
+			m_CursorSurface->h * scale, 32,
+			0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
+		if (!scaledSurface)
+		{
+			LOGERROR("Can't create scaled surface forcursor: %s", SDL_GetError());
+			return;
+		}
+		if (SDL_BlitScaled(m_CursorSurface, nullptr, scaledSurface, nullptr))
+			return;
+		SDL_FreeSurface(m_CursorSurface);
+		m_CursorSurface = scaledSurface;
+	}
+	m_Cursor = SDL_CreateColorCursor(m_CursorSurface, hotspotX, hotspotY);
+	if (!m_Cursor)
+	{
+		LOGERROR("Can't create cursor: %s", SDL_GetError());
+		return;
+	}
+
+	SDL_SetCursor(m_Cursor);
+}
+
+void CVideoMode::CCursor::ResetCursor()
+{
+	SetCursor(DEFAULT_CURSOR_NAME);
+}
+
 CVideoMode::CVideoMode() :
 	m_WindowedW(DEFAULT_WINDOW_W), m_WindowedH(DEFAULT_WINDOW_H), m_WindowedX(0), m_WindowedY(0)
 {
 }
 
+CVideoMode::~CVideoMode() = default;
+
 void CVideoMode::ReadConfig()
 {
-	bool windowed = !m_ConfigFullscreen;
-	CFG_GET_VAL("windowed", windowed);
-	m_ConfigFullscreen = !windowed;
+	m_ConfigFullscreen = !g_ConfigDB.Get("windowed", !m_ConfigFullscreen);
 
-	CFG_GET_VAL("xres", m_ConfigW);
-	CFG_GET_VAL("yres", m_ConfigH);
-	CFG_GET_VAL("bpp", m_ConfigBPP);
-	CFG_GET_VAL("display", m_ConfigDisplay);
-	CFG_GET_VAL("hidpi", m_ConfigEnableHiDPI);
-	CFG_GET_VAL("vsync", m_ConfigVSync);
+	m_Scale = g_ConfigDB.Get("gui.scale", m_Scale);
+
+	m_ConfigW = g_ConfigDB.Get("xres", m_ConfigW);
+	m_ConfigH = g_ConfigDB.Get("yres", m_ConfigH);
+	m_ConfigBPP = g_ConfigDB.Get("bpp", m_ConfigBPP);
+	m_ConfigDisplay = g_ConfigDB.Get("display", m_ConfigDisplay);
+	m_ConfigEnableHiDPI = g_ConfigDB.Get("hidpi", m_ConfigEnableHiDPI);
+	m_ConfigVSync = g_ConfigDB.Get("vsync", m_ConfigVSync);
+
+	const std::string rendererBackend{g_ConfigDB.Get("rendererbackend", std::string{})};
+	if (rendererBackend == "glarb")
+		m_Backend = Renderer::Backend::Backend::GL_ARB;
+	else if (rendererBackend == "dummy")
+		m_Backend = Renderer::Backend::Backend::DUMMY;
+	else if (rendererBackend == "vulkan")
+		m_Backend = Renderer::Backend::Backend::VULKAN;
+	else
+		m_Backend = Renderer::Backend::Backend::GL;
+
+#if OS_WIN
+	if (m_ConfigEnableHiDPI)
+		wutil_EnableHiDPIOnWindows();
+#endif
 }
 
 bool CVideoMode::SetVideoMode(int w, int h, int bpp, bool fullscreen)
 {
 	Uint32 flags = 0;
 	if (fullscreen)
-		flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+	{
+		flags |= g_ConfigDB.Get("borderless.fullscreen", true) ? SDL_WINDOW_FULLSCREEN_DESKTOP :
+			SDL_WINDOW_FULLSCREEN;
+	}
+	else if (g_ConfigDB.Get("borderless.window", false))
+		flags |= SDL_WINDOW_BORDERLESS;
 
 	if (!m_Window)
 	{
+		const bool isGLBackend =
+			m_Backend == Renderer::Backend::Backend::GL ||
+			m_Backend == Renderer::Backend::Backend::GL_ARB;
+		if (isGLBackend)
+		{
+			SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1);
+			SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+			SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+			SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+
+			if (g_ConfigDB.Get("renderer.backend.debugcontext", false))
+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
+
+			if (g_ConfigDB.Get("forceglversion", false))
+			{
+				const std::string forceGLProfile{g_ConfigDB.Get("forceglprofile", "compatibility"s)};
+				const int forceGLMajorVersion{g_ConfigDB.Get("forceglmajorversion", 3)};
+				const int forceGLMinorVersion{g_ConfigDB.Get("forceglminorversion", 0)};
+
+				int profile = SDL_GL_CONTEXT_PROFILE_COMPATIBILITY;
+				if (forceGLProfile == "es")
+					profile = SDL_GL_CONTEXT_PROFILE_ES;
+				else if (forceGLProfile == "core")
+					profile = SDL_GL_CONTEXT_PROFILE_CORE;
+				else if (forceGLProfile != "compatibility")
+					LOGWARNING("Unknown force GL profile '%s', compatibility profile is used", forceGLProfile.c_str());
+
+				if (forceGLMajorVersion < 1 || forceGLMinorVersion < 0)
+				{
+					LOGERROR("Unsupported force GL version: %d.%d", forceGLMajorVersion, forceGLMinorVersion);
+				}
+				else
+				{
+					SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, profile);
+					SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, forceGLMajorVersion);
+					SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, forceGLMinorVersion);
+				}
+			}
+			else
+			{
+#if CONFIG2_GLES
+				// Require GLES 2.0
+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
+				// Some macOS and MESA drivers might not create a context even if they can
+				// with the core profile. So disable it for a while until we can guarantee
+				// its creation.
 #if OS_WIN
-		if (m_ConfigEnableHiDPI)
-			wutil_EnableHiDPIOnWindows();
+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
 #endif
+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#endif
+			}
+		}
+
 		// Note: these flags only take affect in SDL_CreateWindow
-		flags |= SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+		flags |= SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
 		if (m_ConfigEnableHiDPI)
 			flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+		if (isGLBackend)
+			flags |= SDL_WINDOW_OPENGL;
+		else if (m_Backend == Renderer::Backend::Backend::VULKAN)
+			flags |= SDL_WINDOW_VULKAN;
 		m_WindowedX = m_WindowedY = SDL_WINDOWPOS_CENTERED_DISPLAY(m_ConfigDisplay);
+
+#if OS_MACOSX && SDL_VERSION_ATLEAST(2, 0, 6)
+		if (m_Backend == Renderer::Backend::Backend::VULKAN)
+		{
+			// MoltenVK - enable full component swizzling support.
+			setenv("MVK_CONFIG_FULL_IMAGE_VIEW_SWIZZLE", "1", 1);
+			setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 1);
+			CStr fullPathToVulkanLibrary = DllLoader::GenerateFilename("MoltenVK", "", ".dylib");
+			// MoltenVK - only print warnings and errors.
+			setenv("MVK_CONFIG_LOG_LEVEL", "2", 1);
+			if (SDL_Vulkan_LoadLibrary(fullPathToVulkanLibrary.c_str()) != 0)
+			{
+				LOGWARNING("Failed to load %s.", fullPathToVulkanLibrary.c_str());
+				DowngradeBackendSettingAfterCreationFailure();
+				return SetVideoMode(w, h, bpp, fullscreen);
+			}
+			else
+				LOGMESSAGE("Loaded %s.", fullPathToVulkanLibrary.c_str());
+		}
+#endif
 
 		m_Window = SDL_CreateWindow(main_window_name, m_WindowedX, m_WindowedY, w, h, flags);
 		if (!m_Window)
 		{
+			// SDL might fail to create a window in case of missing a Vulkan driver.
+			if (m_Backend == Renderer::Backend::Backend::VULKAN)
+			{
+				LOGWARNING("Failed to create a Vulkan window: %s", SDL_GetError());
+				DowngradeBackendSettingAfterCreationFailure();
+				return SetVideoMode(w, h, bpp, fullscreen);
+			}
+
 			// If fullscreen fails, try windowed mode
 			if (fullscreen)
 			{
@@ -111,6 +445,20 @@ bool CVideoMode::SetVideoMode(int w, int h, int bpp, bool fullscreen)
 			}
 			else
 			{
+				if (isGLBackend)
+				{
+					int depthSize = 24;
+					SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &depthSize);
+					if (depthSize > 16)
+					{
+						// Fall back to a smaller depth buffer
+						// (The rendering may be ugly but this helps when running in VMware)
+						SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
+
+						return SetVideoMode(w, h, bpp, fullscreen);
+					}
+				}
+
 				LOGERROR("SetVideoMode failed in SDL_CreateWindow: %dx%d:%d %d (\"%s\")",
 					w, h, bpp, fullscreen ? 1 : 0, SDL_GetError());
 				return false;
@@ -124,13 +472,21 @@ bool CVideoMode::SetVideoMode(int w, int h, int bpp, bool fullscreen)
 			return false;
 		}
 
-		SDL_GLContext context = SDL_GL_CreateContext(m_Window);
-		if (!context)
+#if OS_WIN
+		// We need to set the window for an error dialog.
+		wutil_SetAppWindow(m_Window);
+#endif
+
+		if (!TryCreateBackendDevice(m_Window))
 		{
-			LOGERROR("SetVideoMode failed in SDL_GL_CreateContext: %dx%d:%d %d (\"%s\")",
-				w, h, bpp, fullscreen ? 1 : 0, SDL_GetError());
-			return false;
+			DowngradeBackendSettingAfterCreationFailure();
+			SDL_DestroyWindow(m_Window);
+			m_Window = nullptr;
+			return SetVideoMode(w, h, bpp, fullscreen);
 		}
+
+		if (isGLBackend)
+			SDL_GL_SetSwapInterval(m_ConfigVSync ? 1 : 0);
 	}
 	else
 	{
@@ -163,15 +519,15 @@ bool CVideoMode::SetVideoMode(int w, int h, int bpp, bool fullscreen)
 	SDL_GetWindowSize(m_Window, &m_CurrentW, &m_CurrentH);
 	m_CurrentBPP = bpp;
 
-	if (fullscreen)
+	// #545: we need to constrain the window in fullscreen mode to avoid mouse
+	// "falling out" of the window in case of multiple displays.
+	if (fullscreen ? g_ConfigDB.Get("window.mousegrabinfullscreen", true) :
+		g_ConfigDB.Get("window.mousegrabinwindowmode", false))
+	{
 		SDL_SetWindowGrab(m_Window, SDL_TRUE);
+	}
 	else
 		SDL_SetWindowGrab(m_Window, SDL_FALSE);
-
-#if OS_WIN
-	// We need to set the window for an error dialog.
-	wutil_SetAppWindow(m_Window);
-#endif
 
 	m_IsFullscreen = fullscreen;
 
@@ -228,61 +584,9 @@ bool CVideoMode::InitSDL()
 			h = std::min(h, m_PreferredH);
 	}
 
-	int bpp = GetBestBPP();
-
-	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
-	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-
-#if CONFIG2_GLES
-	// Require GLES 2.0
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-#endif
-
-	bool forceGLVersion = false;
-	CFG_GET_VAL("forceglversion", forceGLVersion);
-	if (forceGLVersion)
-	{
-		CStr forceGLProfile = "compatibility";
-		int forceGLMajorVersion = 3;
-		int forceGLMinorVersion = 0;
-		CFG_GET_VAL("forceglprofile", forceGLProfile);
-		CFG_GET_VAL("forceglmajorversion", forceGLMajorVersion);
-		CFG_GET_VAL("forceglminorversion", forceGLMinorVersion);
-
-		int profile = SDL_GL_CONTEXT_PROFILE_COMPATIBILITY;
-		if (forceGLProfile == "es")
-			profile = SDL_GL_CONTEXT_PROFILE_ES;
-		else if (forceGLProfile == "core")
-			profile = SDL_GL_CONTEXT_PROFILE_CORE;
-		else if (forceGLProfile != "compatibility")
-			LOGWARNING("Unknown force GL profile '%s', compatibility profile is used", forceGLProfile.c_str());
-
-		if (forceGLMajorVersion < 1 || forceGLMinorVersion < 0)
-		{
-			LOGERROR("Unsupported force GL version: %d.%d", forceGLMajorVersion, forceGLMinorVersion);
-		}
-		else
-		{
-			SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, profile);
-			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, forceGLMajorVersion);
-			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, forceGLMinorVersion);
-		}
-	}
-
+	const int bpp = GetBestBPP();
 	if (!SetVideoMode(w, h, bpp, m_ConfigFullscreen))
-	{
-		// Fall back to a smaller depth buffer
-		// (The rendering may be ugly but this helps when running in VMware)
-		SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
-
-		if (!SetVideoMode(w, h, bpp, m_ConfigFullscreen))
-			return false;
-	}
-
-	SDL_GL_SetSwapInterval(m_ConfigVSync ? 1 : 0);
+		return false;
 
 	// Work around a bug in the proprietary Linux ATI driver (at least versions 8.16.20 and 8.14.13).
 	// The driver appears to register its own atexit hook on context creation.
@@ -294,9 +598,6 @@ bool CVideoMode::InitSDL()
 	atexit(SDL_Quit);
 	// End work around.
 
-	ogl_Init(); // required after each mode change
-	// (TODO: does that mean we need to call this when toggling fullscreen later?)
-
 	m_IsInitialised = true;
 
 	if (!m_ConfigFullscreen)
@@ -306,6 +607,8 @@ bool CVideoMode::InitSDL()
 	}
 
 	SetWindowIcon();
+
+	m_Cursor = std::make_unique<CCursor>();
 
 	return true;
 }
@@ -325,13 +628,71 @@ void CVideoMode::Shutdown()
 {
 	ENSURE(m_IsInitialised);
 
+	m_Cursor.reset();
+
 	m_IsFullscreen = false;
 	m_IsInitialised = false;
+	m_BackendDevice.reset();
 	if (m_Window)
 	{
 		SDL_DestroyWindow(m_Window);
-		m_Window = NULL;
+		m_Window = nullptr;
 	}
+}
+
+bool CVideoMode::CreateBackendDevice(const bool createSDLContext)
+{
+	if (!createSDLContext && m_Backend == Renderer::Backend::Backend::VULKAN)
+		m_Backend = Renderer::Backend::Backend::GL;
+	SDL_Window* window = createSDLContext ? m_Window : nullptr;
+	while (m_Backend != Renderer::Backend::Backend::DUMMY)
+	{
+		if (TryCreateBackendDevice(window))
+			return true;
+		DowngradeBackendSettingAfterCreationFailure();
+	}
+	return TryCreateBackendDevice(window);
+}
+
+bool CVideoMode::TryCreateBackendDevice(SDL_Window* window)
+{
+	switch (m_Backend)
+	{
+	case Renderer::Backend::Backend::GL:
+		m_BackendDevice = Renderer::Backend::GL::CreateDevice(window, false);
+		break;
+	case Renderer::Backend::Backend::GL_ARB:
+		m_BackendDevice = Renderer::Backend::GL::CreateDevice(window, true);
+		break;
+	case Renderer::Backend::Backend::DUMMY:
+		m_BackendDevice = Renderer::Backend::Dummy::CreateDevice(window);
+		ENSURE(m_BackendDevice);
+		break;
+	case Renderer::Backend::Backend::VULKAN:
+		m_BackendDevice = Renderer::Backend::Vulkan::CreateDevice(window);
+		// HACK: the repository doesn't have prebuilt SPIR-V shaders. So some
+		// users might get an error in case of missing shaders.
+		if (m_BackendDevice)
+		{
+			// We must not use CShaderManager here to avoid caching.
+			std::unique_ptr<Renderer::Backend::IShaderProgram> shaderProgram =
+				m_BackendDevice->CreateShaderProgram("spirv/canvas2d", CShaderDefines{});
+			if (!shaderProgram)
+			{
+				m_BackendDevice.reset();
+			}
+		}
+		break;
+	}
+	return static_cast<bool>(m_BackendDevice);
+}
+
+void CVideoMode::DowngradeBackendSettingAfterCreationFailure()
+{
+	const Renderer::Backend::Backend fallback = GetFallbackBackend(m_Backend);
+	LOGERROR("Unable to create device for %s backend, switching to %s.",
+		GetBackendName(m_Backend), GetBackendName(fallback));
+	m_Backend = fallback;
 }
 
 bool CVideoMode::ResizeWindow(int w, int h)
@@ -357,6 +718,18 @@ bool CVideoMode::ResizeWindow(int w, int h)
 	UpdateRenderer(w, h);
 
 	return true;
+}
+
+void CVideoMode::Rescale(float scale)
+{
+	ENSURE(m_IsInitialised);
+	m_Scale = scale;
+	UpdateRenderer(m_CurrentW, m_CurrentH);
+}
+
+float CVideoMode::GetScale() const
+{
+	return m_Scale;
 }
 
 bool CVideoMode::SetFullscreen(bool fullscreen)
@@ -449,11 +822,11 @@ void CVideoMode::UpdateRenderer(int w, int h)
 
 	SViewPort vp = { 0, 0, w, h };
 
+	if (g_VideoMode.GetBackendDevice())
+		g_VideoMode.GetBackendDevice()->OnWindowResize(w, h);
+
 	if (CRenderer::IsInitialised())
-	{
-		g_Renderer.SetViewport(vp);
 		g_Renderer.Resize(w, h);
-	}
 
 	if (g_GUI)
 		g_GUI->UpdateResolution();
@@ -562,4 +935,16 @@ void CVideoMode::SetWindowIcon()
 
 	SDL_SetWindowIcon(m_Window, iconSurface);
 	SDL_FreeSurface(iconSurface);
+}
+
+void CVideoMode::SetCursor(const CStrW& name)
+{
+	if (m_Cursor)
+		m_Cursor->SetCursor(name);
+}
+
+void CVideoMode::ResetCursor()
+{
+	if (m_Cursor)
+		m_Cursor->ResetCursor();
 }

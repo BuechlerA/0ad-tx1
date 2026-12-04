@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # dispstats.py <displaylog>...: display intervals after the first 300 frames, and the late ones (over 40 ms) by
-# what the frame's update carried: 1 = a turn's start, 16 = its second half, 2 = the GUI's update, 4 = AI,
-# 8 = garbage collection (CGame::GetFrameWork).
+# what the frame's update carried: 1 = a turn's start, 16 = its second half, 32 = its tail (0.28: the AI's read of
+# the state, the pathfinder's grid), 2 = the GUI's update, 4 = AI, 8 = garbage collection (CGame::GetFrameWork).
 import collections, sys
 for p in sys.argv[1:]:
     rows = [l.split() for l in open(p) if l.strip()][300:]

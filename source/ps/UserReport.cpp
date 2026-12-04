@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,25 +19,36 @@
 
 #include "UserReport.h"
 
-#include "lib/timer.h"
-#include "lib/utf8.h"
+#include "lib/code_annotation.h"
+#include "lib/code_generation.h"
+#include "lib/debug.h"
 #include "lib/external_libraries/curl.h"
 #include "lib/external_libraries/zlib.h"
-#include "lib/file/archive/stream.h"
 #include "lib/os_path.h"
+#include "lib/path.h"
+#include "lib/secure_crt.h"
+#include "lib/status.h"
 #include "lib/sysdep/sysdep.h"
+#include "lib/timer.h"
+#include "lib/types.h"
+#include "lib/utf8.h"
+#include "ps/CStr.h"
 #include "ps/ConfigDB.h"
-#include "ps/Filesystem.h"
 #include "ps/Profiler2.h"
 #include "ps/Pyrogenesis.h"
 #include "ps/Threading.h"
 
+#include <algorithm>
 #include <condition_variable>
+#include <cstring>
+#include <ctime>
 #include <deque>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 
 #define DEBUG_UPLOADS 0
 
@@ -344,10 +355,6 @@ private:
 
 		SetStatus("connecting");
 
-#if DEBUG_UPLOADS
-		TIMER(L"CUserReporterWorker request");
-#endif
-
 		CURLcode err = curl_easy_perform(m_Curl);
 
 #if DEBUG_UPLOADS
@@ -518,10 +525,8 @@ CUserReporter::~CUserReporter()
 
 std::string CUserReporter::LoadUserID()
 {
-	std::string userID;
-
 	// Read the user ID from user.cfg (if there is one)
-	CFG_GET_VAL("userreport.id", userID);
+	std::string userID{g_ConfigDB.Get("userreport.id", std::string{})};
 
 	// If we don't have a validly-formatted user ID, generate a new one
 	if (userID.length() != 16)
@@ -547,9 +552,7 @@ std::string CUserReporter::LoadUserID()
 
 bool CUserReporter::IsReportingEnabled()
 {
-	int version = -1;
-	CFG_GET_VAL("userreport.enabledversion", version);
-	return (version >= REPORTER_VERSION);
+	return g_ConfigDB.Get("userreport.enabledversion", -1) >= REPORTER_VERSION;
 }
 
 void CUserReporter::SetReportingEnabled(bool enabled)
@@ -574,17 +577,14 @@ void CUserReporter::Initialize()
 {
 	ENSURE(!m_Worker); // must only be called once
 
-	std::string userID = LoadUserID();
-	std::string url;
-	CFG_GET_VAL("userreport.url_upload", url);
-
-	m_Worker = new CUserReporterWorker(userID, url);
-
+	m_Worker = new CUserReporterWorker{LoadUserID(),
+		g_ConfigDB.Get("userreport.url_upload", std::string{})};
 	m_Worker->SetEnabled(IsReportingEnabled());
 }
 
 void CUserReporter::Deinitialize()
 {
+	PROFILE2("CUserReporter::Deinitialize");
 	if (!m_Worker)
 		return;
 
@@ -616,12 +616,12 @@ void CUserReporter::SubmitReport(const std::string& type, int version, const std
 		std::ofstream stream(OsString(path), std::ofstream::trunc);
 		if (stream)
 		{
-			debug_printf("UserReport written to %s\n", path.string8().c_str());
+			debug_printf("FILES| UserReport written to '%s'\n", path.string8().c_str());
 			stream << dataHumanReadable << std::endl;
 			stream.close();
 		}
 		else
-			debug_printf("Failed to write UserReport to %s\n", path.string8().c_str());
+			debug_printf("FILES| Failed to write UserReport to '%s'\n", path.string8().c_str());
 	}
 
 	// If not initialised, discard the report

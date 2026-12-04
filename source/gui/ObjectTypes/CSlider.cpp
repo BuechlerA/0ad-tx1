@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,7 +20,9 @@
 #include "CSlider.h"
 
 #include "gui/CGUI.h"
+#include "gui/SGUIMessage.h"
 #include "maths/MathUtil.h"
+#include "maths/Rect.h"
 
 const CStr CSlider::EventNameValueChange = "ValueChange";
 
@@ -31,14 +33,12 @@ CSlider::CSlider(CGUI& pGUI)
 	  m_MaxValue(this, "max_value"),
 	  m_MinValue(this, "min_value"),
 	  m_Sprite(this, "sprite"),
+	  m_SpriteDisabled(this, "sprite_disabled"),
 	  m_SpriteBar(this, "sprite_bar"),
+	  m_SpriteBarDisabled(this, "sprite_bar_disabled"),
 	  m_Value(this, "value")
 {
 	m_Value.Set(Clamp<float>(m_Value, m_MinValue, m_MaxValue), false);
-}
-
-CSlider::~CSlider()
-{
 }
 
 void CSlider::ResetStates()
@@ -76,6 +76,7 @@ void CSlider::HandleMessage(SGUIMessage& Message)
 	{
 		if (m_Pressed)
 			break;
+		Message.Skip(false);
 		IncrementallyChangeValue(-0.01f);
 		break;
 	}
@@ -83,11 +84,11 @@ void CSlider::HandleMessage(SGUIMessage& Message)
 	{
 		if (m_Pressed)
 			break;
+		Message.Skip(false);
 		IncrementallyChangeValue(0.01f);
 		break;
 	}
 	case GUIM_MOUSE_PRESS_LEFT:
-		FALLTHROUGH;
 	case GUIM_MOUSE_MOTION:
 	{
 		if (m_Pressed)
@@ -104,11 +105,11 @@ void CSlider::HandleMessage(SGUIMessage& Message)
 
 void CSlider::Draw(CCanvas2D& canvas)
 {
-	CRect slider_line(m_CachedActualSize);
-	slider_line.left += m_ButtonSide / 2.0f;
-	slider_line.right -= m_ButtonSide / 2.0f;
-	m_pGUI.DrawSprite(m_SpriteBar, canvas, slider_line);
-	m_pGUI.DrawSprite(m_Sprite, canvas, GetButtonRect());
+	CRect sliderLine(m_CachedActualSize);
+	sliderLine.left += m_ButtonSide / 2.0f;
+	sliderLine.right -= m_ButtonSide / 2.0f;
+	m_pGUI.DrawSprite(IsEnabled() ? m_SpriteBar : m_SpriteBarDisabled, canvas, sliderLine, m_VisibleArea);
+	m_pGUI.DrawSprite(IsEnabled() ? m_Sprite : m_SpriteDisabled, canvas, GetButtonRect(), m_VisibleArea);
 }
 
 void CSlider::UpdateValue()
@@ -118,7 +119,11 @@ void CSlider::UpdateValue()
 
 CRect CSlider::GetButtonRect() const
 {
-	float ratio = m_MaxValue > m_MinValue ? (m_Value - m_MinValue) / (m_MaxValue - m_MinValue) : 0.0f;
+	// Even if the value is incorrect it doesn't make sense to draw it outside
+	// of the element bounds. Because that value might be set intentionally in the
+	// config for debug purposes.
+	const float value = Clamp<float>(m_Value, m_MinValue, m_MaxValue);
+	float ratio = m_MaxValue > m_MinValue ? (value - m_MinValue) / (m_MaxValue - m_MinValue) : 0.0f;
 	float x = m_CachedActualSize.left + ratio * (m_CachedActualSize.GetWidth() - m_ButtonSide);
 	float y = m_CachedActualSize.top + (m_CachedActualSize.GetHeight() - m_ButtonSide) / 2.0;
 	return CRect(x, y, x + m_ButtonSide, y + m_ButtonSide);

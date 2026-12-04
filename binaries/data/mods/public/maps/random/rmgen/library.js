@@ -25,7 +25,7 @@ const HEIGHT_UNITS_PER_METRE = 92;
  * Constants needed for heightmap_manipulation.js
  */
 const MAX_HEIGHT_RANGE = 0xFFFF / HEIGHT_UNITS_PER_METRE; // Engine limit, Roughly 700 meters
-const MIN_HEIGHT = - SEA_LEVEL;
+const MIN_HEIGHT = -SEA_LEVEL;
 
 const MAX_HEIGHT = MAX_HEIGHT_RANGE - SEA_LEVEL;
 
@@ -50,17 +50,17 @@ function actorTemplate(templateName)
 
 function getObstructionSize(templateName, margin = 0)
 {
-	let obstruction = Engine.GetTemplate(templateName).Obstruction;
+	const obstruction = Engine.GetTemplate(templateName).Obstruction;
 
-	let obstructionSize =
+	const obstructionSize =
 		obstruction.Static ?
 			new Vector2D(obstruction.Static["@depth"], obstruction.Static["@width"]) :
 		// Used for gates, should consider the position too
-		obstruction.Obstructions ?
-			new Vector2D(
-				Object.keys(obstruction.Obstructions).reduce((depth, key) => Math.max(depth, +obstruction.Obstructions[key]["@depth"]), 0),
-				Object.keys(obstruction.Obstructions).reduce((width, key) => width + +obstruction.Obstructions[key]["@width"], 0)) :
-			new Vector2D(0, 0);
+			obstruction.Obstructions ?
+				new Vector2D(
+					Object.keys(obstruction.Obstructions).reduce((depth, key) => Math.max(depth, +obstruction.Obstructions[key]["@depth"]), 0),
+					Object.keys(obstruction.Obstructions).reduce((width, key) => width + +obstruction.Obstructions[key]["@width"], 0)) :
+				new Vector2D(0, 0);
 
 	return obstructionSize.div(TERRAIN_TILE_SIZE).add(new Vector2D(2, 2).mult(margin));
 }
@@ -80,6 +80,26 @@ function scaleByMapSize(min, max, minMapSize = 128, maxMapSize = 512)
 	return min + (max - min) * (g_MapSettings.Size - minMapSize) / (maxMapSize - minMapSize);
 }
 
+/**
+ * Interpolate quadratic between (min, minMapArea) and (max, maxMapArea) with respect to the mapSize.
+ * Default values set on the area of tiny and giant map sizes according to the map shape (square or circular).
+ */
+function scaleByMapArea(min, max, minMapArea = g_Map.getArea(128), maxMapArea = g_Map.getArea(512))
+{
+	return min + (max - min) * (g_Map.getArea() - minMapArea) / (maxMapArea - minMapArea);
+}
+
+/**
+ * Interpolate quadraticly between (0,0) and (base, baseArea) with respect to the map size.
+ * @param base - Value we should attain at baseArea.
+ * @param disallowedArea - Area deducted from the map area.
+ * @param baseArea - Area at which the base value should be attained. Defaults to the map area of a tiny map of current shape (square or circular).
+ */
+function scaleByMapAreaAbsolute(base, disallowedArea = 0, baseArea = g_Map.getArea(128))
+{
+	return scaleByMapArea(0, base, disallowedArea, baseArea + disallowedArea);
+}
+
 function randomPositionOnTile(tilePosition)
 {
 	return Vector2D.add(tilePosition, new Vector2D(randFloat(0, 1), randFloat(0, 1)));
@@ -90,14 +110,14 @@ function randomPositionOnTile(tilePosition)
  */
 function retryPlacing(placeFunc, retryFactor, amount, behaveDeprecated = false)
 {
-	let maxFail = amount * retryFactor;
+	const maxFail = amount * retryFactor;
 
-	let results = [];
+	const results = [];
 	let bad = 0;
 
 	while (results.length < amount && bad <= maxFail)
 	{
-		let result = placeFunc();
+		const result = placeFunc();
 
 		if (result !== undefined || behaveDeprecated)
 			results.push(result);
@@ -126,7 +146,7 @@ function createObjectGroupsByAreasDeprecated(group, player, constraints, amount,
  */
 function createAreas(centeredPlacer, painter, constraints, amount, retryFactor = 10)
 {
-	let placeFunc = function() {
+	const placeFunc = function() {
 		centeredPlacer.setCenterPosition(g_Map.randomCoordinate(false));
 		return createArea(centeredPlacer, painter, constraints);
 	};
@@ -141,12 +161,13 @@ function createAreas(centeredPlacer, painter, constraints, amount, retryFactor =
 function createAreasInAreas(centeredPlacer, painter, constraints, amount, retryFactor, areas)
 {
 	areas = areas.filter(area => area.getPoints().length);
-	if (!areas.length) {
-		log("createAreasInAreas: 'areas' was either empty or only contained empty areas thus returning an empty array.\n" + new Error().stack)
+	if (!areas.length)
+	{
+		log("createAreasInAreas: 'areas' was either empty or only contained empty areas thus returning an empty array.\n" + new Error().stack);
 		return [];
 	}
-	
-	let placeFunc = function() {
+
+	const placeFunc = function() {
 		centeredPlacer.setCenterPosition(pickRandom(pickRandom(areas).getPoints()));
 		return createArea(centeredPlacer, painter, constraints);
 	};
@@ -160,7 +181,7 @@ function createAreasInAreas(centeredPlacer, painter, constraints, amount, retryF
  */
 function createObjectGroups(group, player, constraints, amount, retryFactor = 10, behaveDeprecated = false)
 {
-	let placeFunc = function() {
+	const placeFunc = function() {
 		group.setCenterPosition(g_Map.randomCoordinate(true));
 		return createObjectGroup(group, player, constraints);
 	};
@@ -175,12 +196,13 @@ function createObjectGroups(group, player, constraints, amount, retryFactor = 10
 function createObjectGroupsByAreas(group, player, constraints, amount, retryFactor, areas, behaveDeprecated = false)
 {
 	areas = areas.filter(area => area.getPoints().length);
-	if (!areas.length) {
-		log("createObjectGroupsByAreas: 'areas' was either empty or only contained empty areas.\n" + new Error().stack)
+	if (!areas.length)
+	{
+		log("createObjectGroupsByAreas: 'areas' was either empty or only contained empty areas.\n" + new Error().stack);
 		return [];
 	}
-	
-	let placeFunc = function() {
+
+	const placeFunc = function() {
 		group.setCenterPosition(pickRandom(pickRandom(areas).getPoints()));
 		return createObjectGroup(group, player, constraints);
 	};
@@ -190,7 +212,7 @@ function createObjectGroupsByAreas(group, player, constraints, amount, retryFact
 
 function createTerrain(terrain)
 {
-	return typeof terrain == "string" ?
+	return typeof terrain === "string" ?
 		new SimpleTerrain(...terrain.split(TERRAIN_SEPARATOR)) :
 		new RandomTerrain(terrain.map(t => createTerrain(t)));
 }
@@ -201,11 +223,11 @@ function createTerrain(terrain)
  */
 function createArea(placer, painters, constraints)
 {
-	let points = placer.place(new AndConstraint(constraints));
+	const points = placer.place(new AndConstraint(constraints));
 	if (!points)
 		return undefined;
 
-	let area = new Area(points);
+	const area = new Area(points);
 
 	new MultiPainter(painters).paint(area);
 
@@ -248,9 +270,9 @@ function createObjectGroup(group, player, constraints)
 /**
  * Create an avoid constraint for the given classes by the given distances
  */
-function avoidClasses(/*class1, dist1, class2, dist2, etc*/)
+function avoidClasses(/* class1, dist1, class2, dist2, etc */)
 {
-	let ar = [];
+	const ar = [];
 	for (let i = 0; i < arguments.length/2; ++i)
 		ar.push(new AvoidTileClassConstraint(arguments[2*i], arguments[2*i+1]));
 
@@ -264,9 +286,9 @@ function avoidClasses(/*class1, dist1, class2, dist2, etc*/)
 /**
  * Create a stay constraint for the given classes by the given distances
  */
-function stayClasses(/*class1, dist1, class2, dist2, etc*/)
+function stayClasses(/* class1, dist1, class2, dist2, etc */)
 {
-	let ar = [];
+	const ar = [];
 	for (let i = 0; i < arguments.length/2; ++i)
 		ar.push(new StayInTileClassConstraint(arguments[2*i], arguments[2*i+1]));
 
@@ -280,9 +302,9 @@ function stayClasses(/*class1, dist1, class2, dist2, etc*/)
 /**
  * Create a border constraint for the given classes by the given distances
  */
-function borderClasses(/*class1, idist1, odist1, class2, idist2, odist2, etc*/)
+function borderClasses(/* class1, idist1, odist1, class2, idist2, odist2, etc */)
 {
-	let ar = [];
+	const ar = [];
 	for (let i = 0; i < arguments.length/3; ++i)
 		ar.push(new BorderTileClassConstraint(arguments[3*i], arguments[3*i+1], arguments[3*i+2]));
 
@@ -298,7 +320,7 @@ function borderClasses(/*class1, idist1, odist1, class2, idist2, odist2, etc*/)
  */
 function extractHeightmap(heightmap, topLeft, size)
 {
-	let result = [];
+	const result = [];
 	for (let x = 0; x < size; ++x)
 	{
 		result[x] = new Float32Array(size);
@@ -310,8 +332,8 @@ function extractHeightmap(heightmap, topLeft, size)
 
 function convertHeightmap1Dto2D(heightmap)
 {
-	let result = [];
-	let hmSize = Math.sqrt(heightmap.length);
+	const result = [];
+	const hmSize = Math.sqrt(heightmap.length);
 	for (let x = 0; x < hmSize; ++x)
 	{
 		result[x] = new Float32Array(hmSize);
@@ -331,6 +353,6 @@ function getDifficulties()
  */
 function getDifficulty()
 {
-	let level = g_MapSettings.TriggerDifficulty || 3;
+	const level = g_MapSettings.TriggerDifficulty || 3;
 	return getDifficulties().find(difficulty => difficulty.Difficulty == level).Difficulty;
 }

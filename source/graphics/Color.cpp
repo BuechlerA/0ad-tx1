@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,13 +17,16 @@
 
 #include "precompiled.h"
 
-#include "graphics/Color.h"
+#include "Color.h"
 
 #include "graphics/SColor.h"
 #include "lib/sysdep/arch/x86_x64/simd.h"
+#include "lib/sysdep/compiler.h"
 #include "maths/MathUtil.h"
 #include "ps/CLogger.h"
 #include "ps/CStr.h"
+
+#include <sstream>
 
 #if COMPILER_HAS_SSE
 #include <xmmintrin.h>
@@ -83,8 +86,9 @@ void ColorActivateFastImpl()
 		ConvertRGBColorTo4ub = ConvertRGBColorTo4ubSSE;
 		return;
 	}
-#endif
+#elif defined(ARCH_X86_64)
 	debug_printf("No SSE available. Slow fallback routines will be used.\n");
+#endif
 }
 
 /**

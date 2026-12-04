@@ -1,5 +1,6 @@
 Engine.LoadHelperScript("ValueModification.js");
 Engine.LoadHelperScript("Player.js");
+Engine.LoadComponentScript("interfaces/Diplomacy.js");
 Engine.LoadComponentScript("interfaces/Formation.js");
 Engine.LoadComponentScript("interfaces/Heal.js");
 Engine.LoadComponentScript("interfaces/Health.js");
@@ -18,7 +19,7 @@ AddMock(SYSTEM_ENTITY, IID_ObstructionManager, {
 	"IsInTargetRange": () => true
 });
 
-let template = {
+const template = {
 	"Range": "20",
 	"RangeOverlay": {
 		"LineTexture": "heal_overlay_range.png",
@@ -39,11 +40,11 @@ AddMock(SYSTEM_ENTITY, IID_PlayerManager, {
 	"GetPlayerByID": () => player
 });
 
-AddMock(player, IID_Player, {
+AddMock(player, IID_Diplomacy, {
 	"IsAlly": (p) => p == player
 });
 
-AddMock(otherPlayer, IID_Player, {
+AddMock(otherPlayer, IID_Diplomacy, {
 	"IsAlly": (p) => p == player
 });
 
@@ -64,7 +65,7 @@ ApplyValueModificationsToEntity = function(value, stat, ent)
 	}
 };
 
-let cmpHeal = ConstructComponent(60, "Heal", template);
+const cmpHeal = ConstructComponent(60, "Heal", template);
 
 // Test Getters
 TS_ASSERT_EQUALS(cmpHeal.GetInterval(), 2000 + 200);
@@ -87,7 +88,7 @@ TS_ASSERT_UNEVAL_EQUALS(cmpHeal.GetRangeOverlays(), [{
 }]);
 
 // Test healing.
-let target = 70;
+const target = 70;
 AddMock(target, IID_Ownership, {
 	"GetOwner": () => player
 });
@@ -97,7 +98,7 @@ AddMock(target, IID_Identity, {
 	"GetClassesList": () => targetClasses
 });
 
-let cmpTimer = ConstructComponent(SYSTEM_ENTITY, "Timer");
+const cmpTimer = ConstructComponent(SYSTEM_ENTITY, "Timer");
 let increased;
 let unhealable = false;
 AddMock(target, IID_Health, {
@@ -128,7 +129,7 @@ TS_ASSERT(!increased);
 let looted;
 AddMock(target, IID_Loot, {
 	"GetXp": () => {
-		 looted = true; return 80;
+		looted = true; return 80;
 	}
 });
 
@@ -179,7 +180,7 @@ TS_ASSERT_UNEVAL_EQUALS(cmpHeal.CanHeal(target), true);
 unhealable = true;
 TS_ASSERT_UNEVAL_EQUALS(cmpHeal.CanHeal(target), false);
 
-let otherTarget = 71;
+const otherTarget = 71;
 AddMock(otherTarget, IID_Ownership, {
 	"GetOwner": () => otherPlayer
 });

@@ -5,7 +5,6 @@ const g_CivData = loadCivData(false, true);
 const g_MapSizes = prepareForDropdown(g_Settings && g_Settings.MapSizes);
 const g_MapTypes = prepareForDropdown(g_Settings && g_Settings.MapTypes);
 const g_PopulationCapacities = prepareForDropdown(g_Settings && g_Settings.PopulationCapacities);
-const g_WorldPopulationCapacities = prepareForDropdown(g_Settings && g_Settings.WorldPopulationCapacities);
 const g_StartingResources = prepareForDropdown(g_Settings && g_Settings.StartingResources);
 const g_VictoryConditions = g_Settings && g_Settings.VictoryConditions;
 
@@ -17,11 +16,11 @@ var g_DeveloperOverlay;
 var g_DiplomacyColors;
 var g_DiplomacyDialog;
 var g_GameSpeedControl;
+var g_MatchSettingsDialog;
 var g_Menu;
 var g_MiniMapPanel;
 var g_NetworkStatusOverlay;
 var g_NetworkDelayOverlay;
-var g_ObjectivesDialog;
 var g_OutOfSyncNetwork;
 var g_OutOfSyncReplay;
 var g_PanelEntityManager;
@@ -173,7 +172,7 @@ var g_PanelEntityOrder = ["Hero", "Relic"];
 /**
  * Unit classes to be checked for the idle-worker-hotkey.
  */
-var g_WorkerTypes = ["FemaleCitizen", "Trader", "FishingBoat", "Citizen"];
+var g_WorkerTypes = ["Civilian", "Trader", "FishingBoat", "Citizen"];
 
 /**
  * Unit classes to be checked for the military-only-selection modifier and for the idle-warrior-hotkey.
@@ -192,8 +191,8 @@ function GetMultipleEntityStates(ents)
 {
 	if (!ents.length)
 		return null;
-	let entityStates = Engine.GuiInterfaceCall("GetMultipleEntityStates", ents);
-	for (let item of entityStates)
+	const entityStates = Engine.GuiInterfaceCall("GetMultipleEntityStates", ents);
+	for (const item of entityStates)
 		g_EntityStates[item.entId] = item.state && deepfreeze(item.state);
 	return entityStates;
 }
@@ -202,7 +201,7 @@ function GetEntityState(entId)
 {
 	if (!g_EntityStates[entId])
 	{
-		let entityState = Engine.GuiInterfaceCall("GetEntityState", entId);
+		const entityState = Engine.GuiInterfaceCall("GetEntityState", entId);
 		g_EntityStates[entId] = entityState && deepfreeze(entityState);
 	}
 
@@ -220,7 +219,7 @@ function GetTemplateData(templateName, player)
 {
 	if (!(templateName in g_TemplateData))
 	{
-		let template = Engine.GuiInterfaceCall("GetTemplateData", { "templateName": templateName, "player": player });
+		const template = Engine.GuiInterfaceCall("GetTemplateData", { "templateName": templateName, "player": player });
 		translateObjectKeys(template, ["specific", "generic", "tooltip"]);
 		g_TemplateData[templateName] = deepfreeze(template);
 	}
@@ -234,7 +233,10 @@ function GetTechnologyData(technologyName, civ)
 
 	if (!(technologyName in g_TechnologyData[civ]))
 	{
-		let template = GetTechnologyDataHelper(TechnologyTemplates.Get(technologyName), civ, g_ResourceData);
+		const tech = TechnologyTemplates.Get(technologyName);
+		if (!tech)
+			return undefined;
+		const template = GetTechnologyDataHelper(tech, civ, g_ResourceData);
 		translateObjectKeys(template, ["specific", "generic", "description", "tooltip", "requirementsTooltip"]);
 		g_TechnologyData[civ][technologyName] = deepfreeze(template);
 	}
@@ -248,7 +250,7 @@ function init(initData, hotloadData)
 	{
 		Engine.EndGame();
 		Engine.SwitchGuiPage("page_pregame.xml");
-		return;
+		return undefined;
 	}
 
 	// Fallback used by atlas
@@ -267,10 +269,12 @@ function init(initData, hotloadData)
 			restoreSavedGameData(initData.savedGUIData);
 	}
 
-	if (g_InitAttributes.campaignData)
-		g_CampaignSession = new CampaignSession(g_InitAttributes.campaignData);
+	const promise = new Promise(closePageCallback => {
+		if (g_InitAttributes.campaignData)
+			g_CampaignSession = new CampaignSession(g_InitAttributes.campaignData, closePageCallback);
+	});
 
-	let mapCache = new MapCache();
+	const mapCache = new MapCache();
 	g_Cheats = new Cheats();
 	g_DiplomacyColors = new DiplomacyColors();
 	g_PlayerViewControl = new PlayerViewControl();
@@ -287,11 +291,11 @@ function init(initData, hotloadData)
 	g_DeveloperOverlay = new DeveloperOverlay(g_PlayerViewControl, g_Selection);
 	g_DiplomacyDialog = new DiplomacyDialog(g_PlayerViewControl, g_DiplomacyColors);
 	g_GameSpeedControl = new GameSpeedControl(g_PlayerViewControl);
+	g_MatchSettingsDialog = new MatchSettingsDialog(g_PlayerViewControl, mapCache);
 	g_Menu = new Menu(g_PauseControl, g_PlayerViewControl, g_Chat);
 	g_MiniMapPanel = new MiniMapPanel(g_PlayerViewControl, g_DiplomacyColors, g_WorkerTypes);
 	g_NetworkStatusOverlay = new NetworkStatusOverlay();
 	g_NetworkDelayOverlay = new NetworkDelayOverlay();
-	g_ObjectivesDialog = new ObjectivesDialog(g_PlayerViewControl, mapCache);
 	g_OutOfSyncNetwork = new OutOfSyncNetwork();
 	g_OutOfSyncReplay = new OutOfSyncReplay();
 	g_PanelEntityManager = new PanelEntityManager(g_PlayerViewControl, g_Selection, g_PanelEntityOrder);
@@ -301,7 +305,7 @@ function init(initData, hotloadData)
 	g_RangeOverlayManager = new RangeOverlayManager(g_Selection);
 	g_ResearchProgress = new ResearchProgress(g_PlayerViewControl, g_Selection);
 	g_TradeDialog = new TradeDialog(g_PlayerViewControl);
-	g_TopPanel = new TopPanel(g_PlayerViewControl, g_DiplomacyDialog, g_TradeDialog, g_ObjectivesDialog, g_GameSpeedControl);
+	g_TopPanel = new TopPanel(g_PlayerViewControl, g_DiplomacyDialog, g_TradeDialog, g_MatchSettingsDialog, g_GameSpeedControl);
 	g_TimeNotificationOverlay = new TimeNotificationOverlay(g_PlayerViewControl);
 
 	initBatchTrain();
@@ -312,10 +316,10 @@ function init(initData, hotloadData)
 	initializeMusic(); // before changing the perspective
 	Engine.SetBoundingBoxDebugOverlay(false);
 
-	for (let handler of g_PlayersInitHandlers)
+	for (const handler of g_PlayersInitHandlers)
 		handler();
 
-	for (let handler of g_HotkeyChangeHandlers)
+	for (const handler of g_HotkeyChangeHandlers)
 		handler();
 
 	if (hotloadData)
@@ -329,6 +333,8 @@ function init(initData, hotloadData)
 	onSimulationUpdate();
 
 	setTimeout(displayGamestateNotifications, 1000);
+
+	return promise;
 }
 
 function registerPlayersInitHandler(handler)
@@ -368,15 +374,15 @@ function registerHotkeyChangeHandler(handler)
 
 function updatePlayerData()
 {
-	let simState = GetSimState();
+	const simState = GetSimState();
 	if (!simState)
 		return;
 
-	let playerData = [];
+	const playerData = [];
 
 	for (let i = 0; i < simState.players.length; ++i)
 	{
-		let playerState = simState.players[i];
+		const playerState = simState.players[i];
 
 		playerData.push({
 			"name": playerState.name,
@@ -388,8 +394,7 @@ function updatePlayerData()
 				"a": playerState.color.a * 255
 			},
 			"team": playerState.team,
-			"teamsLocked": playerState.teamsLocked,
-			"cheatsEnabled": playerState.cheatsEnabled,
+			"teamLocked": playerState.teamLocked,
 			"state": playerState.state,
 			"isAlly": playerState.isAlly,
 			"isMutualAlly": playerState.isMutualAlly,
@@ -400,9 +405,9 @@ function updatePlayerData()
 		});
 	}
 
-	for (let guid in g_PlayerAssignments)
+	for (const guid in g_PlayerAssignments)
 	{
-		let playerID = g_PlayerAssignments[guid].player;
+		const playerID = g_PlayerAssignments[guid].player;
 
 		if (!playerData[playerID])
 			continue;
@@ -420,7 +425,7 @@ function updatePlayerData()
  */
 function getEntityOrHolder(ent)
 {
-	let entState = GetEntityState(ent);
+	const entState = GetEntityState(ent);
 	if (entState && !entState.position && entState.garrisonable && entState.garrisonable.holder != INVALID_ENTITY)
 		return getEntityOrHolder(entState.garrisonable.holder);
 
@@ -450,7 +455,7 @@ function resetTemplates()
  */
 function isPlayerObserver(playerID)
 {
-	let playerStates = GetSimState().players;
+	const playerStates = GetSimState().players;
 	return !playerStates[playerID] || playerStates[playerID].state != "active";
 }
 
@@ -459,7 +464,7 @@ function isPlayerObserver(playerID)
  */
 function controlsPlayer(playerID)
 {
-	let playerStates = GetSimState().players;
+	const playerStates = GetSimState().players;
 
 	return !!playerStates[Engine.GetPlayerID()] &&
 		playerStates[Engine.GetPlayerID()].controlsAll ||
@@ -486,7 +491,7 @@ function playersFinished(players, victoryString, won)
 	updatePlayerData();
 
 	// TODO: The other calls in this function should move too
-	for (let handler of g_PlayerFinishedHandlers)
+	for (const handler of g_PlayerFinishedHandlers)
 		handler(players, won);
 
 	if (players.indexOf(Engine.GetPlayerID()) == -1 || Engine.IsAtlasRunning())
@@ -509,16 +514,16 @@ function closeOpenDialogs()
 	g_Menu.close();
 	g_Chat.closePage();
 	g_DiplomacyDialog.close();
-	g_ObjectivesDialog.close();
+	g_MatchSettingsDialog.close();
 	g_TradeDialog.close();
 }
 
-function endGame()
+function endGame(showSummary)
 {
 	// Before ending the game
-	let replayDirectory = Engine.GetCurrentReplayDirectory();
-	let simData = Engine.GuiInterfaceCall("GetReplayMetadata");
-	let playerID = Engine.GetPlayerID();
+	const replayDirectory = Engine.GetCurrentReplayDirectory();
+	const simData = Engine.GuiInterfaceCall("GetReplayMetadata");
+	const playerID = Engine.GetPlayerID();
 
 	Engine.EndGame();
 
@@ -530,7 +535,7 @@ function endGame()
 	if (g_IsController && Engine.HasXmppClient())
 		Engine.SendUnregisterGame();
 
-	let summaryData = {
+	const summaryData = {
 		"sim": simData,
 		"gui": {
 			"dialog": false,
@@ -544,7 +549,7 @@ function endGame()
 
 	if (g_InitAttributes.campaignData)
 	{
-		let menu = g_CampaignSession.getMenu();
+		const menu = g_CampaignSession.getMenu();
 		if (g_InitAttributes.campaignData.skipSummary)
 		{
 			Engine.SwitchGuiPage(menu);
@@ -554,7 +559,16 @@ function endGame()
 		summaryData.nextPage = menu;
 	}
 
-	Engine.SwitchGuiPage("page_summary.xml", summaryData);
+	if (showSummary)
+		Engine.SwitchGuiPage("page_summary.xml", summaryData);
+	else if (g_InitAttributes.campaignData)
+		Engine.SwitchGuiPage(summaryData.nextPage, summaryData.campaignData);
+	else if (Engine.HasXmppClient())
+		Engine.SwitchGuiPage("page_lobby.xml", { "dialog": false });
+	else if (g_IsReplay)
+		Engine.SwitchGuiPage("page_replaymenu.xml");
+	else
+		Engine.SwitchGuiPage("page_pregame.xml");
 }
 
 // Return some data that we'll use when hotloading this file after changes
@@ -585,7 +599,7 @@ function restoreSavedGameData(data)
 	g_Selection.reset();
 
 	// Restore control groups
-	for (let groupNumber in data.groups)
+	for (const groupNumber in data.groups)
 	{
 		g_Groups.groups[groupNumber].groups = data.groups[groupNumber].groups;
 		g_Groups.groups[groupNumber].ents = data.groups[groupNumber].ents;
@@ -601,8 +615,8 @@ function onTick()
 	if (!g_Settings)
 		return;
 
-	let now = Date.now();
-	let tickLength = now - g_LastTickTime;
+	const now = Date.now();
+	const tickLength = now - g_LastTickTime;
 	g_LastTickTime = now;
 
 	handleNetMessages();
@@ -615,7 +629,7 @@ function onTick()
 		// When selection changed, get the entityStates of new entities
 		GetMultipleEntityStates(g_Selection.filter(entId => !g_EntityStates[entId]));
 
-		for (let handler of g_EntitySelectionChangeHandlers)
+		for (const handler of g_EntitySelectionChangeHandlers)
 			handler();
 
 		updateGUIObjects();
@@ -630,7 +644,7 @@ function onTick()
 	updateTimers();
 	Engine.GuiInterfaceCall("ClearRenamedEntities");
 
-	let isPlayingCinemaPath = GetSimState().cinemaPlaying && !g_Disconnected;
+	const isPlayingCinemaPath = GetSimState().cinemaPlaying && !g_Disconnected;
 	if (isPlayingCinemaPath)
 		updateCinemaOverlay();
 }
@@ -659,7 +673,7 @@ function onSimulationUpdate()
 
 	GetMultipleEntityStates(g_Selection.toList());
 
-	for (let handler of g_SimulationUpdateHandlers)
+	for (const handler of g_SimulationUpdateHandlers)
 		handler();
 
 	// TODO: Move to handlers
@@ -674,33 +688,39 @@ function toggleGUI()
 	updateCinemaPath();
 }
 
+var g_HasHiddenSilhouettes = false;
 function updateCinemaPath()
 {
-	let isPlayingCinemaPath = GetSimState().cinemaPlaying && !g_Disconnected;
+	const isPlayingCinemaPath = GetSimState().cinemaPlaying && !g_Disconnected;
 
 	Engine.GetGUIObjectByName("session").hidden = !g_ShowGUI || isPlayingCinemaPath;
 	Engine.GetGUIObjectByName("cinemaOverlay").hidden = !isPlayingCinemaPath;
-	Engine.ConfigDB_CreateValue("user", "silhouettes", !isPlayingCinemaPath && Engine.ConfigDB_GetValue("user", "silhouettes") == "true" ? "true" : "false");
+	// TODO: This isn't great and should use a different system.
+	if (isPlayingCinemaPath && Engine.ConfigDB_GetValue("user", "silhouettes") == "true")
+	{
+		Engine.ConfigDB_CreateValue("user", "silhouettes", "false");
+		g_HasHiddenSilhouettes = true;
+	}
+	else if (!isPlayingCinemaPath && g_HasHiddenSilhouettes)
+	{
+		// TODO: Keyboard shortcuts can still try to toggle silhouettes
+		// which would behave incorrectly on reset.
+		Engine.ConfigDB_Reload("user");
+		g_HasHiddenSilhouettes = false;
+	}
 }
 
 function updateCinemaOverlay()
 {
-	let cinemaOverlay = Engine.GetGUIObjectByName("cinemaOverlay");
-	let width = cinemaOverlay.getComputedSize().right;
-	let height = cinemaOverlay.getComputedSize().bottom;
+	const cinemaOverlay = Engine.GetGUIObjectByName("cinemaOverlay");
+	const width = cinemaOverlay.getComputedSize().right;
+	const height = cinemaOverlay.getComputedSize().bottom;
 	let barHeight = (height - width / 2.39) / 2;
 	if (barHeight < 0)
 		barHeight = 0;
 
-	let cinemaBarTop = Engine.GetGUIObjectByName("cinemaBarTop");
-	let cinemaBarTopSize = cinemaBarTop.size;
-	cinemaBarTopSize.bottom = barHeight;
-	cinemaBarTop.size = cinemaBarTopSize;
-
-	let cinemaBarBottom = Engine.GetGUIObjectByName("cinemaBarBottom");
-	let cinemaBarBottomSize = cinemaBarBottom.size;
-	cinemaBarBottomSize.top = -barHeight;
-	cinemaBarBottom.size = cinemaBarBottomSize;
+	Engine.GetGUIObjectByName("cinemaBarTop").size.bottom = barHeight;
+	Engine.GetGUIObjectByName("cinemaBarBottom").size.top = -barHeight;
 }
 
 // TODO: Use event subscription onSimulationUpdate, onEntitySelectionChange, onPlayerViewChange, ... instead
@@ -721,7 +741,7 @@ function updateGUIObjects()
 	if (!g_IsObserver)
 	{
 		// Update music state on basis of battle state.
-		let battleState = Engine.GuiInterfaceCall("GetBattleState", g_ViewedPlayer);
+		const battleState = Engine.GuiInterfaceCall("GetBattleState", g_ViewedPlayer);
 		if (battleState)
 			global.music.setState(global.music.states[battleState]);
 	}
@@ -732,25 +752,25 @@ function updateGroups()
 	g_Groups.update();
 
 	// Determine the sum of the costs of a given template
-	let getCostSum = (ent) => {
-		let cost = GetTemplateData(GetEntityState(ent).template).cost;
+	const getCostSum = (ent) => {
+		const cost = GetTemplateData(GetEntityState(ent).template).cost;
 		return cost ? Object.keys(cost).map(key => cost[key]).reduce((sum, cur) => sum + cur) : 0;
 	};
 
-	for (let i in Engine.GetGUIObjectByName("unitGroupPanel").children)
+	for (const i in Engine.GetGUIObjectByName("unitGroupPanel").children)
 	{
-		Engine.GetGUIObjectByName("unitGroupLabel[" + i + "]").caption = i;
+		Engine.GetGUIObjectByName("unitGroupLabel[" + i + "]").caption = +i + 1;
 
-		let button = Engine.GetGUIObjectByName("unitGroupButton[" + i + "]");
+		const button = Engine.GetGUIObjectByName("unitGroupButton[" + i + "]");
 		button.hidden = g_Groups.groups[i].getTotalCount() == 0;
-		button.onPress = (function(i) { return function() { performGroup((Engine.HotkeyIsPressed("selection.add") ? "add" : "select"), i); }; })(i);
-		button.onDoublePress = (function(i) { return function() { performGroup("snap", i); }; })(i);
-		button.onPressRight = (function(i) { return function() { performGroup("breakUp", i); }; })(i);
+		button.onPress = (function(groupId) { return function() { performGroup((Engine.HotkeyIsPressed("selection.add") ? "add" : "select"), groupId); }; })(i);
+		button.onDoublePress = (function(groupId) { return function() { performGroup("snap", groupId); }; })(i);
+		button.onPressRight = (function(groupId) { return function() { performGroup("breakUp", groupId); }; })(i);
 
 		// Choose the icon of the most common template (or the most costly if it's not unique)
 		if (g_Groups.groups[i].getTotalCount() > 0)
 		{
-			let icon = GetTemplateData(GetEntityState(g_Groups.groups[i].getEntsGrouped().reduce((pre, cur) => {
+			const icon = GetTemplateData(GetEntityState(g_Groups.groups[i].getEntsGrouped().reduce((pre, cur) => {
 				if (pre.ents.length == cur.ents.length)
 					return getCostSum(pre.ents[0]) > getCostSum(cur.ents[0]) ? pre : cur;
 				return pre.ents.length > cur.ents.length ? pre : cur;
@@ -778,7 +798,7 @@ function recalculateStatusBarDisplay(remove = false)
 			Engine.PickPlayerEntitiesOnScreen(g_ViewedPlayer);
 	else
 	{
-		let selected = g_Selection.toList();
+		const selected = g_Selection.toList();
 		for (const ent of g_Selection.highlighted)
 			selected.push(ent);
 
@@ -819,17 +839,17 @@ function updateDisplayedNames()
  */
 function toggleConfigBool(configName)
 {
-	let enabled = Engine.ConfigDB_GetValue("user", configName) != "true";
-	Engine.ConfigDB_CreateAndWriteValueToFile("user", configName, String(enabled), "config/user.cfg");
+	const enabled = Engine.ConfigDB_GetValue("user", configName) != "true";
+	Engine.ConfigDB_CreateAndSaveValue("user", configName, String(enabled));
 	return enabled;
 }
 
 // Update the additional list of entities to be highlighted.
 function updateAdditionalHighlight()
 {
-	let entsAdd = []; // list of entities units to be highlighted
-	let entsRemove = [];
-	let highlighted = g_Selection.toList();
+	const entsAdd = []; // list of entities units to be highlighted
+	const entsRemove = [];
+	const highlighted = g_Selection.toList();
 	for (const ent of g_Selection.highlighted)
 		highlighted.push(ent);
 
@@ -841,7 +861,7 @@ function updateAdditionalHighlight()
 			if (!state.guard || !state.guard.entities.length)
 				continue;
 
-			for (let ent of state.guard.entities)
+			for (const ent of state.guard.entities)
 				if (highlighted.indexOf(ent) == -1 && entsAdd.indexOf(ent) == -1)
 					entsAdd.push(ent);
 		}
@@ -853,13 +873,13 @@ function updateAdditionalHighlight()
 			const state = GetEntityState(sel);
 			if (!state.unitAI || !state.unitAI.isGuarding)
 				continue;
-			let ent = state.unitAI.isGuarding;
+			const ent = state.unitAI.isGuarding;
 			if (highlighted.indexOf(ent) == -1 && entsAdd.indexOf(ent) == -1)
 				entsAdd.push(ent);
 		}
 
 	// flag the entities to remove (from the previously added) from this additional highlight
-	for (let ent of g_AdditionalHighlight)
+	for (const ent of g_AdditionalHighlight)
 		if (highlighted.indexOf(ent) == -1 && entsAdd.indexOf(ent) == -1 && entsRemove.indexOf(ent) == -1)
 			entsRemove.push(ent);
 

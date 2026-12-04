@@ -3,7 +3,4 @@
   <Cost>
     <BuildTime>30</BuildTime>
   </Cost>
-  <Identity>
-    <RequiredTechnology>unlock_females_house</RequiredTechnology>
-  </Identity>
 </Entity>

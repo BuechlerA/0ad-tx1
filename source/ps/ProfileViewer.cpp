@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -15,33 +15,40 @@
  * along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-/*
- * Implementation of profile display (containing only display routines,
- * the data model(s) are implemented elsewhere).
- */
-
 #include "precompiled.h"
 
 #include "ProfileViewer.h"
 
+#include "lib/code_annotation.h"
 #include "graphics/Canvas2D.h"
+#include "graphics/Color.h"
 #include "graphics/FontMetrics.h"
 #include "graphics/TextRenderer.h"
-#include "gui/GUIMatrix.h"
 #include "lib/external_libraries/libsdl.h"
+#include "lib/os_path.h"
+#include "lib/path.h"
+#include "maths/Rect.h"
 #include "maths/Size2D.h"
 #include "maths/Vector2D.h"
 #include "ps/CLogger.h"
-#include "ps/CStrInternStatic.h"
-#include "ps/Filesystem.h"
+#include "ps/CStrIntern.h"
 #include "ps/Hotkey.h"
 #include "ps/Profile.h"
 #include "ps/Pyrogenesis.h"
 #include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptRequest.h"
 
+#include <SDL_events.h>
+#include <SDL_keycode.h>
 #include <algorithm>
-#include <fstream>
 #include <ctime>
+#include <fstream>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <string>
+
+class ScriptInterface;
 
 struct CProfileViewerInternals
 {
@@ -149,7 +156,7 @@ CProfileViewer::~CProfileViewer()
 
 
 // Render
-void CProfileViewer::RenderProfile()
+void CProfileViewer::RenderProfile(CCanvas2D& canvas)
 {
 	if (!m->profileVisible)
 		return;
@@ -160,7 +167,7 @@ void CProfileViewer::RenderProfile()
 		return;
 	}
 
-	PROFILE3_GPU("profile viewer");
+	PROFILE3("profile viewer");
 
 	AbstractProfileTable* table = m->path[m->path.size() - 1];
 	const std::vector<ProfileColumn>& columns = table->GetColumns();
@@ -168,9 +175,7 @@ void CProfileViewer::RenderProfile()
 
 	CStrIntern font_name("mono-stroke-10");
 	CFontMetrics font(font_name);
-	int lineSpacing = font.GetLineSpacing();
-
-	CCanvas2D canvas;
+	int height = font.GetHeight();
 
 	// Render background.
 	float estimateWidth = 50.0f;
@@ -180,7 +185,7 @@ void CProfileViewer::RenderProfile()
 	float estimateHeight = 3 + static_cast<float>(numrows);
 	if (m->path.size() > 1)
 		estimateHeight += 2;
-	estimateHeight *= lineSpacing;
+	estimateHeight *= height;
 
 	canvas.DrawRect(CRect(CSize2D(estimateWidth, estimateHeight)), CColor(0.0f, 0.0f, 0.0f, 0.5f));
 
@@ -188,22 +193,22 @@ void CProfileViewer::RenderProfile()
 	for (size_t row = 0; row < numrows; ++row)
 	{
 		canvas.DrawRect(
-			CRect(CVector2D(0.0f, lineSpacing * (2.0f + row) + 2.0f), CSize2D(estimateWidth, lineSpacing)),
+			CRect(CVector2D(0.0f, height * (2.0f + row) + 2.0f), CSize2D(estimateWidth, height)),
 			row % 2 ? CColor(1.0f, 1.0f, 1.0f, 0.1f): CColor(0.0f, 0.0f, 0.0f, 0.1f));
 	}
 
 	// Print table and column titles.
 	CTextRenderer textRenderer;
-	textRenderer.SetCurrentFont(font_name);
+	textRenderer.SetCurrentFont(font_name, CStrIntern{});
 	textRenderer.SetCurrentColor(CColor(1.0f, 1.0f, 1.0f, 1.0f));
-	textRenderer.PrintfAt(2.0f, lineSpacing, L"%hs", table->GetTitle().c_str());
-	textRenderer.Translate(22.0f, lineSpacing*2.0f);
+	textRenderer.PrintfAt(2.0f, height, L"%hs", table->GetTitle().c_str());
+	textRenderer.Translate(22.0f, height*2.0f);
 
 	float colX = 0.0f;
 	for (size_t col = 0; col < columns.size(); ++col)
 	{
 		CStrW text = columns[col].title.FromUTF8();
-		int w, h;
+		float w, h;
 		font.CalculateStringSize(text.c_str(), w, h);
 
 		float x = colX;
@@ -214,7 +219,7 @@ void CProfileViewer::RenderProfile()
 		colX += columns[col].width;
 	}
 
-	textRenderer.Translate(0.0f, lineSpacing);
+	textRenderer.Translate(0.0f, height);
 
 	// Print rows
 	int currentExpandId = 1;
@@ -235,26 +240,28 @@ void CProfileViewer::RenderProfile()
 		float rowColX = 0.0f;
 		for (size_t col = 0; col < columns.size(); ++col)
 		{
-			CStrW text = table->GetCellText(row, col).FromUTF8();
-			int w, h;
-			font.CalculateStringSize(text.c_str(), w, h);
+			const CStrW text{table->GetCellText(row, col).FromUTF8()};
+			if (!text.empty())
+			{
+				float w, h;
+				font.CalculateStringSize(text.c_str(), w, h);
 
-			float x = rowColX;
-			if (col > 0) // right-align all but the first column
-				x += columns[col].width - w;
-			textRenderer.Put(x, 0.0f, text.c_str());
-
+				float x = rowColX;
+				if (col > 0) // right-align all but the first column
+					x += columns[col].width - w;
+				textRenderer.Put(x, 0.0f, text.c_str());
+			}
 			rowColX += columns[col].width;
 		}
 
-		textRenderer.Translate(0.0f, lineSpacing);
+		textRenderer.Translate(0.0f, height);
 	}
 
 	textRenderer.SetCurrentColor(CColor(1.0f, 1.0f, 1.0f, 1.0f));
 
 	if (m->path.size() > 1)
 	{
-		textRenderer.Translate(0.0f, lineSpacing);
+		textRenderer.Translate(0.0f, height);
 		textRenderer.Put(-15.0f, 0.0f, L"0");
 		textRenderer.Put(0.0f, 0.0f, L"back to parent");
 	}
@@ -525,7 +532,7 @@ void CProfileViewer::SaveToFile()
 		// Open the file. (It will be closed when the CProfileViewer
 		// destructor is called.)
 		OsPath path = psLogDir()/"profile.txt";
-		m->outputStream.open(OsString(path).c_str(), std::ofstream::out | std::ofstream::trunc);
+		m->outputStream.open(OsString(path), std::ofstream::out | std::ofstream::trunc);
 
 		if (m->outputStream.fail())
 		{

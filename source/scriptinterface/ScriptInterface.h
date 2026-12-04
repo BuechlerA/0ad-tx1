@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,13 +18,36 @@
 #ifndef INCLUDED_SCRIPTINTERFACE
 #define INCLUDED_SCRIPTINTERFACE
 
+#include "lib/code_annotation.h"
+#include "lib/types.h"
 #include "ps/Errors.h"
 #include "scriptinterface/ScriptConversions.h"
 #include "scriptinterface/ScriptExceptions.h"
 #include "scriptinterface/ScriptRequest.h"
-#include "scriptinterface/ScriptTypes.h"
 
-#include <map>
+#include <functional>
+#include <js/CallArgs.h>
+#include <js/Object.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <js/ValueArray.h>
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+
+class JSObject;
+class Path;
+class ScriptContext;
+namespace Script { class ModuleLoader; }
+namespace boost { namespace random { class rand48; } }
+struct JSClass;
+struct JSContext;
+struct JSFunctionSpec;
+struct JSPropertySpec;
+struct ScriptInterface_impl;
 
 ERROR_GROUP(Scripting);
 ERROR_TYPE(Scripting, SetupFailed);
@@ -47,18 +70,11 @@ ERROR_TYPE(Scripting_DefineType, CreationFailed);
 // but as large as necessary for all wrapped functions)
 #define SCRIPT_INTERFACE_MAX_ARGS 8
 
-class ScriptInterface;
-struct ScriptInterface_impl;
+using VfsPath = Path;
 
-class ScriptContext;
 // Using a global object for the context is a workaround until Simulation, AI, etc,
 // use their own threads and also their own contexts.
 extern thread_local std::shared_ptr<ScriptContext> g_ScriptContext;
-
-namespace boost { namespace random { class rand48; } }
-
-class Path;
-using VfsPath = Path;
 
 /**
  * Abstraction around a SpiderMonkey JS::Realm.
@@ -83,7 +99,30 @@ public:
 	 * @param debugName Name of this interface for CScriptStats purposes.
 	 * @param context ScriptContext to use when initializing this interface.
 	 */
-	ScriptInterface(const char* nativeScopeName, const char* debugName, const std::shared_ptr<ScriptContext>& context);
+	ScriptInterface(const char* nativeScopeName, const char* debugName, ScriptContext& context,
+		std::function<bool(const VfsPath&)> allowModule = {});
+
+	template<typename Context>
+	ScriptInterface(const char* nativeScopeName, const char* debugName, Context&& context,
+		std::function<bool(const VfsPath&)> allowModule = {}) :
+		ScriptInterface{nativeScopeName, debugName, *context, std::move(allowModule)}
+	{
+		static_assert(std::is_lvalue_reference_v<Context>, "`ScriptInterface` doesn't take ownership "
+			"of the context.");
+	}
+
+	/**
+	 * Alternate constructor. This creates the new Realm in the same Compartment as the neighbor scriptInterface.
+	 * This means that data can be freely exchanged between these two script interfaces without cloning.
+	 * @param nativeScopeName Name of global object that functions (via ScriptFunction::Register) will
+	 *   be placed into, as a scoping mechanism; typically "Engine"
+	 * @param debugName Name of this interface for CScriptStats purposes.
+	 * @param scriptInterface 'Neighbor' scriptInterface to share a compartment with.
+	 * @param allowModule A predicate deciding wheter to import the given
+	 *	module.
+	 */
+	ScriptInterface(const char* nativeScopeName, const char* debugName, const ScriptInterface& neighbor,
+		std::function<bool(const VfsPath&)> allowModule = {});
 
 	~ScriptInterface();
 
@@ -107,7 +146,6 @@ public:
 	static T* ObjectFromCBData(const ScriptRequest& rq)
 	{
 		static_assert(!std::is_same_v<void, T>);
-		ScriptInterface::CmptPrivate::GetCBData(rq.cx);
 		return static_cast<T*>(ObjectFromCBData<void>(rq));
 	}
 
@@ -120,6 +158,8 @@ public:
 		return ObjectFromCBData<T>(rq);
 	}
 
+	Script::ModuleLoader& GetModuleLoader() const;
+
 	/**
 	 * GetGeneralJSContext returns the context without starting a GC request and without
 	 * entering the ScriptInterface compartment. It should only be used in specific situations,
@@ -128,7 +168,7 @@ public:
 	 * ScriptInterface::Request and use the context from that.
 	 */
 	JSContext* GetGeneralJSContext() const;
-	std::shared_ptr<ScriptContext> GetContext() const;
+	ScriptContext& GetContext() const;
 
 	/**
 	 * Load global scripts that most script interfaces need,
@@ -212,12 +252,21 @@ public:
 	static bool Math_random(JSContext* cx, uint argc, JS::Value* vp);
 
 	/**
-	 * Retrieve the private data field of a JSObject that is an instance of the given JSClass.
+	 * Name the reserved slots we may need to use in custom JSObjects.
+	 * When using JSCLASS_HAS_RESERVED_SLOTS in the definition of your JSClass, use the number
+	 * of the highest slot you need plus 1.
+	 */
+	enum JSObjectReservedSlots {
+		PRIVATE = 0
+	};
+
+	/**
+	 * Retrieve the private data field of a JSObject.
 	 */
 	template <typename T>
-	static T* GetPrivate(const ScriptRequest& rq, JS::HandleObject thisobj, JSClass* jsClass)
+	static T* GetPrivate(const ScriptRequest& rq, JS::HandleObject thisobj)
 	{
-		T* value = static_cast<T*>(JS_GetInstancePrivate(rq.cx, thisobj, jsClass, nullptr));
+		T* value = JS::GetMaybePtrFromReservedSlot<T>(thisobj, JSObjectReservedSlots::PRIVATE);
 
 		if (value == nullptr)
 			ScriptException::Raise(rq, "Private data of the given object is null!");
@@ -226,20 +275,20 @@ public:
 	}
 
 	/**
-	 * Retrieve the private data field of a JS Object that is an instance of the given JSClass.
+	 * Retrieve the private data field of a JS Object.
 	 * If an error occurs, GetPrivate will report it with the according stack.
 	 */
 	template <typename T>
-	static T* GetPrivate(const ScriptRequest& rq, JS::CallArgs& callArgs, JSClass* jsClass)
+	static T* GetPrivate(const ScriptRequest& rq, JS::CallArgs& callArgs)
 	{
 		if (!callArgs.thisv().isObject())
 		{
-			ScriptException::Raise(rq, "Cannot retrieve private JS class data because from a non-object value!");
+			ScriptException::Raise(rq, "Cannot retrieve private JS object data because from a non-object value!");
 			return nullptr;
 		}
 
 		JS::RootedObject thisObj(rq.cx, &callArgs.thisv().toObject());
-		T* value = static_cast<T*>(JS_GetInstancePrivate(rq.cx, thisObj, jsClass, &callArgs));
+		T* value = JS::GetMaybePtrFromReservedSlot<T>(thisObj, JSObjectReservedSlots::PRIVATE);
 
 		if (value == nullptr)
 			ScriptException::Raise(rq, "Private data of the given object is null!");
@@ -263,7 +312,7 @@ private:
 	// members have to be called before the custom destructor of ScriptInterface_impl.
 	std::unique_ptr<ScriptInterface_impl> m;
 
-	std::map<std::string, CustomType> m_CustomObjectTypes;
+	std::unordered_map<std::string, CustomType> m_CustomObjectTypes;
 };
 
 // Explicitly instantiate void* as that is used for the generic template,

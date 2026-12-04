@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,20 +17,25 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpSoundManager.h"
 
-#include "simulation2/MessageTypes.h"
+#include "lib/path.h"
+#include "maths/Vector3D.h"
+#include "scriptinterface/ScriptInterface.h"
+#include "simulation2/components/ICmpOwnership.h"
 #include "simulation2/components/ICmpPosition.h"
 #include "simulation2/components/ICmpRangeManager.h"
-#include "simulation2/components/ICmpOwnership.h"
-
+#include "simulation2/helpers/Player.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
 #include "soundmanager/ISoundManager.h"
 
-class CCmpSoundManager : public ICmpSoundManager
+#include <string>
+
+class CCmpSoundManager final : public ICmpSoundManager
 {
 public:
-	static void ClassInit(CComponentManager& UNUSED(componentManager) )
+	static void ClassInit(CComponentManager&)
 	{
 	}
 
@@ -41,26 +46,26 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
-	virtual void Serialize(ISerializer& UNUSED(serialize))
+	void Serialize(ISerializer&) override
 	{
 		// Do nothing here - sounds are purely local, and don't need to be preserved across saved games etc
 		// (If we add music support in here then we might want to save the music state, though)
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& UNUSED(deserialize))
+	void Deserialize(const CParamNode& paramNode, IDeserializer&) override
 	{
 		Init(paramNode);
 	}
 
-	virtual void PlaySoundGroup(const std::wstring& name, entity_id_t source)
+	void PlaySoundGroup(const std::wstring& name, entity_id_t source) override
 	{
 		if (!g_SoundManager || (source == INVALID_ENTITY))
 			return;
@@ -84,21 +89,21 @@ public:
 		g_SoundManager->PlayAsGroup(name, sourcePos, source, playerOwned);
 	}
 
-	virtual void PlaySoundGroupAtPosition(const std::wstring& name, const CFixedVector3D& sourcePos)
+	void PlaySoundGroupAtPosition(const std::wstring& name, const CFixedVector3D& sourcePos) override
 	{
 		if (!g_SoundManager)
 			return;
 		g_SoundManager->PlayAsGroup(name, CVector3D(sourcePos), INVALID_ENTITY, false);
 	}
 
-	virtual void PlaySoundGroupForPlayer(const VfsPath& groupPath, const player_id_t playerId) const
+	void PlaySoundGroupForPlayer(const VfsPath& groupPath, const player_id_t playerId) const override
 	{
 		if (!g_SoundManager)
 			return;
 		g_SoundManager->PlayAsGroup(groupPath, CVector3D(0.f, 0.f, 0.f), INVALID_ENTITY, GetSimContext().GetCurrentDisplayedPlayer() == playerId);
 	}
 
-	virtual void StopMusic()
+	void StopMusic() override
 	{
 		if (!g_SoundManager)
 			return;

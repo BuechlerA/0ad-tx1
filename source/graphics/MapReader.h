@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -21,28 +21,35 @@
 #include "MapIO.h"
 
 #include "graphics/LightEnv.h"
-#include "lib/res/handle.h"
+#include "lib/file/vfs/vfs_path.h"
+#include "lib/posix/posix_types.h"
+#include "lib/types.h"
+#include "maths/Vector3D.h"
 #include "ps/CStr.h"
+#include "ps/Errors.h"
 #include "ps/FileIo.h"
-#include "scriptinterface/ScriptTypes.h"
 #include "simulation2/system/Entity.h"
 
-class CObjectEntry;
-class CTerrain;
-class WaterManager;
-class SkyManager;
-class CLightEnv;
+#include <cstddef>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <memory>
+#include <vector>
+
 class CCinemaManager;
-class CPostprocManager;
-class CTriggerManager;
-class CSimulation2;
-class CSimContext;
-class CTerrainTextureEntry;
 class CGameView;
+class CPostprocManager;
+class CSimContext;
+class CSimulation2;
+class CTerrain;
+class CTerrainTextureEntry;
+class CTriggerManager;
 class CXMLReader;
-class CMapGenerator;
 class ScriptContext;
 class ScriptInterface;
+class SkyManager;
+class WaterManager;
 
 class CMapReader : public CMapIO
 {
@@ -75,9 +82,6 @@ private:
 	// UnpackCinema: unpack the cinematic tracks from the input stream
 	int UnpackCinema();
 
-	// UnpackMap: unpack the given data from the raw data stream into local variables
-	int UnpackMap();
-
 	// ApplyData: take all the input data, and rebuild the scene from it
 	int ApplyData();
 	int ApplyTerrainData();
@@ -92,13 +96,15 @@ private:
 	int LoadRMSettings();
 
 	// Generate random map
-	int GenerateMap();
+	int StartMapGeneration(const CStrW& scriptFile);
+	int PollMapGeneration();
 
 	// Parse script data into terrain
 	int ParseTerrain();
 
 	// Parse script data into entities
-	int ParseEntities();
+	int StartParseEntities();
+	int PollParseEntities();
 
 	// Parse script data into environment
 	int ParseEnvironment();
@@ -108,7 +114,7 @@ private:
 
 
 	// size of map
-	ssize_t m_PatchesPerSide;
+	ssize_t m_PatchesPerSide{0};
 	// heightmap for map
 	std::vector<u16> m_Heightmap;
 	// list of terrain textures used by map
@@ -121,11 +127,14 @@ private:
 	CStrW m_Script;
 
 	// random map data
-	CStrW m_ScriptFile;
 	JS::PersistentRootedValue m_ScriptSettings;
 	JS::PersistentRootedValue m_MapData;
 
-	CMapGenerator* m_MapGen;
+	struct GeneratorState;
+	std::unique_ptr<GeneratorState> m_GeneratorState;
+
+	struct ParseEntitiesState;
+	std::unique_ptr<ParseEntitiesState> m_ParseEntitiesState;
 
 	CFileUnpacker unpacker;
 	CTerrain* pTerrain;
@@ -147,10 +156,11 @@ private:
 	CVector3D m_StartingCamera;
 
 	// UnpackTerrain generator state
-	size_t cur_terrain_tex;
+	// It's important to initialize it to 0 - resets generator state
+	size_t cur_terrain_tex{0};
 	size_t num_terrain_tex;
 
-	CXMLReader* xml_reader;
+	CXMLReader* xml_reader{nullptr};
 };
 
 /**

@@ -1,9 +1,6 @@
 {
 	"Code": "spart",
 	"Culture": "hele",
-	"Name": "Spartans",
-	"Emblem": "session/portraits/emblems/emblem_spartans.png",
-	"History": "Sparta was a prominent city-state in ancient Greece, and its dominant military power on land from circa 650 B.C. Spartan culture was obsessed with military training and excellence, with rigorous training for boys beginning at age seven. Thanks to its military might, Sparta led a coalition of Greek forces during the Greco-Persian Wars, and won over Athens in the Peloponnesian Wars, though at great cost.",
 	"Music": [
 		{
 			"File": "Helen_Leaves_Sparta.ogg",
@@ -20,13 +17,27 @@
 		{
 			"File": "The_Hellespont.ogg",
 			"Type": "peace"
+		},
+		{
+			"File": "Only_300_Stood.ogg",
+			"Type": "peace"
 		}
 	],
 	"CivBonuses": [
 		{
-			"Name": "Spartan Women",
+			"Name": "Ritualistic Exercise",
 			"History": "",
-			"Description": "Female Citizens +40% health and +50% melee attack hack damage."
+			"Description": "Citizen-Soldiers +40% health and +50% melee attack hack damage."
+		},
+		{
+			"Name": "Laws of Lycurgus",
+			"History": "Under the constitution written by the mythical lawgiver Lycurgus, society was shaped around the training and development of superior warriors in defense of the Spartan state.",
+			"Description": "Champion Hoplites are available in village phase, and can promote to highly experienced Olympic Champions."
+		},
+		{
+			"Name": "Agoge",
+			"History": "The institution of the Agoge was established to rigorously train Spartan boys from the age of 6 to be fearsome warriors.",
+			"Description": "Champion Hoplites -10% attack time."
 		}
 	],
 	"WallSets": [
@@ -38,7 +49,7 @@
 			"Template": "structures/spart/civil_centre"
 		},
 		{
-			"Template": "units/spart/support_female_citizen",
+			"Template": "units/spart/support_civilian",
 			"Count": 4
 		},
 		{
@@ -53,32 +64,22 @@
 			"Template": "units/spart/cavalry_javelineer_b"
 		}
 	],
-	"Formations": [
-		"special/formations/null",
-		"special/formations/box",
-		"special/formations/column_closed",
-		"special/formations/line_closed",
-		"special/formations/column_open",
-		"special/formations/line_open",
-		"special/formations/flank",
-		"special/formations/battle_line",
-		"special/formations/skirmish",
-		"special/formations/wedge",
-		"special/formations/phalanx"
-	],
 	"AINames": [
-		"Leonidas",
-		"Dienekes",
-		"Brasidas",
-		"Agis",
-		"Archidamus",
-		"Lysander",
-		"Pausanias",
 		"Agesilaus",
+		"Agesipolis",
+		"Agis II",
+		"Anaxandridas",
+		"Archidamus",
+		"Cleomenes",
+		"Dienekes",
 		"Echestratus",
-		"Eurycrates",
 		"Eucleidas",
-		"Agesipolis"
+		"Eurybiades",
+		"Eurycrates",
+		"Gylippus",
+		"Leotychidas",
+		"Lysander",
+		"Pausanias"
 	],
 	"SkirmishReplacements": {
 		"skirmish/structures/default_house_10": "structures/{civ}/house",

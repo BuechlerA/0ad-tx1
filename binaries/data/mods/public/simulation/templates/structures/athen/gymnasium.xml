@@ -3,8 +3,8 @@
   <Cost>
     <BuildTime>200</BuildTime>
     <Resources>
-      <stone>200</stone>
-      <metal>200</metal>
+      <stone>150</stone>
+      <metal>100</metal>
     </Resources>
   </Cost>
   <Footprint>
@@ -23,8 +23,11 @@
     <SpecificName>Gymnasion</SpecificName>
     <Tooltip>Train Champions.</Tooltip>
     <Classes datatype="tokens">ConquestCritical CivSpecific</Classes>
-    <VisibleClasses datatype="tokens">Gymnasium</VisibleClasses>
+    <VisibleClasses datatype="tokens">Gymnasium -City Town</VisibleClasses>
     <Icon>structures/gymnasium.png</Icon>
+    <Requirements>
+      <Techs datatype="tokens">-phase_city phase_town</Techs>
+    </Requirements>
   </Identity>
   <Loot>
     <stone>40</stone>
@@ -33,19 +36,31 @@
   <Obstruction>
     <Static width="28.0" depth="28.0"/>
   </Obstruction>
-  <ProductionQueue>
-    <BatchTimeModifier>0.7</BatchTimeModifier>
-    <Entities datatype="tokens">
-      units/{civ}/champion_infantry
-      units/{civ}/champion_ranged
-    </Entities>
-  </ProductionQueue>
+  <ProductionQueue/>
+  <Researcher>
+    <Technologies datatype="tokens">
+      iphicratean_reforms
+    </Technologies>
+  </Researcher>
   <Sound>
     <SoundGroups>
       <select>interface/select/building/sel_gymnasium.xml</select>
       <constructed>interface/complete/building/complete_gymnasium.xml</constructed>
     </SoundGroups>
   </Sound>
+  <TerritoryInfluence>
+    <Root>false</Root>
+    <Radius>38</Radius>
+    <Weight>40000</Weight>
+  </TerritoryInfluence>
+  <Trainer>
+    <BatchTimeModifier>0.7</BatchTimeModifier>
+    <Entities datatype="tokens">
+      units/{civ}/champion_marine
+      units/{civ}/champion_infantry
+      units/{civ}/champion_ranged
+    </Entities>
+  </Trainer>
   <Vision>
     <Range>40</Range>
   </Vision>

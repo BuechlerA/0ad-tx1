@@ -1,4 +1,4 @@
-/* Copyright (C) 2015 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,29 +18,65 @@
 #include "precompiled.h"
 
 #include "lib/alignment.h"
-#include "lib/ogl.h"
+#include "lib/bits.h"
 #include "lib/sysdep/rtl.h"
-#include "maths/Vector3D.h"
-#include "maths/Vector4D.h"
 #include "ps/CLogger.h"
-#include "graphics/Color.h"
-#include "graphics/SColor.h"
+#include "renderer/Renderer.h"
 #include "renderer/VertexArray.h"
 #include "renderer/VertexBuffer.h"
 #include "renderer/VertexBufferManager.h"
 
+class CVector3D;
+class CVector4D;
+struct SColor4ub;
 
-VertexArray::VertexArray(GLenum usage, GLenum target)
+namespace
 {
-	m_Usage = usage;
-	m_Target = target;
-	m_NumVertices = 0;
 
-	m_VB = 0;
-	m_BackingStore = 0;
-	m_Stride = 0;
+uint32_t GetAttributeSize(const Renderer::Backend::Format format)
+{
+	switch (format)
+	{
+	case Renderer::Backend::Format::R8G8B8A8_UNORM:
+	case Renderer::Backend::Format::R8G8B8A8_UINT:
+		return sizeof(u8) * 4;
+	case Renderer::Backend::Format::A8_UNORM:
+		return sizeof(u8);
+	case Renderer::Backend::Format::R16_UNORM:
+	case Renderer::Backend::Format::R16_UINT:
+	case Renderer::Backend::Format::R16_SINT:
+	case Renderer::Backend::Format::R16_SFLOAT:
+		return sizeof(u16);
+	case Renderer::Backend::Format::R16G16_UNORM:
+	case Renderer::Backend::Format::R16G16_UINT:
+	case Renderer::Backend::Format::R16G16_SINT:
+	case Renderer::Backend::Format::R16G16_SFLOAT:
+		return sizeof(u16) * 2;
+	case Renderer::Backend::Format::R16G16B16_SFLOAT:
+		return sizeof(u16) * 3;
+	case Renderer::Backend::Format::R16G16B16A16_SFLOAT:
+		return sizeof(u16) * 4;
+	case Renderer::Backend::Format::R32_SFLOAT:
+		return sizeof(float);
+	case Renderer::Backend::Format::R32G32_SFLOAT:
+		return sizeof(float) * 2;
+	case Renderer::Backend::Format::R32G32B32_SFLOAT:
+		return sizeof(float) * 3;
+	case Renderer::Backend::Format::R32G32B32A32_SFLOAT:
+		return sizeof(float) * 4;
+	default:
+		break;
+	};
+	return 0;
 }
 
+} // anonymous namespace
+
+VertexArray::VertexArray(
+	const Renderer::Backend::IBuffer::Type type, const uint32_t usage)
+	: m_Type(type), m_Usage(usage)
+{
+}
 
 VertexArray::~VertexArray()
 {
@@ -53,40 +89,40 @@ void VertexArray::Free()
 	rtl_FreeAligned(m_BackingStore);
 	m_BackingStore = 0;
 
-	if (m_VB)
-	{
-		g_VBMan.Release(m_VB);
-		m_VB = 0;
-	}
+	m_VB.Reset();
 }
 
-
 // Set the number of vertices stored in the array
-void VertexArray::SetNumVertices(size_t num)
+void VertexArray::SetNumberOfVertices(const size_t numberOfVertices)
 {
-	if (num == m_NumVertices)
+	if (numberOfVertices == m_NumberOfVertices)
 		return;
 
 	Free();
-	m_NumVertices = num;
+	m_NumberOfVertices = numberOfVertices;
 }
 
+void VertexArray::SetMinimumAttributeAlignment(const uint32_t minimumAttributeAlignment)
+{
+	ENSURE(minimumAttributeAlignment >= 4 || is_pow2(minimumAttributeAlignment));
+	if (minimumAttributeAlignment == m_MinimumAttributeAlignment)
+		return;
+
+	Free();
+	m_MinimumAttributeAlignment = minimumAttributeAlignment;
+}
 
 // Add vertex attributes like Position, Normal, UV
 void VertexArray::AddAttribute(Attribute* attr)
 {
-	ENSURE(
-		(attr->type == GL_FLOAT || attr->type == GL_SHORT || attr->type == GL_UNSIGNED_SHORT || attr->type == GL_UNSIGNED_BYTE)
-		&& "Unsupported attribute type"
-	);
-	ENSURE(attr->elems >= 1 && attr->elems <= 4);
+	// Attribute is supported is its size is greater than zero.
+	ENSURE(GetAttributeSize(attr->format) > 0 && "Unsupported attribute.");
 
 	attr->vertexArray = this;
 	m_Attributes.push_back(attr);
 
 	Free();
 }
-
 
 // Template specialization for GetIterator().
 // We can put this into the source file because only a fixed set of types
@@ -95,8 +131,9 @@ template<>
 VertexArrayIterator<CVector3D> VertexArray::Attribute::GetIterator<CVector3D>() const
 {
 	ENSURE(vertexArray);
-	ENSURE(type == GL_FLOAT);
-	ENSURE(elems >= 3);
+	ENSURE(
+		format == Renderer::Backend::Format::R32G32B32_SFLOAT ||
+		format == Renderer::Backend::Format::R32G32B32A32_SFLOAT);
 
 	return vertexArray->MakeIterator<CVector3D>(this);
 }
@@ -105,8 +142,7 @@ template<>
 VertexArrayIterator<CVector4D> VertexArray::Attribute::GetIterator<CVector4D>() const
 {
 	ENSURE(vertexArray);
-	ENSURE(type == GL_FLOAT);
-	ENSURE(elems >= 4);
+	ENSURE(format == Renderer::Backend::Format::R32G32B32A32_SFLOAT);
 
 	return vertexArray->MakeIterator<CVector4D>(this);
 }
@@ -115,28 +151,18 @@ template<>
 VertexArrayIterator<float[2]> VertexArray::Attribute::GetIterator<float[2]>() const
 {
 	ENSURE(vertexArray);
-	ENSURE(type == GL_FLOAT);
-	ENSURE(elems >= 2);
+	ENSURE(format == Renderer::Backend::Format::R32G32_SFLOAT);
 
 	return vertexArray->MakeIterator<float[2]>(this);
-}
-
-template<>
-VertexArrayIterator<SColor3ub> VertexArray::Attribute::GetIterator<SColor3ub>() const
-{
-	ENSURE(vertexArray);
-	ENSURE(type == GL_UNSIGNED_BYTE);
-	ENSURE(elems >= 3);
-
-	return vertexArray->MakeIterator<SColor3ub>(this);
 }
 
 template<>
 VertexArrayIterator<SColor4ub> VertexArray::Attribute::GetIterator<SColor4ub>() const
 {
 	ENSURE(vertexArray);
-	ENSURE(type == GL_UNSIGNED_BYTE);
-	ENSURE(elems >= 4);
+	ENSURE(
+		format == Renderer::Backend::Format::R8G8B8A8_UNORM ||
+		format == Renderer::Backend::Format::R8G8B8A8_UINT);
 
 	return vertexArray->MakeIterator<SColor4ub>(this);
 }
@@ -145,8 +171,7 @@ template<>
 VertexArrayIterator<u16> VertexArray::Attribute::GetIterator<u16>() const
 {
 	ENSURE(vertexArray);
-	ENSURE(type == GL_UNSIGNED_SHORT);
-	ENSURE(elems >= 1);
+	ENSURE(format == Renderer::Backend::Format::R16_UINT);
 
 	return vertexArray->MakeIterator<u16>(this);
 }
@@ -155,8 +180,7 @@ template<>
 VertexArrayIterator<u16[2]> VertexArray::Attribute::GetIterator<u16[2]>() const
 {
 	ENSURE(vertexArray);
-	ENSURE(type == GL_UNSIGNED_SHORT);
-	ENSURE(elems >= 2);
+	ENSURE(format == Renderer::Backend::Format::R16G16_UINT);
 
 	return vertexArray->MakeIterator<u16[2]>(this);
 }
@@ -165,8 +189,7 @@ template<>
 VertexArrayIterator<u8> VertexArray::Attribute::GetIterator<u8>() const
 {
 	ENSURE(vertexArray);
-	ENSURE(type == GL_UNSIGNED_BYTE);
-	ENSURE(elems >= 1);
+	ENSURE(format == Renderer::Backend::Format::A8_UNORM);
 
 	return vertexArray->MakeIterator<u8>(this);
 }
@@ -175,8 +198,9 @@ template<>
 VertexArrayIterator<u8[4]> VertexArray::Attribute::GetIterator<u8[4]>() const
 {
 	ENSURE(vertexArray);
-	ENSURE(type == GL_UNSIGNED_BYTE);
-	ENSURE(elems >= 4);
+	ENSURE(
+		format == Renderer::Backend::Format::R8G8B8A8_UNORM ||
+		format == Renderer::Backend::Format::R8G8B8A8_UINT);
 
 	return vertexArray->MakeIterator<u8[4]>(this);
 }
@@ -185,8 +209,7 @@ template<>
 VertexArrayIterator<short> VertexArray::Attribute::GetIterator<short>() const
 {
 	ENSURE(vertexArray);
-	ENSURE(type == GL_SHORT);
-	ENSURE(elems >= 1);
+	ENSURE(format == Renderer::Backend::Format::R16_SINT);
 
 	return vertexArray->MakeIterator<short>(this);
 }
@@ -195,13 +218,12 @@ template<>
 VertexArrayIterator<short[2]> VertexArray::Attribute::GetIterator<short[2]>() const
 {
 	ENSURE(vertexArray);
-	ENSURE(type == GL_SHORT);
-	ENSURE(elems >= 2);
+	ENSURE(format == Renderer::Backend::Format::R16G16_SINT);
 
 	return vertexArray->MakeIterator<short[2]>(this);
 }
 
-static size_t RoundStride(size_t stride)
+static uint32_t RoundStride(uint32_t stride)
 {
 	if (stride <= 0)
 		return 0;
@@ -217,98 +239,70 @@ static size_t RoundStride(size_t stride)
 
 // Re-layout by assigning offsets on a first-come first-serve basis,
 // then round up to a reasonable stride.
-// Backing store is also created here, VBOs are created on upload.
+// Backing store is also created here, backend buffers are created on upload.
 void VertexArray::Layout()
 {
 	Free();
 
 	m_Stride = 0;
 
-	//debug_printf("Layouting VertexArray\n");
-
 	for (ssize_t idx = m_Attributes.size()-1; idx >= 0; --idx)
 	{
 		Attribute* attr = m_Attributes[idx];
-
-		if (!attr->type || !attr->elems)
+		if (attr->format == Renderer::Backend::Format::UNDEFINED)
 			continue;
 
-		size_t attrSize = 0;
-		switch(attr->type)
-		{
-		case GL_UNSIGNED_BYTE:
-			attrSize = sizeof(GLubyte);
-			break;
-		case GL_SHORT:
-			attrSize = sizeof(GLshort);
-			break;
-		case GL_UNSIGNED_SHORT:
-			attrSize = sizeof(GLushort);
-			break;
-		case GL_FLOAT:
-			attrSize = sizeof(GLfloat);
-			break;
-		default:
-			attrSize = 0;
-			debug_warn(L"Bad Attribute::type"); break;
-		}
-
-		attrSize *= attr->elems;
+		const uint32_t attrSize = GetAttributeSize(attr->format);
+		ENSURE(attrSize > 0);
 
 		attr->offset = m_Stride;
 
 		m_Stride += attrSize;
 
-		if (m_Target == GL_ARRAY_BUFFER)
+		if (m_Type == Renderer::Backend::IBuffer::Type::VERTEX)
 			m_Stride = Align<4>(m_Stride);
-
-		//debug_printf("%i: offset: %u\n", idx, attr->offset);
+		if (m_MinimumAttributeAlignment > 0)
+			m_Stride = (m_Stride + m_MinimumAttributeAlignment - 1) & ~(m_MinimumAttributeAlignment - 1);
 	}
 
-	if (m_Target == GL_ARRAY_BUFFER)
+	if (m_Type == Renderer::Backend::IBuffer::Type::VERTEX)
 		m_Stride = RoundStride(m_Stride);
 
-	//debug_printf("Stride: %u\n", m_Stride);
-
 	if (m_Stride)
-		m_BackingStore = (char*)rtl_AllocateAligned(m_Stride * m_NumVertices, 16);
+		m_BackingStore = (char*)rtl_AllocateAligned(m_Stride * m_NumberOfVertices, 16);
 }
 
 void VertexArray::PrepareForRendering()
 {
-	m_VB->m_Owner->PrepareForRendering(m_VB);
+	m_VB->m_Owner->PrepareForRendering(m_VB.Get());
 }
 
 // (Re-)Upload the attributes.
-// Create the VBO if necessary.
+// Create the backend buffer if necessary.
 void VertexArray::Upload()
 {
 	ENSURE(m_BackingStore);
 
 	if (!m_VB)
-		m_VB = g_VBMan.Allocate(m_Stride, m_NumVertices, m_Usage, m_Target, m_BackingStore);
+	{
+		m_VB = g_Renderer.GetVertexBufferManager().AllocateChunk(
+			m_Stride, m_NumberOfVertices, m_Type, m_Usage, m_BackingStore);
+	}
 
 	if (!m_VB)
 	{
-		LOGERROR("Failed to allocate VBO for vertex array");
+		LOGERROR("Failed to allocate backend buffer for vertex array");
 		return;
 	}
 
-	m_VB->m_Owner->UpdateChunkVertices(m_VB, m_BackingStore);
+	m_VB->m_Owner->UpdateChunkVertices(m_VB.Get(), m_BackingStore);
 }
 
-
-// Bind this array, returns the base address for calls to glVertexPointer etc.
-u8* VertexArray::Bind()
+void VertexArray::UploadIfNeeded(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-	if (!m_VB)
-		return NULL;
-
-	u8* base = m_VB->m_Owner->Bind();
-	base += m_VB->m_Index*m_Stride;
-	return base;
+	m_VB->m_Owner->UploadIfNeeded(deviceCommandContext);
 }
-
 
 // Free the backing store to save some memory
 void VertexArray::FreeBackingStore()
@@ -320,13 +314,10 @@ void VertexArray::FreeBackingStore()
 	m_BackingStore = 0;
 }
 
-
-
-VertexIndexArray::VertexIndexArray(GLenum usage) :
-	VertexArray(usage, GL_ELEMENT_ARRAY_BUFFER)
+VertexIndexArray::VertexIndexArray(const uint32_t usage) :
+	VertexArray(Renderer::Backend::IBuffer::Type::INDEX, usage)
 {
-	m_Attr.type = GL_UNSIGNED_SHORT;
-	m_Attr.elems = 1;
+	m_Attr.format = Renderer::Backend::Format::R16_UINT;
 	AddAttribute(&m_Attr);
 }
 

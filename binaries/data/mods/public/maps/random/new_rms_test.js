@@ -1,12 +1,17 @@
 Engine.LoadLibrary("rmgen");
 Engine.LoadLibrary("rmgen-common");
 
-var g_Map = new RandomMap(0, "grass1_spring");
+export function* generateMap()
+{
+	globalThis.g_Map = new RandomMap(0, "grass1_spring");
 
-placePlayerBases({
-	"PlayerPlacement": playerPlacementCircle(fractionToTiles(0.39))
-});
+	yield 50;
 
-placePlayersNomad(g_Map.createTileClass());
+	placePlayerBases({
+		"PlayerPlacement": playerPlacementCircle(fractionToTiles(0.39))
+	});
 
-g_Map.ExportMap();
+	placePlayersNomad(g_Map.createTileClass());
+
+	return g_Map;
+}

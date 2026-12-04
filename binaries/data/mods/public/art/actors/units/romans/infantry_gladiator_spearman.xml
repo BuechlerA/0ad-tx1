@@ -25,7 +25,7 @@
   <group>
     <variant frequency="1" name="rome-gladiator-tunic">
       <textures>
-        <texture file="skeletal/rome_ijv_b.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_basic_01.png" name="baseTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-gladiator-1-african">
@@ -34,13 +34,13 @@
         <prop actor="props/units/heads/head_kush_meroitic.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_gladiator_1_african.png" name="baseTex"/>
+        <texture file="skeletal/rome/gladiator_01_african.png" name="baseTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-gladiator-1-caucasian">
       <mesh>skeletal/new/m_naked.dae</mesh>
       <textures>
-        <texture file="skeletal/rome_gladiator_1_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/gladiator_01_caucasian.png" name="baseTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-gladiator-1-eastern">
@@ -49,7 +49,7 @@
         <prop actor="props/units/heads/new/head_pers_b.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_gladiator_1_eastern.png" name="baseTex"/>
+        <texture file="skeletal/rome/gladiator_01_eastern.png" name="baseTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-gladiator-2-african">
@@ -58,7 +58,7 @@
         <prop attachpoint="leg_R"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_gladiator_2_african.png" name="baseTex"/>
+        <texture file="skeletal/rome/gladiator_02_african.png" name="baseTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-gladiator-2-caucasian">
@@ -66,7 +66,7 @@
         <prop attachpoint="leg_R"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_gladiator_2_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/gladiator_02_caucasian.png" name="baseTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-gladiator-2-eastern">
@@ -75,17 +75,33 @@
         <prop attachpoint="leg_R"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_gladiator_2_eastern.png" name="baseTex"/>
+        <texture file="skeletal/rome/gladiator_02_eastern.png" name="baseTex"/>
       </textures>
     </variant>
   </group>
   <group>
     <variant file="biped/base_spearman_shield_relax_fast.xml" frequency="1" name="Spearman-Shield-Fast"/>
+    <variant file="biped/formations/anti_cavalry_front.xml"/>
+    <variant file="biped/formations/anti_cavalry_back.xml"/>
+    <variant file="biped/formations/testudo_top.xml"/>
+    <variant file="biped/formations/testudo_front.xml"/>
+    <variant file="biped/formations/testudo_front_left.xml"/>
+    <variant file="biped/formations/testudo_front_right.xml"/>
+    <variant file="biped/formations/testudo_left.xml"/>
+    <variant file="biped/formations/testudo_right.xml"/>
     <variant file="biped/carry_food.xml"/>
     <variant file="biped/carry_meat.xml"/>
     <variant file="biped/carry_wood.xml"/>
     <variant file="biped/carry_stone.xml"/>
     <variant file="biped/carry_metal.xml"/>
+    <variant file="biped/approach_tree.xml"/>
+    <variant file="biped/approach_grain.xml"/>
+    <variant file="biped/approach_fruit.xml"/>
+    <variant file="biped/approach_meat.xml"/>
+    <variant file="biped/approach_rock.xml"/>
+    <variant file="biped/approach_ore.xml"/>
+    <variant file="biped/approach_ruins.xml"/>
+    <variant file="biped/approach_praise.xml"/>
   </group>
   <group>
     <variant frequency="1" name="Idle"/>
@@ -103,5 +119,13 @@
     <variant file="biped/build_farm.xml"/>
     <variant file="biped/death_infantry.xml"/>
   </group>
-  <material>player_trans.xml</material>
+  <group>
+    <variant>
+      <textures>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
+    </variant>
+  </group>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

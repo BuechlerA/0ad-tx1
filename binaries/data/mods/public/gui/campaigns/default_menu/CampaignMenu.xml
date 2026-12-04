@@ -3,8 +3,8 @@
 <objects>
 	<script file="gui/maps/MapCache.js"/>
 	<script directory="gui/common/"/>
-	<script directory="gui/gamesettings/"/>
-	<script directory="gui/gamesettings/attributes/"/>
+	<script directory="gamesettings/"/>
+	<script directory="gamesettings/attributes/"/>
 	<script directory="gui/campaigns/default_menu/"/>
 
 	<object type="image" style="ModernWindow" size="0 0 100% 100%" name="campaignMenuWindow">
@@ -14,7 +14,7 @@
 			<translatableAttribute id="caption">Campaign Name</translatableAttribute>
 		</object>
 
-		<object name="leftPanel" size="30 50 100%-447 100%-60">
+		<object name="leftPanel" size="30 50 100%-447 100%-68">
 			<!-- List of available levels -->
 			<object name="levelSelection"
 				size="0 0 100% 100%"
@@ -23,20 +23,20 @@
 				font="sans-stroke-16"
 				>
 			<!-- Columns -->
-			<column id="name" color="172 172 212" width="80%">
+			<column id="name" textcolor="172 172 212" width="80%">
 				<translatableAttribute id="heading" context="campaignLevelList">Scenario Name</translatableAttribute>
 			</column>
 
-			<column id="status" color="192 192 192" width="20%">
+			<column id="status" textcolor="192 192 192" width="20%">
 				<translatableAttribute id="heading" context="campaignLevelList">Status</translatableAttribute>
 			</column>
 			</object>
 		</object>
 
-		<object name="rightPanel" size="100%-432 50 100%-30 100%-60">
+		<object name="rightPanel" size="100%-432 50 100%-30 100%-68">
 			<!-- Scenario Image -->
 			<object type="image" sprite="ModernDarkBoxGold" name="levelPreviewBox" size="0 0 100% 302">
-				<object type="image" sprite="" size="1 1 100%-1 301" name="mapPreview"/>
+				<object type="image" size="1 1 100%-1 301" name="mapPreview"/>
 			</object>
 
 			<!-- Name and description -->
@@ -51,14 +51,14 @@
 
 		</object>
 
-		<object name="bottomPanel" size="30 100%-55 100%-5 100%-25" >
+		<object name="bottomPanel" size="30 100%-57 100%-5 100%-25" >
 
 			<!-- Exit & Back to Main Menu -->
 			<object name="backToMain" type="button" style="StoneButton" size="0 0 17% 100%">
 				<translatableAttribute id="caption">Back to Main Menu</translatableAttribute>
 			</object>
 
-			<object name="savedGamesButton" type="button" style="StoneButtonFancy" size="63%-25 0 80%-25 100%">
+			<object name="savedGamesButton" type="button" style="StoneButtonFancy" size="64%-25 0 81%-25 100%">
 				<translatableAttribute id="caption">Saved Games</translatableAttribute>
 			</object>
 

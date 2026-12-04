@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -25,20 +25,31 @@
 #include "Profiler2.h"
 
 #include "lib/allocators/shared_ptr.h"
+#include "lib/code_generation.h"
 #include "lib/os_path.h"
+#include "lib/path.h"
 #include "ps/CLogger.h"
-#include "ps/ConfigDB.h"
 #include "ps/CStr.h"
+#include "ps/ConfigDB.h"
+#include "ps/Future.h"
 #include "ps/Profiler2GPU.h"
 #include "ps/Pyrogenesis.h"
+#include "ps/TaskManager.h"
 #include "third_party/mongoose/mongoose.h"
 
+#include <algorithm>
+#include <cstdio>
+#include <fmt/format.h>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <map>
 #include <set>
+#include <sstream>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
+#include <variant>
 
 CProfiler2 g_Profiler2;
 
@@ -46,7 +57,6 @@ const size_t CProfiler2::MAX_ATTRIBUTE_LENGTH = 256;
 
 // TODO: what's a good size?
 const size_t CProfiler2::BUFFER_SIZE = 4 * 1024 * 1024;
-const size_t CProfiler2::HOLD_BUFFER_SIZE = 128 * 1024;
 
 // A human-recognisable pattern (for debugging) followed by random bytes (for uniqueness)
 const u8 CProfiler2::RESYNC_MAGIC[8] = {0x11, 0x22, 0x33, 0x44, 0xf4, 0x93, 0xbe, 0x15};
@@ -98,12 +108,11 @@ static void* MgCallback(mg_event event, struct mg_connection *conn, const struct
 		std::string uri = request_info->uri;
 
 		if (uri == "/download")
-		{
-			profiler->SaveToFile();
-		}
+			Future{g_TaskManager, std::bind_front(&CProfiler2::SaveToFile, profiler)}.Get();
 		else if (uri == "/overview")
 		{
-			profiler->ConstructJSONOverview(stream);
+			Future{g_TaskManager,
+				std::bind_front(&CProfiler2::ConstructJSONOverview, profiler, std::ref(stream))}.Get();
 		}
 		else if (uri == "/query")
 		{
@@ -123,7 +132,10 @@ static void* MgCallback(mg_event event, struct mg_connection *conn, const struct
 			}
 			std::string thread(buf);
 
-			const char* err = profiler->ConstructJSONResponse(stream, thread);
+			const char* err = Future{g_TaskManager,
+				std::bind_front(&CProfiler2::ConstructJSONResponse, profiler, std::ref(stream),
+					std::ref(thread))}.Get();
+
 			if (err)
 			{
 				mg_printf(conn, "%s (%s)", header400, err);
@@ -182,15 +194,10 @@ void CProfiler2::EnableHTTP()
 	if (m_MgContext)
 		return;
 
-	CStr listeningPort = "8000";
-	CStr listeningServer = "127.0.0.1";
-	CStr numThreads = "6";
-	if (CConfigDB::IsInitialised())
-	{
-		CFG_GET_VAL("profiler2.server.port", listeningPort);
-		CFG_GET_VAL("profiler2.server", listeningServer);
-		CFG_GET_VAL("profiler2.server.threads", numThreads);
-	}
+	using namespace std::literals;
+	const std::string listeningPort{CConfigDB::GetIfInitialised("profiler2.server.port", "8000"s)};
+	const std::string listeningServer{CConfigDB::GetIfInitialised("profiler2.server", "127.0.0.1"s)};
+	const std::string numThreads{CConfigDB::GetIfInitialised("profiler2.server.threads", "6"s)};
 
 	std::string listening_ports = fmt::format("{0}:{1}", listeningServer, listeningPort);
 	const char* options[] = {
@@ -261,28 +268,28 @@ void CProfiler2::Shutdown()
 	m_Initialised = false;
 }
 
-void CProfiler2::RecordGPUFrameStart()
+void CProfiler2::RecordGPUFrameStart(Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
 	if (m_GPU)
-		m_GPU->FrameStart();
+		m_GPU->FrameStart(deviceCommandContext);
 }
 
-void CProfiler2::RecordGPUFrameEnd()
+void CProfiler2::RecordGPUFrameEnd(Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
 	if (m_GPU)
-		m_GPU->FrameEnd();
+		m_GPU->FrameEnd(deviceCommandContext);
 }
 
-void CProfiler2::RecordGPURegionEnter(const char* id)
+void CProfiler2::RecordGPURegionEnter(Renderer::Backend::IDeviceCommandContext* deviceCommandContext, const char* id)
 {
 	if (m_GPU)
-		m_GPU->RegionEnter(id);
+		m_GPU->RegionEnter(deviceCommandContext, id);
 }
 
-void CProfiler2::RecordGPURegionLeave(const char* id)
+void CProfiler2::RecordGPURegionLeave(Renderer::Backend::IDeviceCommandContext* deviceCommandContext, const char* id)
 {
 	if (m_GPU)
-		m_GPU->RegionLeave(id);
+		m_GPU->RegionLeave(deviceCommandContext, id);
 }
 
 void CProfiler2::RegisterCurrentThread(const std::string& name)
@@ -312,7 +319,7 @@ void CProfiler2::RemoveThreadStorage(ThreadStorage* storage)
 }
 
 CProfiler2::ThreadStorage::ThreadStorage(CProfiler2& profiler, const std::string& name) :
-m_Profiler(profiler), m_Name(name), m_BufferPos0(0), m_BufferPos1(0), m_LastTime(timer_Time()), m_HeldDepth(0)
+m_Profiler(profiler), m_Name(name), m_BufferPos0(0), m_BufferPos1(0), m_LastTime(timer_Time())
 {
 	m_Buffer = new u8[BUFFER_SIZE];
 	memset(m_Buffer, ITEM_NOP, BUFFER_SIZE);
@@ -325,11 +332,6 @@ CProfiler2::ThreadStorage::~ThreadStorage()
 
 void CProfiler2::ThreadStorage::Write(EItem type, const void* item, u32 itemSize)
 {
-	if (m_HeldDepth > 0)
-	{
-		WriteHold(type, item, itemSize);
-		return;
-	}
 	// See m_BufferPos0 etc for comments on synchronisation
 
 	u32 size = 1 + itemSize;
@@ -357,19 +359,6 @@ void CProfiler2::ThreadStorage::Write(EItem type, const void* item, u32 itemSize
 
 	COMPILER_FENCE; // must write m_BufferPos1 after m_Buffer
 	m_BufferPos1 = start + size;
-}
-
-void CProfiler2::ThreadStorage::WriteHold(EItem type, const void* item, u32 itemSize)
-{
-	u32 size = 1 + itemSize;
-
-	if (m_HoldBuffers[m_HeldDepth - 1].pos + size > CProfiler2::HOLD_BUFFER_SIZE)
-		return;	// we held on too much data, ignore the rest
-
-	m_HoldBuffers[m_HeldDepth - 1].buffer[m_HoldBuffers[m_HeldDepth - 1].pos] = (u8)type;
-	memcpy(&m_HoldBuffers[m_HeldDepth - 1].buffer[m_HoldBuffers[m_HeldDepth - 1].pos + 1], item, itemSize);
-
-	m_HoldBuffers[m_HeldDepth - 1].pos += size;
 }
 
 std::string CProfiler2::ThreadStorage::GetBuffer()
@@ -415,23 +404,6 @@ void CProfiler2::ThreadStorage::RecordAttribute(const char* fmt, va_list argp)
 	Write(ITEM_ATTRIBUTE, buffer, 4 + len);
 }
 
-size_t CProfiler2::ThreadStorage::HoldLevel()
-{
-	return m_HeldDepth;
-}
-
-u8 CProfiler2::ThreadStorage::HoldType()
-{
-	return m_HoldBuffers[m_HeldDepth - 1].type;
-}
-
-void CProfiler2::ThreadStorage::PutOnHold(u8 newType)
-{
-	m_HeldDepth++;
-	m_HoldBuffers[m_HeldDepth - 1].clear();
-	m_HoldBuffers[m_HeldDepth - 1].setType(newType);
-}
-
 // this flattens the stack, use it sensibly
 void rewriteBuffer(u8* buffer, u32& bufferSize)
 {
@@ -473,8 +445,7 @@ void rewriteBuffer(u8* buffer, u32& bufferSize)
 		last_names.push_back(item.id);
 		initialTime = (double)item.dt;
 	}
-	int enter = 1;
-	int leaves = 0;
+
 	// Read subsequent events. Flatten hierarchy because it would get too complicated otherwise.
 	// To make sure time doesn't bloat, subtract time from nested events
 	while (readPos < size)
@@ -505,7 +476,6 @@ void rewriteBuffer(u8* buffer, u32& bufferSize)
 		}
 		case CProfiler2::ITEM_ENTER:
 		{
-			enter++;
 			CProfiler2::SItem_dt_id item;
 			memcpy(&item, buffer + readPos, sizeof(item));
 			readPos += sizeof(item);
@@ -520,7 +490,6 @@ void rewriteBuffer(u8* buffer, u32& bufferSize)
 			memcpy(&item_time, buffer + readPos, sizeof(float));
 			readPos += sizeof(float);
 
-			leaves++;
 			if (last_names.empty())
 			{
 				// we somehow lost the first entry in the process
@@ -619,7 +588,7 @@ void rewriteBuffer(u8* buffer, u32& bufferSize)
 			if (time_attrib != time_per_attribute.end())
 				basic += " " + CStr::FromInt(1000000*time_attrib->second) + "us";
 
-			u32 length = basic.size();
+			u32 length = static_cast<u32>(basic.size());
 			memcpy(buffer + writePos, &length, sizeof(length));
 			writePos += sizeof(length);
 			memcpy(buffer + writePos, basic.c_str(), length);
@@ -676,59 +645,9 @@ void rewriteBuffer(u8* buffer, u32& bufferSize)
 	bufferSize = writePos;
 }
 
-void CProfiler2::ThreadStorage::HoldToBuffer(bool condensed)
-{
-	ENSURE(m_HeldDepth);
-	if (condensed)
-	{
-		// rewrite the buffer to show aggregated data
-		rewriteBuffer(m_HoldBuffers[m_HeldDepth - 1].buffer, m_HoldBuffers[m_HeldDepth - 1].pos);
-	}
-
-	if (m_HeldDepth > 1)
-	{
-		// copy onto buffer below
-		HoldBuffer& copied = m_HoldBuffers[m_HeldDepth - 1];
-		HoldBuffer& target = m_HoldBuffers[m_HeldDepth - 2];
-		if (target.pos + copied.pos > HOLD_BUFFER_SIZE)
-			return;	// too much data, too bad
-
-		memcpy(&target.buffer[target.pos], copied.buffer, copied.pos);
-
-		target.pos += copied.pos;
-	}
-	else
-	{
-		u32 size = m_HoldBuffers[m_HeldDepth - 1].pos;
-		u32 start = m_BufferPos0;
-		if (start + size > BUFFER_SIZE)
-		{
-			m_BufferPos0 = size;
-			COMPILER_FENCE;
-			memset(m_Buffer + start, 0, BUFFER_SIZE - start);
-			start = 0;
-		}
-		else
-		{
-			m_BufferPos0 = start + size;
-			COMPILER_FENCE; // must write m_BufferPos0 before m_Buffer
-		}
-		memcpy(&m_Buffer[start], m_HoldBuffers[m_HeldDepth - 1].buffer, size);
-		COMPILER_FENCE; // must write m_BufferPos1 after m_Buffer
-		m_BufferPos1 = start + size;
-	}
-	m_HeldDepth--;
-}
-void CProfiler2::ThreadStorage::ThrowawayHoldBuffer()
-{
-	if (!m_HeldDepth)
-		return;
-	m_HeldDepth--;
-}
-
 void CProfiler2::ConstructJSONOverview(std::ostream& stream)
 {
-	TIMER(L"profile2 overview");
+	PROFILE2("CProfiler2::ConstructJSONOverview");
 
 	std::lock_guard<std::mutex> lock(m_Mutex);
 
@@ -751,7 +670,7 @@ void CProfiler2::ConstructJSONOverview(std::ostream& stream)
 template<typename V>
 void RunBufferVisitor(const std::string& buffer, V& visitor)
 {
-	TIMER(L"profile2 visitor");
+	PROFILE2("Profiler2 RunBufferVisitor");
 
 	// The buffer doesn't necessarily start at the beginning of an item
 	// (we just grabbed it from some arbitrary point in the middle),
@@ -869,7 +788,7 @@ public:
 	{
 	}
 
-	void OnSync(double UNUSED(time))
+	void OnSync(double /*time*/)
 	{
 		// Split the array of items into an array of array (arbitrarily splitting
 		// around the sync points) to avoid array-too-large errors in JSON decoders
@@ -903,12 +822,12 @@ public:
 
 const char* CProfiler2::ConstructJSONResponse(std::ostream& stream, const std::string& thread)
 {
-	TIMER(L"profile2 query");
+	PROFILE2("CProfiler2::ConstructJSONResponse");
 
 	std::string buffer;
 
 	{
-		TIMER(L"profile2 get buffer");
+		PROFILE2("Profiler2 get buffer");
 
 		std::lock_guard<std::mutex> lock(m_Mutex); // lock against changes to m_Threads or deletions of ThreadStorage
 
@@ -939,7 +858,7 @@ void CProfiler2::SaveToFile()
 	OsPath path = psLogDir()/"profile2.jsonp";
 	debug_printf("Writing profile data to %s \n", path.string8().c_str());
 	LOGMESSAGERENDER("Writing profile data to %s \n", path.string8().c_str());
-	std::ofstream stream(OsString(path).c_str(), std::ofstream::out | std::ofstream::trunc);
+	std::ofstream stream(OsString(path), std::ofstream::out | std::ofstream::trunc);
 	ENSURE(stream.good());
 
 	stream << "profileDataCB({\"threads\": [\n";
@@ -955,46 +874,4 @@ void CProfiler2::SaveToFile()
 		first_time = false;
 	}
 	stream << "\n]});\n";
-}
-
-CProfile2SpikeRegion::CProfile2SpikeRegion(const char* name, double spikeLimit) :
-	m_Name(name), m_Limit(spikeLimit), m_PushedHold(true)
-{
-	if (g_Profiler2.HoldLevel() < 8 &&  g_Profiler2.HoldType() != CProfiler2::ThreadStorage::BUFFER_AGGREGATE)
-		g_Profiler2.HoldMessages(CProfiler2::ThreadStorage::BUFFER_SPIKE);
-	else
-		m_PushedHold = false;
-	COMPILER_FENCE;
-	g_Profiler2.RecordRegionEnter(m_Name);
-	m_StartTime = g_Profiler2.GetTime();
-}
-CProfile2SpikeRegion::~CProfile2SpikeRegion()
-{
-	double time = g_Profiler2.GetTime();
-	g_Profiler2.RecordRegionLeave();
-	bool shouldWrite = time - m_StartTime > m_Limit;
-
-	if (m_PushedHold)
-		g_Profiler2.StopHoldingMessages(shouldWrite);
-}
-
-CProfile2AggregatedRegion::CProfile2AggregatedRegion(const char* name, double spikeLimit) :
-	m_Name(name), m_Limit(spikeLimit), m_PushedHold(true)
-{
-	if (g_Profiler2.HoldLevel() < 8 && g_Profiler2.HoldType() != CProfiler2::ThreadStorage::BUFFER_AGGREGATE)
-		g_Profiler2.HoldMessages(CProfiler2::ThreadStorage::BUFFER_AGGREGATE);
-	else
-		m_PushedHold = false;
-	COMPILER_FENCE;
-	g_Profiler2.RecordRegionEnter(m_Name);
-	m_StartTime = g_Profiler2.GetTime();
-}
-CProfile2AggregatedRegion::~CProfile2AggregatedRegion()
-{
-	double time = g_Profiler2.GetTime();
-	g_Profiler2.RecordRegionLeave();
-	bool shouldWrite = time - m_StartTime > m_Limit;
-
-	if (m_PushedHold)
-		g_Profiler2.StopHoldingMessages(shouldWrite, true);
 }

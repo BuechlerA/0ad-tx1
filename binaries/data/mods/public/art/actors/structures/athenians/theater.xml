@@ -10,7 +10,7 @@
         <prop actor="props/structures/athenians/theater_decor.xml" attachpoint="root"/>
         <prop actor="props/structures/athenians/theater_tile.xml" attachpoint="root"/>
         <prop actor="props/structures/athenians/theater_nature.xml" attachpoint="root"/>
-        <prop actor="props/structures/decals/dirt_6x6.xml" attachpoint="root"/>
+        <prop actor="props/structures/decals/dirt_theater.xml" attachpoint="root"/>
       </props>
       <textures>
         <texture file="structural/hele_struct.dds" name="baseTex"/>
@@ -18,6 +18,14 @@
         <texture file="structural/hele_struct_spec.png" name="specTex"/>
         <texture file="structural/ao/athen_theater.png" name="aoTex"/>
       </textures>
+    </variant>
+  </group>
+  <group>
+    <variant name="ungarrisoned" frequency="1"/>
+    <variant name="garrisoned">
+      <props>
+        <prop actor="props/special/common/garrison_flag_hele.xml" attachpoint="garrisoned" selectable="false"/>
+      </props>
     </variant>
   </group>
   <material>player_trans_ao_parallax_spec.xml</material>

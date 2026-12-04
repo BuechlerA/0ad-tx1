@@ -6,7 +6,7 @@
 	- Scrollbar -
 	==========================================
 	-->
-	<sprite name = "ModernScrollBack">
+	<sprite name = "ModernScrollbarVerticalBackground">
 		<image backcolor="43 42 40"
 			size="0 0 100% 100%"
 		/>
@@ -14,12 +14,34 @@
 		<image backcolor="0 0 0" size="0 100%-1 100% 100%"/>
 		<image backcolor="0 0 0" size="0 0 1 100%"/>
 		<image backcolor="0 0 0" size="100%-1 0 100% 100%"/>
-		<image texture = "global/modern/scrollback.png"
+		<image texture = "global/modern/scroll-background-vertical.png"
 			real_texture_placement = "0 0 15 128"
 			size = "0 0 100% 100%"
 		/>
 	</sprite>
-	<sprite name = "ModernScrollBar">
+
+	<sprite name = "ModernScrollbarHorizontalBackground">
+		<image backcolor="43 42 40"
+			size="0 0 100% 100%"
+		/>
+		<image backcolor="0 0 0" size="0 0 100% 1"/>
+		<image backcolor="0 0 0" size="0 100%-1 100% 100%"/>
+		<image backcolor="0 0 0" size="0 0 1 100%"/>
+		<image backcolor="0 0 0" size="100%-1 0 100% 100%"/>
+		<image texture = "global/modern/scroll-background-horizontal.png"
+			real_texture_placement = "0 0 128 15"
+			size = "0 0 100% 100%"
+		/>
+	</sprite>
+
+	<sprite name = "ModernScrollbarVerticalSlider">
+		<image texture = "global/modern/scrollbar.png"
+			real_texture_placement = "0 0 15 15"
+			size = "0 0 100% 100%"
+		/>
+	</sprite>
+
+	<sprite name = "ModernScrollbarHorizontalSlider">
 		<image texture = "global/modern/scrollbar.png"
 			real_texture_placement = "0 0 15 15"
 			size = "0 0 100% 100%"
@@ -127,7 +149,7 @@
 		<image texture = "global/modern/dialog-deco-bottom.png"
 			real_texture_placement = "0 0 64 32"
 			texture_size = "0 0 64 32"
-			size = "100%-31 100%-22 100%+33 100%+10"
+			size = "100%-33 100%-22 100%+31 100%+10"
 		/>
 
 		<!-- title frame -->
@@ -549,12 +571,6 @@
 	- Basic. -
 	==========================================
 	-->
-	<sprite name="logo">
-		<image texture="pregame/shell/logo/0ad_logo.png"
-			real_texture_placement="0 0 256 128"
-			size="0 -5% 100% 105%"
-		/>
-	</sprite>
 	<sprite name="BlackBorderOnGray">
 		<image backcolor="darkgray"
 			size="0 0 100% 100%"
@@ -684,7 +700,21 @@
 			size="50%-10 50%-10 50%+11 50%+11"
 		/>
 	</sprite>
+	<sprite name="ModernSliderButtonDisabled">
+		<effect grayscale=""/>
+		<image texture="global/modern/tick-on.png"
+			real_texture_placement="0 0 27 27"
+			size="50%-10 50%-10 50%+11 50%+11"
+		/>
+	</sprite>
 	<sprite name="ModernSliderLine">
+		<image texture="global/modern/gold-separator.png"
+			real_texture_placement="0 0 806 1"
+			size="0 50%-1 100% 50%+1"
+		/>
+	</sprite>
+	<sprite name="ModernSliderLineDisabled">
+		<effect grayscale=""/>
 		<image texture="global/modern/gold-separator.png"
 			real_texture_placement="0 0 806 1"
 			size="0 50%-1 100% 50%+1"

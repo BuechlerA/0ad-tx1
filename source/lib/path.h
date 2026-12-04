@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -37,11 +37,19 @@
 #ifndef INCLUDED_PATH
 #define INCLUDED_PATH
 
+#include "lib/debug.h"
+#include "lib/status.h"
+#include "lib/sysdep/os.h"
 #include "lib/utf8.h"
 
 #include <algorithm>
 #include <cstring>
-#include <functional>
+#include <cwchar>
+#include <filesystem>
+#include <istream>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace ERR
 {
@@ -57,7 +65,7 @@ namespace ERR
  * @param s1, s2 comparand strings
  * @return bool
  **/
-LIB_API bool path_is_subpath(const wchar_t* s1, const wchar_t* s2);
+bool path_is_subpath(const wchar_t* s1, const wchar_t* s2);
 
 /**
  * Get the path component of a path.
@@ -66,7 +74,7 @@ LIB_API bool path_is_subpath(const wchar_t* s1, const wchar_t* s2);
  * @param path Input path.
  * @return pointer to path component within \<path\>.
  **/
-LIB_API const wchar_t* path_name_only(const wchar_t* path);
+const wchar_t* path_name_only(const wchar_t* path);
 
 
 // NB: there is a need for 'generic' paths (e.g. for Trace entry / archive pathnames).
@@ -84,6 +92,12 @@ public:
 
 	Path(const Path& p)
 		: path(p.path)
+	{
+		DetectSeparator();
+	}
+
+	Path(Path&& p)
+		: path(std::move(p.path))
 	{
 		DetectSeparator();
 	}
@@ -108,7 +122,13 @@ public:
 		DetectSeparator();
 	}
 
-	Path(const std::wstring& s)
+	Path(std::wstring s)
+		: path(std::move(s))
+	{
+		DetectSeparator();
+	}
+
+	Path(const std::wstring_view& s)
 		: path(s)
 	{
 		DetectSeparator();
@@ -121,9 +141,24 @@ public:
 		return *this;
 	}
 
+	Path& operator=(Path&& rhs)
+	{
+		path = std::move(rhs.path);
+		DetectSeparator();
+		return *this;
+	}
+
 	bool empty() const
 	{
 		return path.empty();
+	}
+
+	/**
+	 * @returns a STL version of the path.
+	 */
+	std::filesystem::path fileSystemPath() const
+	{
+		return std::filesystem::path(path);
 	}
 
 	const String& string() const
@@ -202,14 +237,13 @@ public:
 		return filename.string().substr(0, idxDot);
 	}
 
-	// (Path return type allows callers to use our operator==)
-	Path Extension() const
+	std::wstring_view Extension() const
 	{
-		const Path filename = Filename();
-		const size_t idxDot = filename.string().find_last_of('.');
+		const std::wstring_view filename{path};
+		const size_t idxDot = filename.find_last_of('.');
 		if(idxDot == String::npos)
-			return Path();
-		return filename.string().substr(idxDot);
+			return {};
+		return filename.substr(idxDot);
 	}
 
 	Path ChangeExtension(Path extension) const
@@ -217,7 +251,7 @@ public:
 		return Parent() / Path(Basename().string() + extension.string());
 	}
 
-	Path operator/(Path rhs) const
+	Path operator/(const Path& rhs) const
 	{
 		Path ret = *this;
 		if(ret.path.empty())	// (empty paths assume '/')

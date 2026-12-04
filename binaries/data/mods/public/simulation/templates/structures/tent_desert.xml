@@ -6,7 +6,7 @@
   <Capturable>
     <CapturePoints>25</CapturePoints>
     <RegenRate>0</RegenRate>
-    <GarrisonRegenRate>5</GarrisonRegenRate>
+    <GarrisonRegenRate>1</GarrisonRegenRate>
   </Capturable>
   <Cost>
     <BuildTime>20</BuildTime>
@@ -31,7 +31,7 @@
     <SpawnEntityOnDeath>decay|rubble/rubble_stone_3x3</SpawnEntityOnDeath>
   </Health>
   <Identity>
-    <Civ>rome</Civ>
+    <Civ>ptol</Civ>
     <SpecificName>Desert Army Tent</SpecificName>
     <GenericName>Tent</GenericName>
     <Icon>structures/mercenary_camp.png</Icon>

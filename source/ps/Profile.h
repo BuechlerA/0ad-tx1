@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,19 +22,17 @@
 #ifndef INCLUDED_PROFILE
 #define INCLUDED_PROFILE
 
-#include <vector>
-
 #include "lib/adts/ring_buf.h"
-#include "lib/posix/posix_pthread.h"
+#include "lib/code_annotation.h"
 #include "ps/Profiler2.h"
 #include "ps/Singleton.h"
 
+#include <vector>
+
+class CProfileNodeTable;
 
 #define PROFILE_AMORTIZE_FRAMES 30
 #define PROFILE_AMORTIZE_TURNS 5
-
-class CProfileManager;
-class CProfileNodeTable;
 
 // To profile scripts usefully, we use a call hook that's called on every enter/exit,
 // and need to find the function name. But most functions are anonymous so we make do
@@ -62,8 +60,6 @@ public:
 	double GetFrameTime() const;
 	double GetTurnCalls() const;
 	double GetTurnTime() const;
-	double GetFrameMallocs() const;
-	double GetTurnMallocs() const;
 
 	const CProfileNode* GetChild( const char* name ) const;
 	const CProfileNode* GetScriptChild( const char* name ) const;
@@ -103,13 +99,7 @@ private:
 	RingBuf<double, PROFILE_AMORTIZE_FRAMES> time_per_frame;
 	RingBuf<double, PROFILE_AMORTIZE_TURNS> time_per_turn;
 
-	long mallocs_frame_current;
-	long mallocs_turn_current;
-	RingBuf<long, PROFILE_AMORTIZE_FRAMES> mallocs_per_frame;
-	RingBuf<long, PROFILE_AMORTIZE_TURNS> mallocs_per_turn;
-
 	double start;
-	long start_mallocs;
 	int recursion;
 
 	CProfileNode* parent;
@@ -173,6 +163,6 @@ public:
 #define PROFILE3(name) PROFILE(name); PROFILE2(name)
 
 // Also do GPU
-#define PROFILE3_GPU(name) PROFILE(name); PROFILE2(name); PROFILE2_GPU(name)
+#define PROFILE3_GPU(deviceCommandContext, name) PROFILE(name); PROFILE2(name); PROFILE2_GPU(deviceCommandContext, name)
 
 #endif // INCLUDED_PROFILE

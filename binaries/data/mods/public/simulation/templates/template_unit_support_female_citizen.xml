@@ -16,6 +16,7 @@
         <Hack>1000</Hack>
       </Damage>
       <MaxRange>2</MaxRange>
+      <PrepareTime>900</PrepareTime>
       <RepeatTime>1000</RepeatTime>
       <RestrictedClasses datatype="tokens">!Domestic</RestrictedClasses>
     </Slaughter>
@@ -35,7 +36,6 @@
     <SelectionGroupName>template_unit_support_female_citizen</SelectionGroupName>
     <Classes datatype="tokens">FemaleCitizen</Classes>
     <VisibleClasses datatype="tokens">Citizen Worker</VisibleClasses>
-    <Formations disable=""/>
   </Identity>
   <Loot>
     <xp>3</xp>
@@ -76,6 +76,7 @@
       <gather_ruins>resource/mining/mining.xml</gather_ruins>
       <invalid_building_placement>interface/alarm/alarm_invalid_building_placement.xml</invalid_building_placement>
       <order_attack>voice/{lang}/civ/civ_{phenotype}_attack.xml</order_attack>
+      <order_attack_move>voice/{lang}/civ/civ_{phenotype}_attack.xml</order_attack_move>
       <order_build>voice/{lang}/civ/civ_{phenotype}_build.xml</order_build>
       <order_repair>voice/{lang}/civ/civ_{phenotype}_repair.xml</order_repair>
       <trained>interface/alarm/alarm_create_female.xml</trained>
@@ -83,6 +84,7 @@
   </Sound>
   <UnitAI>
     <CanPatrol>false</CanPatrol>
+    <Formations disable=""/>
   </UnitAI>
   <Vision>
     <Range>32</Range>

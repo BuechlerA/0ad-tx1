@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,15 +18,20 @@
 #ifndef INCLUDED_REPLAY
 #define INCLUDED_REPLAY
 
+#include "lib/code_annotation.h"
 #include "lib/os_path.h"
-#include "ps/CStr.h"
-#include "scriptinterface/ScriptTypes.h"
+#include "lib/types.h"
 
+#include <iosfwd>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <string>
 #include <vector>
 
-struct SimulationCommand;
 class CSimulation2;
 class ScriptInterface;
+struct SimulationCommand;
 
 /**
  * Replay log recorder interface.
@@ -70,10 +75,10 @@ public:
 class CDummyReplayLogger : public IReplayLogger
 {
 public:
-	virtual void StartGame(JS::MutableHandleValue UNUSED(attribs)) { }
-	virtual void Turn(u32 UNUSED(n), u32 UNUSED(turnLength), std::vector<SimulationCommand>& UNUSED(commands)) { }
-	virtual void Hash(const std::string& UNUSED(hash), bool UNUSED(quick)) { }
-	virtual void SaveMetadata(const CSimulation2& UNUSED(simulation)) { };
+	virtual void StartGame(JS::MutableHandleValue /*attribs*/) { }
+	virtual void Turn(u32 /*n*/, u32 /*turnLength*/, std::vector<SimulationCommand>&) { }
+	virtual void Hash(const std::string& /*hash*/, bool /*quick*/) { }
+	virtual void SaveMetadata(const CSimulation2&) { };
 	virtual OsPath GetDirectory() const { return OsPath(); }
 };
 

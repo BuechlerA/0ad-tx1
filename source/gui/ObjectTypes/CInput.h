@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,14 +18,25 @@
 #ifndef INCLUDED_CINPUT
 #define INCLUDED_CINPUT
 
+#include "gui/CGUISetting.h"
 #include "gui/CGUISprite.h"
+#include "gui/CGUIText.h"
 #include "gui/ObjectBases/IGUIObject.h"
 #include "gui/ObjectBases/IGUIScrollBarOwner.h"
+#include "gui/SettingTypes/CGUIColor.h"
 #include "gui/SettingTypes/CGUIString.h"
-#include "lib/external_libraries/libsdl.h"
+#include "lib/input.h"
+#include "lib/types.h"
+#include "maths/Rect.h"
+#include "ps/CStr.h"
 
+#include <SDL_keycode.h>
 #include <list>
 #include <vector>
+
+class CCanvas2D;
+class CGUI;
+struct SDL_Event_;
 
 /**
  * Text field where you can input and edit the text.
@@ -43,7 +54,6 @@ protected: // forwards
 
 public:
 	CInput(CGUI& pGUI);
-	virtual ~CInput();
 
 	/**
 	 * @see IGUIObject#ResetStates()
@@ -96,6 +106,8 @@ protected:
 	 * Draws the Text
 	 */
 	virtual void Draw(CCanvas2D& canvas);
+
+	void DrawContent(CCanvas2D& canvas);
 
 	/**
 	 * Calculate m_CharacterPosition

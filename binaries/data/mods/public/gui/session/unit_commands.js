@@ -24,18 +24,19 @@ var g_unitPanelButtons = {
  */
 function setPanelObjectPosition(object, index, rowLength, vMargin = 1, hMargin = 1)
 {
-	var size = object.size;
-	// horizontal position
-	var oWidth = size.right - size.left;
-	var hIndex = index % rowLength;
-	size.left = hIndex * (oWidth + vMargin);
-	size.right = size.left + oWidth;
-	// vertical position
-	var oHeight = size.bottom - size.top;
-	var vIndex = Math.floor(index / rowLength);
-	size.top = vIndex * (oHeight + hMargin);
-	size.bottom = size.top + oHeight;
-	object.size = size;
+	const oWidth = object.size.right - object.size.left;
+	const oHeight = object.size.bottom - object.size.top;
+	const left = (index % rowLength) * (oWidth + vMargin);
+	const top = (Math.floor(index / rowLength)) * (oHeight + hMargin);
+
+	Object.assign(object.size, {
+		// horizontal position
+		"left": left,
+		"right": left + oWidth,
+		// vertical position
+		"top": top,
+		"bottom": top + oHeight
+	});
 }
 
 /**
@@ -54,20 +55,20 @@ function setupUnitPanel(guiName, unitEntStates, playerState)
 		return;
 	}
 
-	let items = g_SelectionPanels[guiName].getItems(unitEntStates);
+	const items = g_SelectionPanels[guiName].getItems(unitEntStates);
 
 	if (!items || !items.length)
 		return;
 
-	let numberOfItems = Math.min(items.length, g_SelectionPanels[guiName].getMaxNumberOfItems());
-	let rowLength = g_SelectionPanels[guiName].rowLength || 8;
+	const numberOfItems = Math.min(items.length, g_SelectionPanels[guiName].getMaxNumberOfItems());
+	const rowLength = g_SelectionPanels[guiName].rowLength || 8;
 
 	if (g_SelectionPanels[guiName].resizePanel)
 		g_SelectionPanels[guiName].resizePanel(numberOfItems, rowLength);
 
 	for (let i = 0; i < numberOfItems; ++i)
 	{
-		let data = {
+		const data = {
 			"i": i,
 			"item": items[i],
 			"playerState": playerState,
@@ -76,10 +77,10 @@ function setupUnitPanel(guiName, unitEntStates, playerState)
 			"rowLength": rowLength,
 			"numberOfItems": numberOfItems,
 			// depending on the XML, some of the GUI objects may be undefined
-			"button": Engine.GetGUIObjectByName("unit" + guiName + "Button[" + i + "]"),
-			"icon": Engine.GetGUIObjectByName("unit" + guiName + "Icon[" + i + "]"),
-			"guiSelection": Engine.GetGUIObjectByName("unit" + guiName + "Selection[" + i + "]"),
-			"countDisplay": Engine.GetGUIObjectByName("unit" + guiName + "Count[" + i + "]")
+			"button": Engine.TryGetGUIObjectByName("unit" + guiName + "Button[" + i + "]"),
+			"icon": Engine.TryGetGUIObjectByName("unit" + guiName + "Icon[" + i + "]"),
+			"guiSelection": Engine.TryGetGUIObjectByName("unit" + guiName + "Selection[" + i + "]"),
+			"countDisplay": Engine.TryGetGUIObjectByName("unit" + guiName + "Count[" + i + "]")
 		};
 
 		if (data.button)
@@ -124,13 +125,13 @@ function setupUnitPanel(guiName, unitEntStates, playerState)
  */
 function updateUnitCommands(entStates, supplementalDetailsPanel, commandsPanel)
 {
-	for (let panel in g_SelectionPanels)
+	for (const panel in g_SelectionPanels)
 		g_SelectionPanels[panel].used = false;
 
 	// Get player state to check some constraints
 	// e.g. presence of a hero or build limits.
-	let playerStates = GetSimState().players;
-	let playerState = playerStates[Engine.GetPlayerID()];
+	const playerStates = GetSimState().players;
+	const playerState = playerStates[Engine.GetPlayerID()];
 
 	setupUnitPanel("Selection", entStates, playerStates[entStates[0].player]);
 
@@ -143,7 +144,7 @@ function updateUnitCommands(entStates, supplementalDetailsPanel, commandsPanel)
 		(!entState.identity || entState.identity.controllable)) ||
 		playerState.controlsAll)
 	{
-		for (let guiName of g_PanelsOrder)
+		for (const guiName of g_PanelsOrder)
 		{
 			if (g_SelectionPanels[guiName].conflictsWith &&
 			    g_SelectionPanels[guiName].conflictsWith.some(p => g_SelectionPanels[p].used))
@@ -172,7 +173,7 @@ function updateUnitCommands(entStates, supplementalDetailsPanel, commandsPanel)
 	}
 
 	// Hides / unhides Unit Panels (panels should be grouped by type, not by order, but we will leave that for another time)
-	for (let panelName in g_SelectionPanels)
+	for (const panelName in g_SelectionPanels)
 		Engine.GetGUIObjectByName("unit" + panelName + "Panel").hidden = !g_SelectionPanels[panelName].used;
 }
 
@@ -188,11 +189,15 @@ function getAllTrainableEntities(selection)
 {
 	let trainableEnts = [];
 	// Get all buildable and trainable entities
-	for (let ent of selection)
+	for (const ent of selection)
 	{
-		let state = GetEntityState(ent);
-		if (state && state.production && state.production.entities.length)
-			trainableEnts = trainableEnts.concat(state.production.entities);
+		const state = GetEntityState(ent);
+		if (state?.trainer?.entities?.length)
+		{
+			if (!state.production)
+				warn("Trainer without Production Queue found: " + ent + ".");
+			trainableEnts = trainableEnts.concat(state.trainer.entities);
+		}
 	}
 
 	// Remove duplicates
@@ -226,7 +231,7 @@ function getNumberOfRightPanelButtons()
 {
 	var sum = 0;
 
-	for (let prop of ["Construction", "Training", "Pack", "Gate", "Upgrade"])
+	for (const prop of ["Construction", "Training", "Pack", "Gate", "Upgrade"])
 		if (g_SelectionPanels[prop].used)
 			sum += g_unitPanelButtons[prop];
 

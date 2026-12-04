@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
 * This file is part of 0 A.D.
 *
 * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,11 +18,27 @@
 #include "precompiled.h"
 
 #include "MapResizeDialog.h"
-#include "GameInterface/MessagePasser.h"
-#include "GameInterface/Messages.h"
-#include "ScenarioEditor/ScenarioEditor.h"
 
+#include "tools/atlas/AtlasObject/AtlasObject.h"
+#include "tools/atlas/AtlasUI/CustomControls/MapResizeDialog/PseudoMiniMapPanel.h"
+#include "tools/atlas/GameInterface/Messages.h"
+#include "tools/atlas/GameInterface/Shareable.h"
+
+#include <string>
+#include <wx/button.h>
+#include <wx/clntdata.h>
+#include <wx/gdicmn.h>
+#include <wx/listbox.h>
+#include <wx/sizer.h>
 #include <wx/statline.h>
+#include <wx/stattext.h>
+#include <wx/string.h>
+#include <wx/toolbar.h>
+#include <wx/toplevel.h>
+#include <wx/translation.h>
+#include <wx/wxcrt.h>
+
+class wxWindow;
 
 MapResizeDialog::MapResizeDialog(wxWindow* parent)
 	: wxDialog(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxCAPTION | wxRESIZE_BORDER)

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,44 +20,102 @@
 #include "OverlayRenderer.h"
 
 #include "graphics/Camera.h"
+#include "graphics/Color.h"
 #include "graphics/LOSTexture.h"
 #include "graphics/Overlay.h"
+#include "graphics/RenderableObject.h"
+#include "graphics/SColor.h"
+#include "graphics/ShaderDefines.h"
 #include "graphics/ShaderManager.h"
-#include "graphics/Terrain.h"
+#include "graphics/ShaderTechnique.h"
+#include "graphics/ShaderTechniquePtr.h"
+#include "graphics/Texture.h"
 #include "graphics/TextureManager.h"
+#include "lib/debug.h"
 #include "lib/hash.h"
-#include "lib/ogl.h"
-#include "maths/MathUtil.h"
-#include "maths/Quaternion.h"
+#include "lib/types.h"
+#include "maths/Matrix3D.h"
+#include "maths/Vector2D.h"
+#include "maths/Vector3D.h"
+#include "maths/Vector4D.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
-#include "ps/Game.h"
 #include "ps/Profile.h"
 #include "renderer/DebugRenderer.h"
 #include "renderer/Renderer.h"
+#include "renderer/Scene.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/TexturedLineRData.h"
 #include "renderer/VertexArray.h"
-#include "renderer/VertexBuffer.h"
-#include "renderer/VertexBufferManager.h"
-#include "simulation2/components/ICmpWaterManager.h"
-#include "simulation2/Simulation2.h"
-#include "simulation2/system/SimContext.h"
+#include "renderer/backend/Format.h"
+#include "renderer/backend/IBuffer.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
+#include "renderer/backend/PipelineState.h"
 
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <iterator>
+#include <memory>
 #include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace Renderer::Backend { class IDevice; }
 
 namespace
 {
 
-CShaderProgramPtr GetOverlayLineShader(const CShaderDefines& defines)
+struct Shader
 {
-	const char* shaderName;
-	if (g_RenderingOptions.GetPreferGLSL())
-		shaderName = "glsl/overlayline";
-	else
-		shaderName = "arb/overlayline";
-	return g_Renderer.GetShaderManager().LoadProgram(shaderName, defines);
+	CShaderTechniquePtr technique, techniqueWireframe;
+
+	const CShaderTechniquePtr& GetTechnique() const
+	{
+		return g_Renderer.GetSceneRenderer().GetOverlayRenderMode() == WIREFRAME
+			? techniqueWireframe : technique;
+	}
+};
+
+void AdjustOverlayGraphicsPipelineState(
+	Renderer::Backend::SGraphicsPipelineStateDesc& pipelineStateDesc,
+	const bool depthTestEnabled)
+{
+	pipelineStateDesc.depthStencilState.depthTestEnabled = depthTestEnabled;
+	pipelineStateDesc.depthStencilState.depthWriteEnabled = false;
+	pipelineStateDesc.blendState.enabled = true;
+	pipelineStateDesc.blendState.srcColorBlendFactor = pipelineStateDesc.blendState.srcAlphaBlendFactor =
+		Renderer::Backend::BlendFactor::SRC_ALPHA;
+	pipelineStateDesc.blendState.dstColorBlendFactor = pipelineStateDesc.blendState.dstAlphaBlendFactor =
+		Renderer::Backend::BlendFactor::ONE_MINUS_SRC_ALPHA;
+	pipelineStateDesc.blendState.colorBlendOp = pipelineStateDesc.blendState.alphaBlendOp =
+		Renderer::Backend::BlendOp::ADD;
 }
 
-} // anonymous namespace
+Shader CreateShader(
+	const CStrIntern name, const CShaderDefines& defines,
+	const bool depthTestEnabled)
+{
+	Shader shader;
+
+	shader.technique = g_Renderer.GetShaderManager().LoadEffect(
+		name, defines,
+		[depthTestEnabled](Renderer::Backend::SGraphicsPipelineStateDesc& pipelineStateDesc)
+		{
+			AdjustOverlayGraphicsPipelineState(pipelineStateDesc, depthTestEnabled);
+		});
+	shader.techniqueWireframe = g_Renderer.GetShaderManager().LoadEffect(
+		name, defines,
+		[depthTestEnabled](Renderer::Backend::SGraphicsPipelineStateDesc& pipelineStateDesc)
+		{
+			AdjustOverlayGraphicsPipelineState(pipelineStateDesc, depthTestEnabled);
+			pipelineStateDesc.rasterizationState.polygonMode = Renderer::Backend::PolygonMode::LINE;
+		});
+
+	return shader;
+}
 
 /**
  * Key used to group quads into batches for more efficient rendering. Currently groups by the combination
@@ -109,12 +167,16 @@ public:
 	size_t m_NumRenderQuads;
 };
 
+} // anonymous namespace
+
 struct OverlayRendererInternals
 {
 	using QuadBatchMap = std::unordered_map<QuadBatchKey, QuadBatchData, QuadBatchHash>;
 
 	OverlayRendererInternals();
-	~OverlayRendererInternals(){ }
+	~OverlayRendererInternals() = default;
+
+	Renderer::Backend::IDevice* device = nullptr;
 
 	std::vector<SOverlayLine*> lines;
 	std::vector<SOverlayTexturedLine*> texlines;
@@ -132,11 +194,11 @@ struct OverlayRendererInternals
 	VertexArray::Attribute quadAttributeUV;
 	VertexIndexArray quadIndices;
 
-	/// Maximum amount of quad overlays we support for rendering. This limit is set to be able to
-	/// render all quads from a single dedicated VB without having to reallocate it, which is much
-	/// faster in the typical case of rendering only a handful of quads. When modifying this value,
-	/// you must take care for the new amount of quads to fit in a single VBO (which is not likely
-	/// to be a problem).
+	// Maximum amount of quad overlays we support for rendering. This limit is set to be able to
+	// render all quads from a single dedicated VB without having to reallocate it, which is much
+	// faster in the typical case of rendering only a handful of quads. When modifying this value,
+	// you must take care for the new amount of quads to fit in a single backend buffer (which is
+	// not likely to be a problem).
 	static const size_t MAX_QUAD_OVERLAYS = 1024;
 
 	// Sets of commonly-(re)used shader defines.
@@ -144,32 +206,44 @@ struct OverlayRendererInternals
 	CShaderDefines defsOverlayLineAlwaysVisible;
 	CShaderDefines defsQuadOverlay;
 
+	Shader shaderTexLineNormal;
+	Shader shaderTexLineAlwaysVisible;
+	Shader shaderQuadOverlay;
+	Shader shaderForegroundOverlay;
+	Shader shaderOverlaySolid;
+
+	Renderer::Backend::IVertexInputLayout* quadVertexInputLayout = nullptr;
+	Renderer::Backend::IVertexInputLayout* foregroundVertexInputLayout = nullptr;
+	Renderer::Backend::IVertexInputLayout* sphereVertexInputLayout = nullptr;
+
+	Renderer::Backend::IVertexInputLayout* texturedLineVertexInputLayout = nullptr;
+
 	// Geometry for a unit sphere
 	std::vector<float> sphereVertexes;
 	std::vector<u16> sphereIndexes;
 	void GenerateSphere();
 
-	/// Performs one-time setup. Called from CRenderer::Open, after graphics capabilities have
-	/// been detected. Note that no VBOs must be created before this is called, since the shader
-	/// path and graphics capabilities are not guaranteed to be stable before this point.
+	// Performs one-time setup. Called from CRenderer::Open, after graphics capabilities have
+	// been detected. Note that no backend buffer must be created before this is called, since
+	// the shader path and graphics capabilities are not guaranteed to be stable before this
+	// point.
 	void Initialize();
 };
 
 const float OverlayRenderer::OVERLAY_VOFFSET = 0.2f;
 
 OverlayRendererInternals::OverlayRendererInternals()
-	: quadVertices(GL_DYNAMIC_DRAW), quadIndices(GL_STATIC_DRAW)
+	: quadVertices(Renderer::Backend::IBuffer::Type::VERTEX,
+		Renderer::Backend::IBuffer::Usage::DYNAMIC | Renderer::Backend::IBuffer::Usage::TRANSFER_DST),
+	quadIndices(Renderer::Backend::IBuffer::Usage::TRANSFER_DST)
 {
-	quadAttributePos.elems = 3;
-	quadAttributePos.type = GL_FLOAT;
+	quadAttributePos.format = Renderer::Backend::Format::R32G32B32_SFLOAT;
 	quadVertices.AddAttribute(&quadAttributePos);
 
-	quadAttributeColor.elems = 4;
-	quadAttributeColor.type = GL_FLOAT;
+	quadAttributeColor.format = Renderer::Backend::Format::R8G8B8A8_UNORM;
 	quadVertices.AddAttribute(&quadAttributeColor);
 
-	quadAttributeUV.elems = 2;
-	quadAttributeUV.type = GL_SHORT; // don't use GL_UNSIGNED_SHORT here, TexCoordPointer won't accept it
+	quadAttributeUV.format = Renderer::Backend::Format::R32G32_SFLOAT;
 	quadVertices.AddAttribute(&quadAttributeUV);
 
 	// Note that we're reusing the textured overlay line shader for the quad overlay rendering. This
@@ -184,13 +258,13 @@ OverlayRendererInternals::OverlayRendererInternals()
 void OverlayRendererInternals::Initialize()
 {
 	// Perform any initialization after graphics capabilities have been detected. Notably,
-	// only at this point can we safely allocate VBOs (in contrast to e.g. in the constructor),
+	// only at this point can we safely allocate backend buffer (in contrast to e.g. in the constructor),
 	// because their creation depends on the shader path, which is not reliably set before this point.
 
-	quadVertices.SetNumVertices(MAX_QUAD_OVERLAYS * 4);
+	quadVertices.SetNumberOfVertices(MAX_QUAD_OVERLAYS * 4);
 	quadVertices.Layout(); // allocate backing store
 
-	quadIndices.SetNumVertices(MAX_QUAD_OVERLAYS * 6);
+	quadIndices.SetNumberOfVertices(MAX_QUAD_OVERLAYS * 6);
 	quadIndices.Layout(); // allocate backing store
 
 	// Since the quads in the vertex array are independent and always consist of exactly 4 vertices per quad, the
@@ -208,6 +282,50 @@ void OverlayRendererInternals::Initialize()
 	}
 	quadIndices.Upload();
 	quadIndices.FreeBackingStore();
+
+	shaderTexLineNormal =
+		CreateShader(str_overlay_line, defsOverlayLineNormal, true);
+	shaderTexLineAlwaysVisible =
+		CreateShader(str_overlay_line, defsOverlayLineAlwaysVisible, true);
+	shaderQuadOverlay =
+		CreateShader(str_overlay_line, defsQuadOverlay, true);
+	shaderForegroundOverlay =
+		CreateShader(str_foreground_overlay, {}, false);
+	shaderOverlaySolid =
+		CreateShader(str_overlay_solid, {}, true);
+
+	const uint32_t quadStride = quadVertices.GetStride();
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 3> quadAttributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			quadAttributePos.format, quadAttributePos.offset, quadStride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::COLOR,
+			quadAttributeColor.format, quadAttributeColor.offset, quadStride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV0,
+			quadAttributeUV.format, quadAttributeUV.offset, quadStride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+	}};
+	quadVertexInputLayout = g_Renderer.GetVertexInputLayout(quadAttributes);
+
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 2> foregroundAttributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			Renderer::Backend::Format::R32G32B32_SFLOAT, 0, sizeof(float) * 3,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV0,
+			Renderer::Backend::Format::R32G32_SFLOAT, 0, sizeof(float) * 2,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 1}
+	}};
+	foregroundVertexInputLayout = g_Renderer.GetVertexInputLayout(foregroundAttributes);
+
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 1> shpereAttributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			Renderer::Backend::Format::R32G32B32_SFLOAT, 0, sizeof(float) * 3,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+	}};
+	sphereVertexInputLayout = g_Renderer.GetVertexInputLayout(shpereAttributes);
+
+	texturedLineVertexInputLayout = CTexturedLineRData::GetVertexInputLayout();
 }
 
 OverlayRenderer::OverlayRenderer()
@@ -313,8 +431,8 @@ void OverlayRenderer::PrepareForRendering()
 
 	// Write quad overlay vertices/indices to VA backing store
 	VertexArrayIterator<CVector3D> vertexPos = m->quadAttributePos.GetIterator<CVector3D>();
-	VertexArrayIterator<CVector4D> vertexColor = m->quadAttributeColor.GetIterator<CVector4D>();
-	VertexArrayIterator<short[2]> vertexUV = m->quadAttributeUV.GetIterator<short[2]>();
+	VertexArrayIterator<SColor4ub> vertexColor = m->quadAttributeColor.GetIterator<SColor4ub>();
+	VertexArrayIterator<float[2]> vertexUV = m->quadAttributeUV.GetIterator<float[2]>();
 
 	size_t indicesIdx = 0;
 	size_t totalNumQuads = 0;
@@ -335,9 +453,7 @@ void OverlayRenderer::PrepareForRendering()
 		{
 			const SOverlayQuad* quad = batchRenderData.m_Quads[i];
 
-			// TODO: this is kind of ugly, the iterator should use a type that can have quad->m_Color assigned
-			// to it directly
-			const CVector4D quadColor(quad->m_Color.r, quad->m_Color.g, quad->m_Color.b, quad->m_Color.a);
+			const SColor4ub quadColor = quad->m_Color.AsSColor4ub();
 
 			*vertexPos++ = quad->m_Corners[0] + vOffset;
 			*vertexPos++ = quad->m_Corners[1] + vOffset;
@@ -375,17 +491,18 @@ void OverlayRenderer::PrepareForRendering()
 	m->quadVertices.PrepareForRendering();
 }
 
-void OverlayRenderer::RenderOverlaysBeforeWater()
+void OverlayRenderer::Upload(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-	PROFILE3_GPU("overlays (before)");
+	m->quadVertices.UploadIfNeeded(deviceCommandContext);
+	m->quadIndices.UploadIfNeeded(deviceCommandContext);
+}
 
-#if CONFIG2_GLES
-#warning TODO: implement OverlayRenderer::RenderOverlaysBeforeWater for GLES
-#else
-	glEnable(GL_BLEND);
-	// Ignore z so that we draw behind terrain (but don't disable GL_DEPTH_TEST
-	// since we still want to write to the z buffer)
-	glDepthFunc(GL_ALWAYS);
+void OverlayRenderer::RenderOverlaysBeforeWater(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
+{
+	PROFILE3("overlays (before)");
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render overlays before water");
 
 	for (SOverlayLine* line : m->lines)
 	{
@@ -394,93 +511,85 @@ void OverlayRenderer::RenderOverlaysBeforeWater()
 
 		g_Renderer.GetDebugRenderer().DrawLine(line->m_Coords, line->m_Color, static_cast<float>(line->m_Thickness));
 	}
-
-	glDepthFunc(GL_LEQUAL);
-	glDisable(GL_BLEND);
-#endif
 }
 
-void OverlayRenderer::RenderOverlaysAfterWater()
+void OverlayRenderer::RenderOverlaysAfterWater(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-	PROFILE3_GPU("overlays (after)");
+	PROFILE3("overlays (after)");
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render overlays after water");
 
-	RenderTexturedOverlayLines();
-	RenderQuadOverlays();
-	RenderSphereOverlays();
+	RenderTexturedOverlayLines(deviceCommandContext);
+	RenderQuadOverlays(deviceCommandContext);
+	RenderSphereOverlays(deviceCommandContext);
 }
 
-void OverlayRenderer::RenderTexturedOverlayLines()
+void OverlayRenderer::RenderTexturedOverlayLines(Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-#if CONFIG2_GLES
-#warning TODO: implement OverlayRenderer::RenderTexturedOverlayLines for GLES
-	return;
-#endif
 	if (m->texlines.empty())
 		return;
 
-	ogl_WarnIfError();
+	CLOSTexture& los = g_Renderer.GetSceneRenderer().GetScene().GetLOSTexture();
 
-	pglActiveTextureARB(GL_TEXTURE0);
-	glEnable(GL_TEXTURE_2D);
-	glEnable(GL_BLEND);
-	glDepthMask(0);
-
-	CLOSTexture& los = g_Renderer.GetScene().GetLOSTexture();
-
-	CShaderProgramPtr shaderTexLineNormal = GetOverlayLineShader(m->defsOverlayLineNormal);
-	CShaderProgramPtr shaderTexLineAlwaysVisible = GetOverlayLineShader(m->defsOverlayLineAlwaysVisible);
-
-	// ----------------------------------------------------------------------------------------
-
-	if (shaderTexLineNormal)
+	if (m->shaderTexLineNormal.technique)
 	{
-		shaderTexLineNormal->Bind();
-		shaderTexLineNormal->BindTexture(str_losTex, los.GetTexture());
-		shaderTexLineNormal->Uniform(str_losTransform, los.GetTextureMatrix()[0], los.GetTextureMatrix()[12], 0.f, 0.f);
+		const CShaderTechniquePtr& shaderTechnique = m->shaderTexLineNormal.GetTechnique();
+		deviceCommandContext->SetGraphicsPipelineState(
+			shaderTechnique->GetGraphicsPipelineState());
+		deviceCommandContext->BeginPass();
 
-		shaderTexLineNormal->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
+		Renderer::Backend::IShaderProgram* shaderTexLineNormal = shaderTechnique->GetShader();
+
+		deviceCommandContext->SetTexture(
+			shaderTexLineNormal->GetBindingSlot(str_losTex), los.GetTexture());
+
+		const CMatrix3D transform =
+			g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+		deviceCommandContext->SetUniform(
+			shaderTexLineNormal->GetBindingSlot(str_transform), transform.AsFloatArray());
+		deviceCommandContext->SetUniform(
+			shaderTexLineNormal->GetBindingSlot(str_losTransform),
+			los.GetTextureMatrix()[0], los.GetTextureMatrix()[12]);
 
 		// batch render only the non-always-visible overlay lines using the normal shader
-		RenderTexturedOverlayLines(shaderTexLineNormal, false);
+		RenderTexturedOverlayLines(deviceCommandContext, shaderTexLineNormal, false);
 
-		shaderTexLineNormal->Unbind();
+		deviceCommandContext->EndPass();
 	}
 
-	// ----------------------------------------------------------------------------------------
-
-	if (shaderTexLineAlwaysVisible)
+	if (m->shaderTexLineAlwaysVisible.technique)
 	{
-		shaderTexLineAlwaysVisible->Bind();
-		// TODO: losTex and losTransform are unused in the always visible shader; see if these can be safely omitted
-		shaderTexLineAlwaysVisible->BindTexture(str_losTex, los.GetTexture());
-		shaderTexLineAlwaysVisible->Uniform(str_losTransform, los.GetTextureMatrix()[0], los.GetTextureMatrix()[12], 0.f, 0.f);
+		const CShaderTechniquePtr& shaderTechnique = m->shaderTexLineAlwaysVisible.GetTechnique();
+		deviceCommandContext->SetGraphicsPipelineState(
+			shaderTechnique->GetGraphicsPipelineState());
+		deviceCommandContext->BeginPass();
 
-		shaderTexLineAlwaysVisible->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
+		Renderer::Backend::IShaderProgram* shaderTexLineAlwaysVisible =
+			shaderTechnique->GetShader();
+
+		// TODO: losTex and losTransform are unused in the always visible shader; see if these can be safely omitted
+		deviceCommandContext->SetTexture(
+			shaderTexLineAlwaysVisible->GetBindingSlot(str_losTex), los.GetTexture());
+
+		const CMatrix3D transform =
+			g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+		deviceCommandContext->SetUniform(
+			shaderTexLineAlwaysVisible->GetBindingSlot(str_transform), transform.AsFloatArray());
+		deviceCommandContext->SetUniform(
+			shaderTexLineAlwaysVisible->GetBindingSlot(str_losTransform),
+			los.GetTextureMatrix()[0], los.GetTextureMatrix()[12]);
 
 		// batch render only the always-visible overlay lines using the LoS-ignored shader
-		RenderTexturedOverlayLines(shaderTexLineAlwaysVisible, true);
+		RenderTexturedOverlayLines(deviceCommandContext, shaderTexLineAlwaysVisible, true);
 
-		shaderTexLineAlwaysVisible->Unbind();
+		deviceCommandContext->EndPass();
 	}
-
-	// ----------------------------------------------------------------------------------------
-
-	// TODO: the shaders should probably be responsible for unbinding their textures
-	g_Renderer.BindTexture(1, 0);
-	g_Renderer.BindTexture(0, 0);
-
-	CVertexBuffer::Unbind();
-
-	glDepthMask(1);
-	glDisable(GL_BLEND);
 }
 
-void OverlayRenderer::RenderTexturedOverlayLines(CShaderProgramPtr shader, bool alwaysVisible)
+void OverlayRenderer::RenderTexturedOverlayLines(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IShaderProgram* shader, bool alwaysVisible)
 {
-#if !CONFIG2_GLES
-	if (g_Renderer.GetOverlayRenderMode() == WIREFRAME)
-		glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-#endif
 	for (size_t i = 0; i < m->texlines.size(); ++i)
 	{
 		SOverlayTexturedLine* line = m->texlines[i];
@@ -490,164 +599,152 @@ void OverlayRenderer::RenderTexturedOverlayLines(CShaderProgramPtr shader, bool 
 			continue;
 
 		ENSURE(line->m_RenderData);
-		line->m_RenderData->Render(*line, shader);
+		line->m_RenderData->Render(
+			deviceCommandContext, m->texturedLineVertexInputLayout, *line, shader);
 	}
-#if !CONFIG2_GLES
-	if (g_Renderer.GetOverlayRenderMode() == WIREFRAME)
-		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-#endif
 }
 
-void OverlayRenderer::RenderQuadOverlays()
+void OverlayRenderer::RenderQuadOverlays(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-#if CONFIG2_GLES
-#warning TODO: implement OverlayRenderer::RenderQuadOverlays for GLES
-	return;
-#endif
 	if (m->quadBatchMap.empty())
 		return;
 
-	CShaderProgramPtr shader = GetOverlayLineShader(m->defsQuadOverlay);
-
-	if (!shader)
+	if (!m->shaderQuadOverlay.technique)
 		return;
 
-#if !CONFIG2_GLES
-	if (g_Renderer.GetOverlayRenderMode() == WIREFRAME)
-		glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-#endif
+	const CShaderTechniquePtr& shaderTechnique = m->shaderQuadOverlay.GetTechnique();
+	deviceCommandContext->SetGraphicsPipelineState(
+		shaderTechnique->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
 
-	pglActiveTextureARB(GL_TEXTURE0);
-	glEnable(GL_TEXTURE_2D);
-	glEnable(GL_BLEND);
-	glDepthMask(0);
+	Renderer::Backend::IShaderProgram* shader = shaderTechnique->GetShader();
 
-	CLOSTexture& los = g_Renderer.GetScene().GetLOSTexture();
+	CLOSTexture& los = g_Renderer.GetSceneRenderer().GetScene().GetLOSTexture();
 
-	shader->Bind();
-	shader->BindTexture(str_losTex, los.GetTexture());
-	shader->Uniform(str_losTransform, los.GetTextureMatrix()[0], los.GetTextureMatrix()[12], 0.f, 0.f);
+	deviceCommandContext->SetTexture(
+		shader->GetBindingSlot(str_losTex), los.GetTexture());
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_losTransform),
+		los.GetTextureMatrix()[0], los.GetTextureMatrix()[12]);
 
-	shader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
+	const CMatrix3D transform =
+		g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_transform), transform.AsFloatArray());
 
-	// Base offsets (in bytes) of the two backing stores relative to their owner VBO
-	u8* indexBase = m->quadIndices.Bind();
-	u8* vertexBase = m->quadVertices.Bind();
-	GLsizei indexStride = m->quadIndices.GetStride();
-	GLsizei vertexStride = m->quadVertices.GetStride();
+	const uint32_t vertexStride = m->quadVertices.GetStride();
+	const uint32_t firstVertexOffset = m->quadVertices.GetOffset() * vertexStride;
+
+	deviceCommandContext->SetVertexInputLayout(m->quadVertexInputLayout);
+
+	deviceCommandContext->SetVertexBuffer(
+		0, m->quadVertices.GetBuffer(), firstVertexOffset);
+	deviceCommandContext->SetIndexBuffer(m->quadIndices.GetBuffer());
+
+	const int32_t baseTexBindingSlot = shader->GetBindingSlot(str_baseTex);
+	const int32_t maskTexBindingSlot = shader->GetBindingSlot(str_maskTex);
 
 	for (OverlayRendererInternals::QuadBatchMap::iterator it = m->quadBatchMap.begin(); it != m->quadBatchMap.end(); ++it)
 	{
 		QuadBatchData& batchRenderData = it->second;
 		const size_t batchNumQuads = batchRenderData.m_NumRenderQuads;
 
-		// Careful; some drivers don't like drawing calls with 0 stuff to draw.
 		if (batchNumQuads == 0)
 			continue;
 
 		const QuadBatchKey& maskPair = it->first;
 
-		shader->BindTexture(str_baseTex, maskPair.m_Texture->GetHandle());
-		shader->BindTexture(str_maskTex, maskPair.m_TextureMask->GetHandle());
+		maskPair.m_Texture->UploadBackendTextureIfNeeded(deviceCommandContext);
+		maskPair.m_TextureMask->UploadBackendTextureIfNeeded(deviceCommandContext);
 
-		int streamflags = shader->GetStreamFlags();
+		deviceCommandContext->SetTexture(
+			baseTexBindingSlot, maskPair.m_Texture->GetBackendTexture());
+		deviceCommandContext->SetTexture(
+			maskTexBindingSlot, maskPair.m_TextureMask->GetBackendTexture());
 
-		if (streamflags & STREAM_POS)
-			shader->VertexPointer(m->quadAttributePos.elems, m->quadAttributePos.type, vertexStride, vertexBase + m->quadAttributePos.offset);
-
-		if (streamflags & STREAM_UV0)
-			shader->TexCoordPointer(GL_TEXTURE0, m->quadAttributeUV.elems, m->quadAttributeUV.type, vertexStride, vertexBase + m->quadAttributeUV.offset);
-
-		if (streamflags & STREAM_UV1)
-			shader->TexCoordPointer(GL_TEXTURE1, m->quadAttributeUV.elems, m->quadAttributeUV.type, vertexStride, vertexBase + m->quadAttributeUV.offset);
-
-		if (streamflags & STREAM_COLOR)
-			shader->ColorPointer(m->quadAttributeColor.elems, m->quadAttributeColor.type, vertexStride, vertexBase + m->quadAttributeColor.offset);
-
-		shader->AssertPointersBound();
-		glDrawElements(GL_TRIANGLES, (GLsizei)(batchNumQuads * 6), GL_UNSIGNED_SHORT, indexBase + indexStride * batchRenderData.m_IndicesBase);
+		deviceCommandContext->DrawIndexed(m->quadIndices.GetOffset() + batchRenderData.m_IndicesBase, batchNumQuads * 6, 0);
 
 		g_Renderer.GetStats().m_DrawCalls++;
 		g_Renderer.GetStats().m_OverlayTris += batchNumQuads*2;
 	}
 
-	shader->Unbind();
-
-	// TODO: the shader should probably be responsible for unbinding its textures
-	g_Renderer.BindTexture(1, 0);
-	g_Renderer.BindTexture(0, 0);
-
-	CVertexBuffer::Unbind();
-
-	glDepthMask(1);
-	glDisable(GL_BLEND);
-
-#if !CONFIG2_GLES
-	if (g_Renderer.GetOverlayRenderMode() == WIREFRAME)
-		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-#endif
+	deviceCommandContext->EndPass();
 }
 
-void OverlayRenderer::RenderForegroundOverlays(const CCamera& viewCamera)
+void OverlayRenderer::RenderForegroundOverlays(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	const CCamera& viewCamera)
 {
-	PROFILE3_GPU("overlays (fg)");
+	PROFILE3("overlays (fg)");
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render foreground overlays");
 
-#if CONFIG2_GLES
-#warning TODO: implement OverlayRenderer::RenderForegroundOverlays for GLES
-#else
-	if (g_Renderer.GetOverlayRenderMode() == WIREFRAME)
-		glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+	const CVector3D right = -viewCamera.GetOrientation().GetLeft();
+	const CVector3D up = viewCamera.GetOrientation().GetUp();
 
-	pglActiveTextureARB(GL_TEXTURE0);
-	glEnable(GL_TEXTURE_2D);
-	glEnable(GL_BLEND);
-	glDisable(GL_DEPTH_TEST);
+	const CShaderTechniquePtr& shaderTechnique = m->shaderForegroundOverlay.GetTechnique();
+	deviceCommandContext->SetGraphicsPipelineState(
+		shaderTechnique->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
 
-	CVector3D right = -viewCamera.GetOrientation().GetLeft();
-	CVector3D up = viewCamera.GetOrientation().GetUp();
+	Renderer::Backend::IShaderProgram* shader = shaderTechnique->GetShader();
 
-	CShaderTechniquePtr tech = g_Renderer.GetShaderManager().LoadEffect(str_foreground_overlay);
-	tech->BeginPass();
-	CShaderProgramPtr shader = tech->GetShader();
+	const CMatrix3D transform =
+		g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_transform), transform.AsFloatArray());
 
-	shader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
+	const CVector2D uvs[6] =
+	{
+		{0.0f, 1.0f},
+		{1.0f, 1.0f},
+		{1.0f, 0.0f},
+		{0.0f, 1.0f},
+		{1.0f, 0.0f},
+		{0.0f, 0.0f},
+	};
 
-	float uvs[8] = { 0,1, 1,1, 1,0, 0,0 };
+	deviceCommandContext->SetVertexInputLayout(m->foregroundVertexInputLayout);
 
-	shader->TexCoordPointer(GL_TEXTURE0, 2, GL_FLOAT, sizeof(float)*2, &uvs[0]);
+	deviceCommandContext->SetVertexBufferData(
+		1, &uvs[0], std::size(uvs) * sizeof(uvs[0]));
+
+	const int32_t baseTexBindingSlot = shader->GetBindingSlot(str_baseTex);
+	const int32_t colorMulBindingSlot = shader->GetBindingSlot(str_colorMul);
 
 	for (size_t i = 0; i < m->sprites.size(); ++i)
 	{
 		SOverlaySprite* sprite = m->sprites[i];
 		if (!i || sprite->m_Texture != m->sprites[i - 1]->m_Texture)
-			shader->BindTexture(str_baseTex, sprite->m_Texture);
+		{
+			sprite->m_Texture->UploadBackendTextureIfNeeded(deviceCommandContext);
+			deviceCommandContext->SetTexture(
+				baseTexBindingSlot, sprite->m_Texture->GetBackendTexture());
+		}
 
-		shader->Uniform(str_colorMul, sprite->m_Color);
+		deviceCommandContext->SetUniform(
+			colorMulBindingSlot, sprite->m_Color.AsFloatArray());
 
-		CVector3D pos[4] = {
+		const CVector3D position[6] =
+		{
 			sprite->m_Position + right*sprite->m_X0 + up*sprite->m_Y0,
 			sprite->m_Position + right*sprite->m_X1 + up*sprite->m_Y0,
+			sprite->m_Position + right*sprite->m_X1 + up*sprite->m_Y1,
+			sprite->m_Position + right*sprite->m_X0 + up*sprite->m_Y0,
 			sprite->m_Position + right*sprite->m_X1 + up*sprite->m_Y1,
 			sprite->m_Position + right*sprite->m_X0 + up*sprite->m_Y1
 		};
 
-		shader->VertexPointer(3, GL_FLOAT, sizeof(float)*3, &pos[0].X);
+		deviceCommandContext->SetVertexBufferData(
+			0, &position[0].X, std::size(position) * sizeof(position[0]));
 
-		glDrawArrays(GL_QUADS, 0, (GLsizei)4);
+		deviceCommandContext->Draw(0, 6);
 
 		g_Renderer.GetStats().m_DrawCalls++;
 		g_Renderer.GetStats().m_OverlayTris += 2;
 	}
 
-	tech->EndPass();
-
-	glEnable(GL_DEPTH_TEST);
-	glDisable(GL_BLEND);
-	glDisable(GL_TEXTURE_2D);
-
-	if (g_Renderer.GetOverlayRenderMode() == WIREFRAME)
-		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-#endif
+	deviceCommandContext->EndPass();
 }
 
 static void TessellateSphereFace(const CVector3D& a, u16 ai,
@@ -711,54 +808,52 @@ void OverlayRendererInternals::GenerateSphere()
 		TessellateSphere(sphereVertexes, sphereIndexes, 3);
 }
 
-void OverlayRenderer::RenderSphereOverlays()
+void OverlayRenderer::RenderSphereOverlays(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-	PROFILE3_GPU("overlays (spheres)");
+	PROFILE3("overlays (spheres)");
 
-#if CONFIG2_GLES
-#warning TODO: implement OverlayRenderer::RenderSphereOverlays for GLES
-#else
-	if (m->spheres.empty())
+	if (m->spheres.empty() || m->shaderOverlaySolid.technique)
 		return;
 
-	glDisable(GL_TEXTURE_2D);
-	glEnable(GL_BLEND);
-	glDepthMask(0);
+	const CShaderTechniquePtr& shaderTechnique = m->shaderOverlaySolid.GetTechnique();
+	deviceCommandContext->SetGraphicsPipelineState(
+		shaderTechnique->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
 
-	CShaderProgramPtr shader;
-	CShaderTechniquePtr tech;
+	Renderer::Backend::IShaderProgram* shader = shaderTechnique->GetShader();
 
-	tech = g_Renderer.GetShaderManager().LoadEffect(str_overlay_solid);
-	tech->BeginPass();
-	shader = tech->GetShader();
+	const CMatrix3D transform =
+		g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_transform), transform.AsFloatArray());
 
 	m->GenerateSphere();
 
-	shader->VertexPointer(3, GL_FLOAT, 0, &m->sphereVertexes[0]);
+	deviceCommandContext->SetVertexInputLayout(m->sphereVertexInputLayout);
 
-	for (size_t i = 0; i < m->spheres.size(); ++i)
+	deviceCommandContext->SetVertexBufferData(
+		0, m->sphereVertexes.data(), m->sphereVertexes.size() * sizeof(m->sphereVertexes[0]));
+	deviceCommandContext->SetIndexBufferData(
+		m->sphereIndexes.data(), m->sphereIndexes.size() * sizeof(m->sphereIndexes[0]));
+
+	for (const SOverlaySphere* sphere : m->spheres)
 	{
-		SOverlaySphere* sphere = m->spheres[i];
+		const CVector4D instancingTransform{
+			sphere->m_Center.X, sphere->m_Center.Y, sphere->m_Center.Z, sphere->m_Radius};
 
-		CMatrix3D transform;
-		transform.SetIdentity();
-		transform.Scale(sphere->m_Radius, sphere->m_Radius, sphere->m_Radius);
-		transform.Translate(sphere->m_Center);
+		deviceCommandContext->SetUniform(
+			shader->GetBindingSlot(str_instancingTransform),
+			instancingTransform.AsFloatArray());
 
-		shader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-		shader->Uniform(str_instancingTransform, transform);
+		deviceCommandContext->SetUniform(
+			shader->GetBindingSlot(str_color), sphere->m_Color.AsFloatArray());
 
-		shader->Uniform(str_color, sphere->m_Color);
-
-		glDrawElements(GL_TRIANGLES, m->sphereIndexes.size(), GL_UNSIGNED_SHORT, &m->sphereIndexes[0]);
+		deviceCommandContext->DrawIndexed(0, m->sphereIndexes.size(), 0);
 
 		g_Renderer.GetStats().m_DrawCalls++;
 		g_Renderer.GetStats().m_OverlayTris = m->sphereIndexes.size()/3;
 	}
 
-	tech->EndPass();
-
-	glDepthMask(1);
-	glDisable(GL_BLEND);
-#endif
+	deviceCommandContext->EndPass();
 }

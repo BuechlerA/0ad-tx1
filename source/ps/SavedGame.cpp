@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,21 +20,44 @@
 #include "SavedGame.h"
 
 #include "graphics/GameView.h"
-#include "i18n/L10n.h"
 #include "lib/allocators/shared_ptr.h"
+#include "lib/code_annotation.h"
+#include "lib/debug.h"
+#include "lib/file/archive/archive.h"
 #include "lib/file/archive/archive_zip.h"
+#include "lib/file/file_system.h"
 #include "lib/file/io/io.h"
-#include "lib/utf8.h"
+#include "lib/file/io/write_buffer.h"
+#include "lib/file/vfs/vfs.h"
+#include "lib/file/vfs/vfs_path.h"
+#include "lib/file/vfs/vfs_util.h"
+#include "lib/path.h"
+#include "lib/sysdep/filesystem.h"
+#include "lib/types.h"
 #include "maths/Vector3D.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/Filesystem.h"
 #include "ps/Game.h"
 #include "ps/Mod.h"
+#include "ps/Profiler2.h"
 #include "ps/Pyrogenesis.h"
-#include "scriptinterface/Object.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "scriptinterface/StructuredClone.h"
 #include "simulation2/Simulation2.h"
+
+#include <cstdint>
+#include <ctime>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <memory>
+#include <sstream>
+#include <utility>
+
+class ScriptInterface;
 
 // TODO: we ought to check version numbers when loading files
 
@@ -89,7 +112,8 @@ Status SavedGames::Save(const CStrW& name, const CStrW& description, CSimulation
 	Script::CreateObject(
 		rq,
 		&metadata,
-		"engine_version", engine_version,
+		"engine_version", PS_VERSION,
+		"engine_serialization_version", PS_SERIALIZATION_VERSION,
 		"time", static_cast<double>(now),
 		"playerID", g_Game->GetPlayerID(),
 		"mods", mods,
@@ -139,7 +163,7 @@ Status SavedGames::Save(const CStrW& name, const CStrW& description, CSimulation
 
 	OsPath realPath;
 	WARN_RETURN_STATUS_IF_ERR(g_VFS->GetRealPath(filename, realPath));
-	LOGMESSAGERENDER(g_L10n.Translate("Saved game to '%s'"), realPath.string8());
+	LOGMESSAGERENDER("Saved game to '%s'", realPath.string8());
 	debug_printf("Saved game to '%s'\n", realPath.string8().c_str());
 
 	return INFO::OK;
@@ -204,7 +228,8 @@ private:
 	std::string* m_SavedState;
 };
 
-Status SavedGames::Load(const std::wstring& name, const ScriptInterface& scriptInterface, JS::MutableHandleValue metadata, std::string& savedState)
+std::optional<SavedGames::LoadResult> SavedGames::Load(const ScriptInterface& scriptInterface,
+	const std::wstring& name)
 {
 	// Determine the filename to load
 	const VfsPath basename(L"saves/" + name);
@@ -212,25 +237,46 @@ Status SavedGames::Load(const std::wstring& name, const ScriptInterface& scriptI
 
 	// Don't crash just because file isn't found, this can happen if the file is deleted from the OS
 	if (!VfsFileExists(filename))
-		return ERR::FILE_NOT_FOUND;
+		return std::nullopt;
 
 	OsPath realPath;
-	WARN_RETURN_STATUS_IF_ERR(g_VFS->GetRealPath(filename, realPath));
+	{
+		const Status status{g_VFS->GetRealPath(filename, realPath)};
+		if (status < 0)
+		{
+			DEBUG_WARN_ERR(status);
+			return std::nullopt;
+		}
+	}
 
 	PIArchiveReader archiveReader = CreateArchiveReader_Zip(realPath);
 	if (!archiveReader)
-		WARN_RETURN(ERR::FAIL);
+	{
+		DEBUG_WARN_ERR(ERR::FAIL);
+		return std::nullopt;
+	}
 
+	std::string savedState;
 	CGameLoader loader(scriptInterface, &savedState);
-	WARN_RETURN_STATUS_IF_ERR(archiveReader->ReadEntries(CGameLoader::ReadEntryCallback, (uintptr_t)&loader));
-	metadata.set(loader.GetMetadata());
+	{
+		const Status status{archiveReader->ReadEntries(CGameLoader::ReadEntryCallback,
+			reinterpret_cast<uintptr_t>(&loader))};
+		if (status < 0)
+		{
+			DEBUG_WARN_ERR(status);
+			return std::nullopt;
+		}
+	}
+	const ScriptRequest rq{scriptInterface};
+	JS::RootedValue metadata{rq.cx, loader.GetMetadata()};
 
-	return INFO::OK;
+	// `std::make_optional` can't be used since `LoadResult` doesn't have a constructor.
+	return {{metadata, std::move(savedState)}};
 }
 
 JS::Value SavedGames::GetSavedGames(const ScriptInterface& scriptInterface)
 {
-	TIMER(L"GetSavedGames");
+	PROFILE2("GetSavedGames");
 	ScriptRequest rq(scriptInterface);
 
 	JS::RootedValue games(rq.cx);

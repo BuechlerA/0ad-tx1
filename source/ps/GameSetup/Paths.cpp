@@ -1,4 +1,4 @@
-/* Copyright (C) 2012 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -16,18 +16,30 @@
  */
 
 #include "precompiled.h"
+
 #include "Paths.h"
 
+#include "lib/debug.h"
 #include "lib/file/file_system.h"
-#include "lib/sysdep/sysdep.h"	// sys_get_executable_name
+#include "lib/path.h"
+#include "lib/status.h"
 #include "lib/sysdep/filesystem.h"	// wrealpath
+#include "lib/sysdep/os.h"
+#include "lib/sysdep/sysdep.h"	// sys_get_executable_name
+#include "ps/CLogger.h"
+#include "ps/CStr.h"
+#include "ps/GameSetup/CmdLineArgs.h"
+
+#include <cerrno>
+#include <cstdlib>
+#include <string>
+
 #if OS_WIN
 # include "lib/sysdep/os/win/wutil.h"	// wutil_*Path
 #elif OS_MACOSX
 # include "lib/sysdep/os/osx/osx_paths.h"
 # include "lib/sysdep/os/osx/osx_bundle.h"
 #endif
-#include "ps/CLogger.h"
 
 
 Paths::Paths(const CmdLineArgs& args)
@@ -140,13 +152,14 @@ Paths::Paths(const CmdLineArgs& args)
 		const OsPath xdgData   = XDG_Path("XDG_DATA_HOME",   home, home/".local/share/") / subdirectoryName;
 		const OsPath xdgConfig = XDG_Path("XDG_CONFIG_HOME", home, home/".config/"     ) / subdirectoryName;
 		const OsPath xdgCache  = XDG_Path("XDG_CACHE_HOME",  home, home/".cache/"      ) / subdirectoryName;
+		const OsPath xdgState  = XDG_Path("XDG_STATE_HOME",  home, home/".local/state/") / subdirectoryName;
 
 		// We don't make the game vs. user data distinction on Unix
 		m_gameData = xdgData/"";
 		m_userData = m_gameData;
 		m_cache  = xdgCache/"";
 		m_config = xdgConfig / "config"/"";
-		m_logs   = xdgConfig / "logs"/"";
+		m_logs   = xdgState  / "log"/"";
 
 #endif
 	}
@@ -183,11 +196,10 @@ Paths::Paths(const CmdLineArgs& args)
 #endif
 }
 
-/*static*/ OsPath Paths::RootData(const OsPath& argv0)
+/*static*/ OsPath Paths::RootData([[maybe_unused]] const OsPath& argv0)
 {
 
 #ifdef INSTALLED_DATADIR
-	UNUSED2(argv0);
 	return OsPath(STRINGIZE(INSTALLED_DATADIR))/"";
 #else
 

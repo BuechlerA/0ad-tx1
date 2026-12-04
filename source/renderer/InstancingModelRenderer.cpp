@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -16,22 +16,30 @@
  */
 
 #include "precompiled.h"
-#include "renderer/InstancingModelRenderer.h"
 
-#include "graphics/Color.h"
-#include "graphics/LightEnv.h"
+#include "InstancingModelRenderer.h"
+
+#include "graphics/MeshManager.h"
 #include "graphics/Model.h"
 #include "graphics/ModelDef.h"
-#include "lib/ogl.h"
+#include "lib/debug.h"
+#include "lib/types.h"
 #include "maths/Vector3D.h"
 #include "maths/Vector4D.h"
-#include "ps/CLogger.h"
-#include "ps/CStrInternStatic.h"
+#include "ps/containers/StaticVector.h"
+#include "renderer/ModelRenderer.h"
 #include "renderer/Renderer.h"
-#include "renderer/RenderModifiers.h"
 #include "renderer/VertexArray.h"
+#include "renderer/backend/Format.h"
+#include "renderer/backend/IBuffer.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
 #include "third_party/mikktspace/weldmesh.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 
 struct IModelDef : public CModelDefRPrivate
 {
@@ -42,65 +50,47 @@ struct IModelDef : public CModelDefRPrivate
 	VertexArray::Attribute m_Position;
 	VertexArray::Attribute m_Normal;
 	VertexArray::Attribute m_Tangent;
-	VertexArray::Attribute m_BlendJoints; // valid iff gpuSkinning == true
-	VertexArray::Attribute m_BlendWeights; // valid iff gpuSkinning == true
 
 	/// The number of UVs is determined by the model
 	std::vector<VertexArray::Attribute> m_UVs;
 
+	Renderer::Backend::IVertexInputLayout* m_VertexInputLayout = nullptr;
+
 	/// Indices are the same for all models, so share them
 	VertexIndexArray m_IndexArray;
 
-	IModelDef(const CModelDefPtr& mdef, bool gpuSkinning, bool calculateTangents);
+	IModelDef(const CModelDefPtr& mdef, bool calculateTangents);
 };
 
 
-IModelDef::IModelDef(const CModelDefPtr& mdef, bool gpuSkinning, bool calculateTangents)
-	: m_IndexArray(GL_STATIC_DRAW), m_Array(GL_STATIC_DRAW)
+IModelDef::IModelDef(const CModelDefPtr& mdef, bool calculateTangents)
+	: m_IndexArray(Renderer::Backend::IBuffer::Usage::TRANSFER_DST),
+	m_Array(Renderer::Backend::IBuffer::Type::VERTEX, Renderer::Backend::IBuffer::Usage::TRANSFER_DST)
 {
 	size_t numVertices = mdef->GetNumVertices();
 
-	m_Position.type = GL_FLOAT;
-	m_Position.elems = 3;
+	m_Position.format = Renderer::Backend::Format::R32G32B32_SFLOAT;
 	m_Array.AddAttribute(&m_Position);
 
-	m_Normal.type = GL_FLOAT;
-	m_Normal.elems = 3;
+	m_Normal.format = Renderer::Backend::Format::R32G32B32_SFLOAT;
 	m_Array.AddAttribute(&m_Normal);
 
 	m_UVs.resize(mdef->GetNumUVsPerVertex());
 	for (size_t i = 0; i < mdef->GetNumUVsPerVertex(); i++)
 	{
-		m_UVs[i].type = GL_FLOAT;
-		m_UVs[i].elems = 2;
+		m_UVs[i].format = Renderer::Backend::Format::R32G32_SFLOAT;
 		m_Array.AddAttribute(&m_UVs[i]);
-	}
-
-	if (gpuSkinning)
-	{
-		m_BlendJoints.type = GL_UNSIGNED_BYTE;
-		m_BlendJoints.elems = 4;
-		m_Array.AddAttribute(&m_BlendJoints);
-
-		m_BlendWeights.type = GL_UNSIGNED_BYTE;
-		m_BlendWeights.elems = 4;
-		m_Array.AddAttribute(&m_BlendWeights);
 	}
 
 	if (calculateTangents)
 	{
 		// Generate tangents for the geometry:-
 
-		m_Tangent.type = GL_FLOAT;
-		m_Tangent.elems = 4;
+		m_Tangent.format = Renderer::Backend::Format::R32G32B32A32_SFLOAT;
 		m_Array.AddAttribute(&m_Tangent);
 
-		// floats per vertex; position + normal + tangent + UV*sets [+ GPUskinning]
+		// floats per vertex; position + normal + tangent + UV*sets
 		int numVertexAttrs = 3 + 3 + 4 + 2 * mdef->GetNumUVsPerVertex();
-		if (gpuSkinning)
-		{
-			numVertexAttrs += 8;
-		}
 
 		// the tangent generation can increase the number of vertices temporarily
 		// so reserve a bit more memory to avoid reallocations in GenTangents (in most cases)
@@ -108,7 +98,7 @@ IModelDef::IModelDef(const CModelDefPtr& mdef, bool gpuSkinning, bool calculateT
 		newVertices.reserve(numVertexAttrs * numVertices * 2);
 
 		// Generate the tangents
-		ModelRenderer::GenTangents(mdef, newVertices, gpuSkinning);
+		ModelRenderer::GenTangents(mdef, newVertices, false);
 
 		// how many vertices do we have after generating tangents?
 		int newNumVert = newVertices.size() / numVertexAttrs;
@@ -122,20 +112,12 @@ IModelDef::IModelDef(const CModelDefPtr& mdef, bool gpuSkinning, bool calculateT
 
 		// Copy the model data to graphics memory:-
 
-		m_Array.SetNumVertices(numVertices2);
+		m_Array.SetNumberOfVertices(numVertices2);
 		m_Array.Layout();
 
 		VertexArrayIterator<CVector3D> Position = m_Position.GetIterator<CVector3D>();
 		VertexArrayIterator<CVector3D> Normal = m_Normal.GetIterator<CVector3D>();
 		VertexArrayIterator<CVector4D> Tangent = m_Tangent.GetIterator<CVector4D>();
-
-		VertexArrayIterator<u8[4]> BlendJoints;
-		VertexArrayIterator<u8[4]> BlendWeights;
-		if (gpuSkinning)
-		{
-			BlendJoints = m_BlendJoints.GetIterator<u8[4]>();
-			BlendWeights = m_BlendWeights.GetIterator<u8[4]>();
-		}
 
 		// copy everything into the vertex array
 		for (int i = 0; i < numVertices2; i++)
@@ -152,16 +134,6 @@ IModelDef::IModelDef(const CModelDefPtr& mdef, bool gpuSkinning, bool calculateT
 					vertexDataOut[q + 3]);
 			q += 4;
 
-			if (gpuSkinning)
-			{
-				for (size_t j = 0; j < 4; ++j)
-				{
-					BlendJoints[i][j] = (u8)vertexDataOut[q + 0 + 2 * j];
-					BlendWeights[i][j] = (u8)vertexDataOut[q + 1 + 2 * j];
-				}
-				q += 8;
-			}
-
 			for (size_t j = 0; j < mdef->GetNumUVsPerVertex(); j++)
 			{
 				VertexArrayIterator<float[2]> UVit = m_UVs[j].GetIterator<float[2]>();
@@ -174,7 +146,7 @@ IModelDef::IModelDef(const CModelDefPtr& mdef, bool gpuSkinning, bool calculateT
 		m_Array.Upload();
 		m_Array.FreeBackingStore();
 
-		m_IndexArray.SetNumVertices(mdef->GetNumFaces() * 3);
+		m_IndexArray.SetNumberOfVertices(mdef->GetNumFaces() * 3);
 		m_IndexArray.Layout();
 
 		VertexArrayIterator<u16> Indices = m_IndexArray.GetIterator();
@@ -196,7 +168,7 @@ IModelDef::IModelDef(const CModelDefPtr& mdef, bool gpuSkinning, bool calculateT
 	{
 		// Upload model without calculating tangents:-
 
-		m_Array.SetNumVertices(numVertices);
+		m_Array.SetNumberOfVertices(numVertices);
 		m_Array.Layout();
 
 		VertexArrayIterator<CVector3D> Position = m_Position.GetIterator<CVector3D>();
@@ -210,52 +182,62 @@ IModelDef::IModelDef(const CModelDefPtr& mdef, bool gpuSkinning, bool calculateT
 			ModelRenderer::BuildUV(mdef, UVit, i);
 		}
 
-		if (gpuSkinning)
-		{
-			VertexArrayIterator<u8[4]> BlendJoints = m_BlendJoints.GetIterator<u8[4]>();
-			VertexArrayIterator<u8[4]> BlendWeights = m_BlendWeights.GetIterator<u8[4]>();
-			for (size_t i = 0; i < numVertices; ++i)
-			{
-				const SModelVertex& vtx = mdef->GetVertices()[i];
-				for (size_t j = 0; j < 4; ++j)
-				{
-					BlendJoints[i][j] = vtx.m_Blend.m_Bone[j];
-					BlendWeights[i][j] = (u8)(255.f * vtx.m_Blend.m_Weight[j]);
-				}
-			}
-		}
-
 		m_Array.Upload();
 		m_Array.FreeBackingStore();
 
-		m_IndexArray.SetNumVertices(mdef->GetNumFaces()*3);
+		m_IndexArray.SetNumberOfVertices(mdef->GetNumFaces()*3);
 		m_IndexArray.Layout();
 		ModelRenderer::BuildIndices(mdef, m_IndexArray.GetIterator());
 		m_IndexArray.Upload();
 		m_IndexArray.FreeBackingStore();
 	}
-}
 
+	const uint32_t stride = m_Array.GetStride();
+	constexpr size_t MAX_UV = 2;
+
+	PS::StaticVector<Renderer::Backend::SVertexAttributeFormat, 5 + MAX_UV> attributes{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			m_Position.format, m_Position.offset, stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::NORMAL,
+			m_Normal.format, m_Normal.offset, stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+	};
+
+	for (size_t uv = 0; uv < std::min(MAX_UV, mdef->GetNumUVsPerVertex()); ++uv)
+	{
+		const Renderer::Backend::VertexAttributeStream stream =
+			static_cast<Renderer::Backend::VertexAttributeStream>(
+				static_cast<int>(Renderer::Backend::VertexAttributeStream::UV0) + uv);
+		attributes.push_back({
+			stream, m_UVs[uv].format, m_UVs[uv].offset, stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0});
+	}
+
+	if (calculateTangents)
+	{
+		attributes.push_back({
+			Renderer::Backend::VertexAttributeStream::UV2,
+			m_Tangent.format, m_Tangent.offset, stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0});
+	}
+
+	m_VertexInputLayout = g_Renderer.GetVertexInputLayout({attributes.begin(), attributes.end()});
+}
 
 struct InstancingModelRendererInternals
 {
-	bool gpuSkinning;
-
 	bool calculateTangents;
 
 	/// Previously prepared modeldef
 	IModelDef* imodeldef;
-
-	/// Index base for imodeldef
-	u8* imodeldefIndexBase;
 };
 
 
 // Construction and Destruction
-InstancingModelRenderer::InstancingModelRenderer(bool gpuSkinning, bool calculateTangents)
+InstancingModelRenderer::InstancingModelRenderer(bool calculateTangents)
 {
 	m = new InstancingModelRendererInternals;
-	m->gpuSkinning = gpuSkinning;
 	m->calculateTangents = calculateTangents;
 	m->imodeldef = 0;
 }
@@ -272,114 +254,62 @@ CModelRData* InstancingModelRenderer::CreateModelData(const void* key, CModel* m
 	CModelDefPtr mdef = model->GetModelDef();
 	IModelDef* imodeldef = (IModelDef*)mdef->GetRenderData(m);
 
-	if (m->gpuSkinning)
- 		ENSURE(model->IsSkinned());
-	else
-		ENSURE(!model->IsSkinned());
+	ENSURE(!model->IsSkinned());
 
 	if (!imodeldef)
 	{
-		imodeldef = new IModelDef(mdef, m->gpuSkinning, m->calculateTangents);
+		imodeldef = new IModelDef(mdef, m->calculateTangents);
 		mdef->SetRenderData(m, imodeldef);
 	}
 
 	return new CModelRData(key);
 }
 
-
-void InstancingModelRenderer::UpdateModelData(CModel* UNUSED(model), CModelRData* UNUSED(data), int UNUSED(updateflags))
+void InstancingModelRenderer::UpdateModelsData(Renderer::Backend::IDeviceCommandContext*,
+	std::span<CModel*>)
 {
 	// We have no per-CModel data
 }
 
-
-// Setup one rendering pass.
-void InstancingModelRenderer::BeginPass(int streamflags)
+void InstancingModelRenderer::UploadModelsData(Renderer::Backend::IDeviceCommandContext*,
+	std::span<CModel*>)
 {
-	ENSURE(streamflags == (streamflags & (STREAM_POS|STREAM_NORMAL|STREAM_UV0|STREAM_UV1)));
+	// Data uploaded once during creation as we don't update it dynamically.
 }
-
-// Cleanup rendering pass.
-void InstancingModelRenderer::EndPass(int UNUSED(streamflags))
-{
-	CVertexBuffer::Unbind();
-}
-
 
 // Prepare UV coordinates for this modeldef
-void InstancingModelRenderer::PrepareModelDef(const CShaderProgramPtr& shader, int streamflags, const CModelDef& def)
+void InstancingModelRenderer::PrepareModelDef(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	const CModelDef& def)
 {
 	m->imodeldef = (IModelDef*)def.GetRenderData(m);
-
 	ENSURE(m->imodeldef);
 
-	u8* base = m->imodeldef->m_Array.Bind();
-	GLsizei stride = (GLsizei)m->imodeldef->m_Array.GetStride();
+	deviceCommandContext->SetVertexInputLayout(m->imodeldef->m_VertexInputLayout);
 
-	m->imodeldefIndexBase = m->imodeldef->m_IndexArray.Bind();
+	deviceCommandContext->SetIndexBuffer(m->imodeldef->m_IndexArray.GetBuffer());
 
-	if (streamflags & STREAM_POS)
-		shader->VertexPointer(3, GL_FLOAT, stride, base + m->imodeldef->m_Position.offset);
+	const uint32_t stride = m->imodeldef->m_Array.GetStride();
+	const uint32_t firstVertexOffset = m->imodeldef->m_Array.GetOffset() * stride;
 
-	if (streamflags & STREAM_NORMAL)
-		shader->NormalPointer(GL_FLOAT, stride, base + m->imodeldef->m_Normal.offset);
-
-	if (m->calculateTangents)
-		shader->VertexAttribPointer(str_a_tangent, 4, GL_FLOAT, GL_FALSE, stride, base + m->imodeldef->m_Tangent.offset);
-
-	// The last UV set is STREAM_UV3
-	for (size_t uv = 0; uv < 4; ++uv)
-		if (streamflags & (STREAM_UV0 << uv))
-		{
-			if (def.GetNumUVsPerVertex() >= uv + 1)
-				shader->TexCoordPointer(GL_TEXTURE0 + uv, 2, GL_FLOAT, stride, base + m->imodeldef->m_UVs[uv].offset);
-			else
-				ONCE(LOGERROR("Model '%s' has no UV%d set.", def.GetName().string8().c_str(), uv));
-		}
-
-	// GPU skinning requires extra attributes to compute positions/normals
-	if (m->gpuSkinning)
-	{
-		shader->VertexAttribPointer(str_a_skinJoints, 4, GL_UNSIGNED_BYTE, GL_FALSE, stride, base + m->imodeldef->m_BlendJoints.offset);
-		shader->VertexAttribPointer(str_a_skinWeights, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, base + m->imodeldef->m_BlendWeights.offset);
-	}
-
-	shader->AssertPointersBound();
+	deviceCommandContext->SetVertexBuffer(
+		0, m->imodeldef->m_Array.GetBuffer(), firstVertexOffset);
 }
 
 
 // Render one model
-void InstancingModelRenderer::RenderModel(const CShaderProgramPtr& shader, int UNUSED(streamflags), CModel* model, CModelRData* UNUSED(data))
+void InstancingModelRenderer::RenderModel(Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IShaderProgram*, CModel* model, CModelRData*)
 {
 	const CModelDefPtr& mdldef = model->GetModelDef();
 
-	if (m->gpuSkinning)
-	{
-		// Bind matrices for current animation state.
-		// Add 1 to NumBones because of the special 'root' bone.
-		// HACK: NVIDIA drivers return uniform name with "[0]", Intel Windows drivers without;
-		// try uploading both names since one of them should work, and this is easier than
-		// canonicalising the uniform names in CShaderProgramGLSL
-		shader->Uniform(str_skinBlendMatrices_0, mdldef->GetNumBones() + 1, model->GetAnimatedBoneMatrices());
-		shader->Uniform(str_skinBlendMatrices, mdldef->GetNumBones() + 1, model->GetAnimatedBoneMatrices());
-	}
+	// Render the lot.
+	const size_t numberOfFaces = mdldef->GetNumFaces();
 
-	// render the lot
-	size_t numFaces = mdldef->GetNumFaces();
+	deviceCommandContext->DrawIndexedInRange(
+		m->imodeldef->m_IndexArray.GetOffset(), numberOfFaces * 3, 0, m->imodeldef->m_Array.GetNumberOfVertices() - 1);
 
-	if (!g_Renderer.m_SkipSubmit)
-	{
-		// Draw with DrawRangeElements where available, since it might be more efficient
-#if CONFIG2_GLES
-		glDrawElements(GL_TRIANGLES, (GLsizei)numFaces*3, GL_UNSIGNED_SHORT, m->imodeldefIndexBase);
-#else
-		pglDrawRangeElementsEXT(GL_TRIANGLES, 0, (GLuint)m->imodeldef->m_Array.GetNumVertices()-1,
-				(GLsizei)numFaces*3, GL_UNSIGNED_SHORT, m->imodeldefIndexBase);
-#endif
-	}
-
-	// bump stats
+	// Bump stats.
 	g_Renderer.m_Stats.m_DrawCalls++;
-	g_Renderer.m_Stats.m_ModelTris += numFaces;
-
+	g_Renderer.m_Stats.m_ModelTris += numberOfFaces;
 }

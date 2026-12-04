@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,29 +19,44 @@
 
 #include "ICmpSelectable.h"
 
+#include "graphics/Color.h"
 #include "graphics/Overlay.h"
 #include "graphics/Terrain.h"
 #include "graphics/TextureManager.h"
+#include "lib/code_generation.h"
+#include "lib/debug.h"
+#include "lib/path.h"
+#include "maths/BoundingBoxAligned.h"
 #include "maths/Ease.h"
-#include "maths/MathUtil.h"
-#include "maths/Matrix3D.h"
-#include "maths/Vector3D.h"
+#include "maths/Frustum.h"
 #include "maths/Vector2D.h"
+#include "maths/Vector3D.h"
 #include "ps/CLogger.h"
+#include "ps/CStrIntern.h"
 #include "ps/Profile.h"
-#include "renderer/Scene.h"
 #include "renderer/Renderer.h"
+#include "renderer/Scene.h"
+#include "renderer/backend/Sampler.h"
 #include "simulation2/MessageTypes.h"
-#include "simulation2/components/ICmpPosition.h"
 #include "simulation2/components/ICmpFootprint.h"
-#include "simulation2/components/ICmpVisual.h"
-#include "simulation2/components/ICmpTerrain.h"
 #include "simulation2/components/ICmpOwnership.h"
 #include "simulation2/components/ICmpPlayer.h"
 #include "simulation2/components/ICmpPlayerManager.h"
+#include "simulation2/components/ICmpPosition.h"
+#include "simulation2/components/ICmpTerrain.h"
+#include "simulation2/components/ICmpVisual.h"
 #include "simulation2/components/ICmpWaterManager.h"
+#include "simulation2/helpers/Player.h"
+#include "simulation2/helpers/Position.h"
 #include "simulation2/helpers/Render.h"
 #include "simulation2/system/Component.h"
+#include "simulation2/system/Message.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <string>
+#include <vector>
 
 // Minimum alpha value for always visible overlays [0 fully transparent, 1 fully opaque]
 static const float MIN_ALPHA_ALWAYS_VISIBLE = 0.65f;
@@ -50,7 +65,7 @@ static const float MIN_ALPHA_UNSELECTED = 0.0f;
 // Desaturation value for unselected, always visible overlays (0.33 = 33% desaturated or 66% of original saturation)
 static const float RGB_DESATURATION = 0.333333f;
 
-class CCmpSelectable : public ICmpSelectable
+class CCmpSelectable final : public ICmpSelectable
 {
 public:
 	enum EShape
@@ -104,19 +119,19 @@ public:
 						"<element name='Shape' a:help='Specifies shape of overlay. If not specified, footprint shape will be used.'>"
 							"<choice>"
 								"<element name='Square' a:help='Set the overlay to a square of the given size'>"
-									"<attribute name='width' a:help='Size of the overlay along the left/right direction (in metres)'>"
+									"<attribute name='width' a:help='Size of the overlay along the left/right direction (in meters)'>"
 										"<data type='decimal'>"
 											"<param name='minExclusive'>0.0</param>"
 										"</data>"
 									"</attribute>"
-									"<attribute name='depth' a:help='Size of the overlay along the front/back direction (in metres)'>"
+									"<attribute name='depth' a:help='Size of the overlay along the front/back direction (in meters)'>"
 										"<data type='decimal'>"
 											"<param name='minExclusive'>0.0</param>"
 										"</data>"
 									"</attribute>"
 								"</element>"
 								"<element name='Circle' a:help='Set the overlay to a circle of the given size'>"
-									"<attribute name='radius' a:help='Radius of the overlay (in metres)'>"
+									"<attribute name='radius' a:help='Radius of the overlay (in meters)'>"
 										"<data type='decimal'>"
 											"<param name='minExclusive'>0.0</param>"
 										"</data>"
@@ -149,7 +164,7 @@ public:
 	entity_pos_t m_Width; // width/radius
 	entity_pos_t m_Height; // height/radius
 
-	virtual void Init(const CParamNode& paramNode)
+	void Init(const CParamNode& paramNode) override
 	{
 		m_EditorOnly = paramNode.GetChild("EditorOnly").IsOk();
 
@@ -215,23 +230,23 @@ public:
 		UpdateMessageSubscriptions();
 	}
 
-	virtual void Deinit() { }
+	void Deinit() override { }
 
-	virtual void Serialize(ISerializer& UNUSED(serialize))
+	void Serialize(ISerializer&) override
 	{
 		// Nothing to do here (the overlay object is not worth saving, it'll get
 		// reconstructed by the GUI soon enough, I think)
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& UNUSED(deserialize))
+	void Deserialize(const CParamNode& paramNode, IDeserializer&) override
 	{
 		// Need to call Init to reload the template properties
 		Init(paramNode);
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global));
+	void HandleMessage(const CMessage& msg, bool /*global*/) override;
 
-	virtual void SetSelectionHighlight(const CColor& color, bool selected)
+	void SetSelectionHighlight(const CColor& color, bool selected) override
 	{
 		m_Selected = selected;
 		m_Color.r = color.r;
@@ -257,7 +272,7 @@ public:
 		SetSelectionHighlightAlpha(color.a);
 	}
 
-	virtual void SetSelectionHighlightAlpha(float alpha)
+	void SetSelectionHighlightAlpha(float alpha) override
 	{
 		alpha = std::max(m_AlphaMin, alpha);
 
@@ -269,13 +284,13 @@ public:
 		UpdateMessageSubscriptions();
 	}
 
-	virtual void SetVisibility(bool visible)
+	void SetVisibility(bool visible) override
 	{
 		m_Visible = visible;
 		UpdateMessageSubscriptions();
 	}
 
-	virtual bool IsEditorOnly() const
+	bool IsEditorOnly() const override
 	{
 		return m_EditorOnly;
 	}
@@ -309,7 +324,7 @@ public:
 	/**
 	 * Set the color of the current owner.
 	 */
-	virtual void UpdateColor();
+	void UpdateColor() override;
 
 private:
 	SOverlayDescriptor m_OverlayDescriptor;
@@ -354,7 +369,7 @@ private:
 const float CCmpSelectable::FADE_DURATION = 0.3f;
 const char* CCmpSelectable::TEXTUREBASEPATH = "art/textures/selection/";
 
-void CCmpSelectable::HandleMessage(const CMessage& msg, bool UNUSED(global))
+void CCmpSelectable::HandleMessage(const CMessage& msg, bool /*global*/)
 {
 	switch (msg.GetType())
 	{
@@ -563,12 +578,16 @@ void CCmpSelectable::UpdateDynamicOverlay(float frameOffset)
 
 		// Assuming we don't need the capability of swapping textures on-demand.
 		CTextureProperties texturePropsBase(m_OverlayDescriptor.m_QuadTexture.c_str());
-		texturePropsBase.SetWrap(GL_CLAMP_TO_BORDER, GL_CLAMP_TO_EDGE);
-		texturePropsBase.SetMaxAnisotropy(4.f);
+		texturePropsBase.SetAddressMode(
+			Renderer::Backend::Sampler::AddressMode::CLAMP_TO_BORDER,
+			Renderer::Backend::Sampler::AddressMode::CLAMP_TO_EDGE);
+		texturePropsBase.SetAnisotropicFilter(true);
 
 		CTextureProperties texturePropsMask(m_OverlayDescriptor.m_QuadTextureMask.c_str());
-		texturePropsMask.SetWrap(GL_CLAMP_TO_BORDER, GL_CLAMP_TO_EDGE);
-		texturePropsMask.SetMaxAnisotropy(4.f);
+		texturePropsMask.SetAddressMode(
+			Renderer::Backend::Sampler::AddressMode::CLAMP_TO_BORDER,
+			Renderer::Backend::Sampler::AddressMode::CLAMP_TO_EDGE);
+		texturePropsMask.SetAnisotropicFilter(true);
 
 		m_UnitOverlay->m_Texture = g_Renderer.GetTextureManager().CreateTexture(texturePropsBase);
 		m_UnitOverlay->m_TextureMask = g_Renderer.GetTextureManager().CreateTexture(texturePropsMask);

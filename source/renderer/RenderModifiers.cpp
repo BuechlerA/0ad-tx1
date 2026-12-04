@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -15,31 +15,25 @@
  * along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-/*
- * Implementation of common RenderModifiers
- */
-
 #include "precompiled.h"
 
-#include "lib/ogl.h"
-#include "maths/Vector3D.h"
-#include "maths/Vector4D.h"
-#include "maths/Matrix3D.h"
+#include "RenderModifiers.h"
 
+#include "graphics/Camera.h"
+#include "graphics/LOSTexture.h"
+#include "graphics/LightEnv.h"
+#include "graphics/Model.h"
+#include "maths/Matrix3D.h"
+#include "maths/Vector3D.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
 #include "ps/Game.h"
-
-#include "graphics/GameView.h"
-#include "graphics/LightEnv.h"
-#include "graphics/LOSTexture.h"
-#include "graphics/Model.h"
-#include "graphics/TextureManager.h"
-
-#include "renderer/RenderModifiers.h"
 #include "renderer/Renderer.h"
+#include "renderer/Scene.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/ShadowMap.h"
-
-#include <boost/algorithm/string.hpp>
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
 
 ///////////////////////////////////////////////////////////////////////////////////////////////
 // LitRenderModifier implementation
@@ -69,48 +63,83 @@ void LitRenderModifier::SetLightEnv(const CLightEnv* lightenv)
 // ShaderRenderModifier implementation
 
 ShaderRenderModifier::ShaderRenderModifier()
+	: m_ShadingColor(1.0f, 1.0f, 1.0f, 1.0f), m_PlayerColor(1.0f, 1.0f, 1.0f, 1.0f)
 {
 }
 
-void ShaderRenderModifier::BeginPass(const CShaderProgramPtr& shader)
+void ShaderRenderModifier::BeginPass(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IShaderProgram* shader)
 {
-	shader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-	shader->Uniform(str_cameraPos, g_Renderer.GetViewCamera().GetOrientation().GetTranslation());
+	const CMatrix3D transform =
+		g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_cameraPos),
+		g_Renderer.GetSceneRenderer().GetViewCamera().GetOrientation().GetTranslation().AsFloatArray());
 
 	if (GetShadowMap())
-		GetShadowMap()->BindTo(shader);
+		GetShadowMap()->BindTo(deviceCommandContext, shader);
 
 	if (GetLightEnv())
-	{
-		shader->Uniform(str_ambient, GetLightEnv()->m_AmbientColor);
-		shader->Uniform(str_sunDir, GetLightEnv()->GetSunDir());
-		shader->Uniform(str_sunColor, GetLightEnv()->m_SunColor);
+		GetLightEnv()->Bind(deviceCommandContext, shader);
 
-		shader->Uniform(str_fogColor, GetLightEnv()->m_FogColor);
-		shader->Uniform(str_fogParams, GetLightEnv()->m_FogFactor, GetLightEnv()->m_FogMax, 0.f, 0.f);
-	}
-
-	if (shader->GetTextureBinding(str_losTex).Active())
+	if (shader->GetBindingSlot(str_losTex) >= 0)
 	{
-		CLOSTexture& los = g_Renderer.GetScene().GetLOSTexture();
-		shader->BindTexture(str_losTex, los.GetTextureSmooth());
+		CLOSTexture& los = g_Renderer.GetSceneRenderer().GetScene().GetLOSTexture();
+		deviceCommandContext->SetTexture(
+			shader->GetBindingSlot(str_losTex), los.GetTextureSmooth());
 		// Don't bother sending the whole matrix, we just need two floats (scale and translation)
-		shader->Uniform(str_losTransform, los.GetTextureMatrix()[0], los.GetTextureMatrix()[12], 0.f, 0.f);
+		deviceCommandContext->SetUniform(
+			shader->GetBindingSlot(str_losTransform),
+			los.GetTextureMatrix()[0], los.GetTextureMatrix()[12]);
 	}
 
-	m_BindingInstancingTransform = shader->GetUniformBinding(str_instancingTransform);
-	m_BindingShadingColor = shader->GetUniformBinding(str_shadingColor);
-	m_BindingPlayerColor = shader->GetUniformBinding(str_playerColor);
+	m_BindingInstancingTransform = shader->GetBindingSlot(str_instancingTransform);
+	m_BindingShadingColor = shader->GetBindingSlot(str_shadingColor);
+	m_BindingPlayerColor = shader->GetBindingSlot(str_playerColor);
+
+	if (m_BindingShadingColor >= 0)
+	{
+		m_ShadingColor = CColor(1.0f, 1.0f, 1.0f, 1.0f);
+		deviceCommandContext->SetUniform(
+			m_BindingShadingColor, m_ShadingColor.AsFloatArray());
+	}
+
+	if (m_BindingPlayerColor >= 0)
+	{
+		m_PlayerColor = g_Game->GetPlayerColor(0);
+		deviceCommandContext->SetUniform(
+			m_BindingPlayerColor, m_PlayerColor.AsFloatArray());
+	}
 }
 
-void ShaderRenderModifier::PrepareModel(const CShaderProgramPtr& shader, CModel* model)
+void ShaderRenderModifier::PrepareModel(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	CModel* model)
 {
-	if (m_BindingInstancingTransform.Active())
-		shader->Uniform(m_BindingInstancingTransform, model->GetTransform());
+	if (m_BindingInstancingTransform >= 0)
+	{
+		deviceCommandContext->SetUniform(
+			m_BindingInstancingTransform, model->GetTransform().AsFloatArray());
+	}
 
-	if (m_BindingShadingColor.Active())
-		shader->Uniform(m_BindingShadingColor, model->GetShadingColor());
+	if (m_BindingShadingColor >= 0 && m_ShadingColor != model->GetShadingColor())
+	{
+		m_ShadingColor = model->GetShadingColor();
+		deviceCommandContext->SetUniform(
+			m_BindingShadingColor, m_ShadingColor.AsFloatArray());
+	}
 
-	if (m_BindingPlayerColor.Active())
-		shader->Uniform(m_BindingPlayerColor, g_Game->GetPlayerColor(model->GetPlayerID()));
+	if (m_BindingPlayerColor >= 0)
+	{
+		const CColor& playerColor = g_Game->GetPlayerColor(model->GetPlayerID());
+		if (m_PlayerColor != playerColor)
+		{
+			m_PlayerColor = playerColor;
+			deviceCommandContext->SetUniform(
+			m_BindingPlayerColor, m_PlayerColor.AsFloatArray());
+		}
+	}
 }

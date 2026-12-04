@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,14 +20,23 @@
 #include "TurnManager.h"
 
 #include "gui/GUIManager.h"
+#include "lib/debug.h"
 #include "maths/MathUtil.h"
-#include "ps/Pyrogenesis.h"
-#include "ps/Profile.h"
 #include "ps/CLogger.h"
+#include "ps/Profile.h"
+#include "ps/Profiler2.h"
 #include "ps/Replay.h"
-#include "ps/Util.h"
 #include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptRequest.h"
+#include "scriptinterface/StructuredClone.h"
 #include "simulation2/Simulation2.h"
+
+#include <algorithm>
+#include <iterator>
+#include <js/ValueArray.h>
+#include <limits>
+#include <sstream>
+#include <utility>
 
 #if 0
 #define NETTURN_LOG(...) debug_printf(__VA_ARGS__)
@@ -223,7 +232,7 @@ void CTurnManager::AddCommand(int client, int player, JS::HandleValue data, u32 
 
 	ScriptRequest rq(m_Simulation2.GetScriptInterface());
 
-	Script::FreezeObject(rq, data, true);
+	Script::DeepFreezeObject(rq, data);
 
 	size_t command_in_turns = turn - (m_CurrentTurn+1);
 	if (m_QueuedCommands.size() <= command_in_turns)
@@ -280,7 +289,7 @@ void CTurnManager::RewindTimeWarp()
 
 void CTurnManager::QuickSave(JS::HandleValue GUIMetadata)
 {
-	TIMER(L"QuickSave");
+	PROFILE2("QuickSave");
 
 	std::stringstream stream;
 	if (!m_Simulation2.SerializeState(stream))
@@ -295,14 +304,14 @@ void CTurnManager::QuickSave(JS::HandleValue GUIMetadata)
 
 	m_QuickSaveMetadata.set(Script::DeepCopy(rq, GUIMetadata));
 	// Freeze state to ensure that consectuvie loads don't modify the state
-	Script::FreezeObject(rq, m_QuickSaveMetadata, true);
+	Script::DeepFreezeObject(rq, m_QuickSaveMetadata);
 
 	LOGMESSAGERENDER("Quicksaved game");
 }
 
 void CTurnManager::QuickLoad()
 {
-	TIMER(L"QuickLoad");
+	PROFILE2("QuickLoad");
 
 	if (m_QuickSaveState.empty())
 	{

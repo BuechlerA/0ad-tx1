@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,25 +18,26 @@
 #ifndef NETSESSION_H
 #define NETSESSION_H
 
+#include "lib/code_annotation.h"
 #include "lib/external_libraries/enet.h"
-#include "network/fsm.h"
+#include "lib/types.h"
+#include "network/FSM.h"
 #include "network/NetFileTransfer.h"
 #include "network/NetHost.h"
 #include "ps/CStr.h"
 
+#include <atomic>
 #include <boost/lockfree/queue.hpp>
 
-#include <atomic>
+class CNetClient;
+class CNetMessage;
+class CNetServerWorker;
+class CNetStatsTable;
 
 /**
  * Report the peer if we didn't receive a packet after this time (milliseconds).
  */
 inline constexpr u32 NETWORK_WARNING_TIMEOUT = 2000;
-
-class CNetClient;
-class CNetServerWorker;
-
-class CNetStatsTable;
 
 typedef struct _ENetHost ENetHost;
 
@@ -126,8 +127,11 @@ private:
 	// Net messages to send on the next flush() call.
 	boost::lockfree::queue<ENetPacket*> m_OutgoingMessages;
 
-	// Last know state. If false, flushing errors are silenced.
+	// Last known state. If false, flushing errors are silenced.
 	bool m_Connected = false;
+
+	// Whether this session was ever connected to the server.
+	bool m_WasConnected = false;
 
 	// Wrapper around enet stats - those are atomic as the code is lock-free.
 	std::atomic<u32> m_LastReceivedTime;
@@ -151,7 +155,7 @@ private:
  * Thread-safety:
  * - This is constructed and used by CNetServerWorker in the network server thread.
  */
-class CNetServerSession : public CFsm, public INetSession
+class CNetServerSession : public CFsm<CNetServerSession, CNetMessage*>, public INetSession
 {
 	NONCOPYABLE(CNetServerSession);
 

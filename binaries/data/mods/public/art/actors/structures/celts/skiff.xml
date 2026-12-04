@@ -7,8 +7,14 @@
       <mesh>structural/celt_skiff.dae</mesh>
       <props>
         <prop actor="props/structures/celts/skiff_sail.xml" attachpoint="root"/>
+        <prop actor="props/units/weapons/bolt_tower.xml" attachpoint="projectile"/>
       </props>
-      <textures><texture file="structural/celt_ship.png" name="baseTex"/></textures>
+      <textures>
+        <texture file="structural/celt_ship.png" name="baseTex"/>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
     </variant>
   </group>
+  <material>no_trans_norm_spec.xml</material>
 </actor>

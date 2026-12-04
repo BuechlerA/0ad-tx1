@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,12 +18,14 @@
 #ifndef INCLUDED_MESSAGES
 #define INCLUDED_MESSAGES
 
-#ifndef MESSAGES_SKIP_SETUP
-#include "MessagesSetup.h"
-#endif
-
-#include <vector>
+#include <cstdint>
 #include <string>
+#include <vector>
+
+// Opens namespace AtlasMessage, closes it on second inclusion!
+#ifndef MESSAGES_SKIP_SETUP
+#include "MessagesSetup.h" // IWYU pragma: keep
+#endif
 
 // TODO: organisation, documentation, etc
 
@@ -220,6 +222,11 @@ QUERY(GetRMSData,
 		((std::vector<std::string>, data))
 		);
 
+QUERY(ExpandBiomes,
+		,
+		((std::vector<std::string>, biomes))
+		);
+
 COMMAND(ResizeMap, NOMERGE,
 		((int, tiles))
 		((int, offsetX))
@@ -243,7 +250,7 @@ QUERY(VFSFileRealPath,
 
 QUERY(GetCivData,
 		,
-		((std::vector<std::string>, data))
+		((std::vector<std::vector<std::wstring>>, data))
 		);
 
 QUERY(GetVictoryConditionData,
@@ -273,26 +280,7 @@ MESSAGE(MessageTrace,
 
 MESSAGE(Screenshot,
 		((bool, big))
-		((int, tiles)) // For big screenshots: the final image will be (640*tiles)x(480*tiles)
 		);
-
-#ifndef MESSAGES_SKIP_STRUCTS
-struct sCinemaRecordCB
-{
-	unsigned char* buffer;
-};
-SHAREABLE_STRUCT(sCinemaRecordCB);
-#endif
-
-QUERY(CinemaRecord,
-	  ((std::wstring, path))
-	  ((int, framerate))
-	  ((float, duration))
-	  ((int, width))
-	  ((int, height))
-	  ((Callback<sCinemaRecordCB>, cb))
-	  ,
-	  );
 
 //////////////////////////////////////////////////////////////////////////
 
@@ -315,6 +303,11 @@ QUERY(GetTerrainGroups,
 	  ((std::vector<std::wstring>, groupNames))
 	  );
 
+QUERY(GetTerrainGroupTextures,
+	  ((std::wstring, groupName)),
+	  ((std::vector<std::wstring>, names))
+	  );
+
 #ifndef MESSAGES_SKIP_STRUCTS
 struct sTerrainTexturePreview
 {
@@ -322,7 +315,7 @@ struct sTerrainTexturePreview
 	Shareable<bool> loaded;
 	Shareable<int> imageWidth;
 	Shareable<int> imageHeight;
-	Shareable<std::vector<unsigned char> > imageData; // RGB*width*height
+	Shareable<std::vector<unsigned char>> imageData; // RGB*width*height
 };
 SHAREABLE_STRUCT(sTerrainTexturePreview);
 #endif
@@ -753,7 +746,7 @@ QUERY(GetSelectedObjectsTemplateNames,
 
 
 #ifndef MESSAGES_SKIP_SETUP
-#include "MessagesSetup.h"
+#include "MessagesSetup.h" // IWYU pragma: keep
 #endif
 
 #endif // INCLUDED_MESSAGES

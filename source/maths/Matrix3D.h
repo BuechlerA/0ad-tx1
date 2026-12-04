@@ -1,4 +1,4 @@
-/* Copyright (C) 2019 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -26,9 +26,11 @@
 #include "maths/Vector3D.h"
 #include "maths/Vector4D.h"
 
+#include <cstddef>
+#include <span>
+
 class CQuaternion;
 
-/////////////////////////////////////////////////////////////////////////
 // CMatrix3D: a 4x4 matrix class for common operations in 3D
 class CMatrix3D
 {
@@ -37,8 +39,10 @@ public:
 	// or via a flat or 2d array
 	// NOTE: _xy means row x, column y in the mathematical notation of this matrix, so don't be
 	// fooled by the way they're listed below
-	union {
-		struct {
+	union
+	{
+		struct
+		{
 			float _11, _21, _31, _41;
 			float _12, _22, _32, _42;
 			float _13, _23, _33, _43;
@@ -68,6 +72,14 @@ public:
 	}
 
 	CMatrix3D(float data[]) :
+		_11(data[0]), _21(data[1]), _31(data[2]), _41(data[3]),
+		_12(data[4]), _22(data[5]), _32(data[6]), _42(data[7]),
+		_13(data[8]), _23(data[9]), _33(data[10]), _43(data[11]),
+		_14(data[12]), _24(data[13]), _34(data[14]), _44(data[15])
+	{
+	}
+
+	CMatrix3D(const float data[]) :
 		_11(data[0]), _21(data[1]), _31(data[2]), _41(data[3]),
 		_12(data[4]), _22(data[5]), _32(data[6]), _42(data[7]),
 		_13(data[8]), _23(data[9]), _33(data[10]), _43(data[11]),
@@ -126,7 +138,7 @@ public:
 	// matrix multiplication/assignment
 	CMatrix3D& operator*=(const CMatrix3D &matrix)
 	{
-		Concatenate(matrix);
+		*this = *this * matrix;
 		return *this;
 	}
 
@@ -181,7 +193,7 @@ public:
 	void SetIdentity();
 	// set this matrix to the zero matrix
 	void SetZero();
-	// set this matrix to the orthogonal projection matrix (as with glOrtho)
+	// set this matrix to the orthogonal projection matrix
 	void SetOrtho(float left, float right, float bottom, float top, float near, float far);
 	// set this matrix to the perspective projection matrix
 	void SetPerspective(float fov, float aspect, float near, float far);
@@ -320,6 +332,20 @@ public:
 	// rotate a vector by the transpose of this matrix
 	void RotateTransposed(const CVector3D& vector,CVector3D& result) const;
 	CVector3D RotateTransposed(const CVector3D& vector) const;
+
+	// Returns 16 element array of floats, e.g. for mat4 uniforms.
+	std::span<const float, 16> AsFloatArray() const
+	{
+		// Additional check to prevent a weird compiler has a different
+		// alignement for an array and a class members.
+		static_assert(
+			sizeof(CMatrix3D) == sizeof(float) * 16u &&
+			offsetof(CMatrix3D, _data) == 0 &&
+			offsetof(CMatrix3D, _11) == 0 &&
+			offsetof(CMatrix3D, _44) == sizeof(float) * 15u,
+			"CMatrix3D should be properly layouted to use AsFloatArray");
+		return std::span<const float, 16>(_data);
+	}
 };
 
 #endif // INCLUDED_MATRIX3D

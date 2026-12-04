@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,13 +19,15 @@
 #define INCLUDED_CANVAS2D
 
 #include "graphics/Texture.h"
-#include "maths/Vector2D.h"
 
+#include <cstdint>
+#include <memory>
 #include <vector>
 
 class CRect;
 class CTextRenderer;
-
+class CVector2D;
+namespace Renderer::Backend { class IDeviceCommandContext; }
 struct CColor;
 
 // Encapsulates 2D drawing functionality to hide and optimize
@@ -33,7 +35,9 @@ struct CColor;
 class CCanvas2D
 {
 public:
-	CCanvas2D();
+	CCanvas2D(
+		const uint32_t widthInPixels, const uint32_t heightInPixels, const float scale,
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 	~CCanvas2D();
 
 	CCanvas2D(const CCanvas2D&) = delete;
@@ -60,15 +64,25 @@ public:
 	 * The texture color is blended with its own grayscale version according to
 	 * the grayscale factor.
 	 */
-	void DrawTexture(CTexturePtr texture,
-		const CRect& destination, const CRect& source,
+	void DrawTexture(
+		const CTexturePtr& texture, const CRect& destination, const CRect& source,
 		const CColor& multiply, const CColor& add, const float grayscaleFactor);
 
 	/**
 	 * A simpler version of the previous one, draws the texture into the
 	 * destination rect without color modifications.
 	 */
-	void DrawTexture(CTexturePtr texture, const CRect& destination);
+	void DrawTexture(const CTexturePtr& texture, const CRect& destination);
+
+	/**
+	 * A similar to the original one, draws the texture into the
+	 * destination rect but rotates it first around the origin point by angle
+	 * radians (a positive angle denotes a clockwise rotation).
+	 */
+	void DrawRotatedTexture(
+		const CTexturePtr& texture, const CRect& destination, const CRect& source,
+		const CColor& multiply, const CColor& add, const float grayscaleFactor,
+		const CVector2D& origin, const float angle);
 
 	/**
 	 * Draws a text using canvas materials.
@@ -76,7 +90,37 @@ public:
 	void DrawText(CTextRenderer& textRenderer);
 
 	/**
-	 * Unbinds all binded resources and clears caches. Frequent calls might
+	 * Adds the scissor rect to a scissor stack. The only top scissor is
+	 * applied. It's recommended to use as few nested scissors as possible.
+	 */
+	void PushScissor(const CRect& scissor);
+
+	/**
+	 * Removes the top scissor rect from a scissor stack. The stack must not be
+	 * empty.
+	 */
+	void PopScissor();
+
+	class ScopedScissor
+	{
+	public:
+		ScopedScissor(CCanvas2D& canvas, const CRect& scissor)
+			: m_Canvas(canvas)
+		{
+			m_Canvas.PushScissor(scissor);
+		}
+
+		~ScopedScissor()
+		{
+			m_Canvas.PopScissor();
+		}
+
+	private:
+		CCanvas2D& m_Canvas;
+	};
+
+	/**
+	 * Unbinds all bound resources and clears caches. Frequent calls might
 	 * affect performance. Useful to call a custom rendering code.
 	 */
 	void Flush();

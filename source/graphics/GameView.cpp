@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,60 +19,57 @@
 
 #include "GameView.h"
 
+#include "graphics/Camera.h"
 #include "graphics/CameraController.h"
 #include "graphics/CinemaManager.h"
 #include "graphics/ColladaManager.h"
-#include "graphics/HFTracer.h"
+#include "graphics/ICameraController.h"
 #include "graphics/LOSTexture.h"
-#include "graphics/LightEnv.h"
+#include "graphics/MeshManager.h"
 #include "graphics/MiniMapTexture.h"
-#include "graphics/Model.h"
 #include "graphics/ObjectManager.h"
 #include "graphics/Patch.h"
 #include "graphics/SkeletonAnimManager.h"
-#include "graphics/SmoothedValue.h"
 #include "graphics/Terrain.h"
 #include "graphics/TerrainTextureManager.h"
 #include "graphics/TerritoryTexture.h"
-#include "graphics/Unit.h"
-#include "graphics/UnitManager.h"
+#include "lib/external_libraries/libsdl.h"
 #include "lib/input.h"
-#include "lib/timer.h"
+#include "lib/posix/posix_types.h"
 #include "lobby/IXmppClient.h"
 #include "maths/BoundingBoxAligned.h"
-#include "maths/MathUtil.h"
-#include "maths/Matrix3D.h"
-#include "maths/Quaternion.h"
-#include "ps/ConfigDB.h"
+#include "maths/Frustum.h"
+#include "maths/Vector3D.h"
 #include "ps/Filesystem.h"
 #include "ps/Game.h"
 #include "ps/Globals.h"
 #include "ps/Hotkey.h"
 #include "ps/Loader.h"
-#include "ps/LoaderThunks.h"
 #include "ps/Profile.h"
-#include "ps/Pyrogenesis.h"
 #include "ps/TouchInput.h"
 #include "ps/World.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/WaterManager.h"
 #include "simulation2/Simulation2.h"
-#include "simulation2/components/ICmpPosition.h"
-#include "simulation2/components/ICmpRangeManager.h"
 
 #include <memory>
+#include <string>
+
+namespace Renderer::Backend { class IDevice; }
+namespace Renderer::Backend { class IDeviceCommandContext; }
 
 class CGameViewImpl
 {
 	NONCOPYABLE(CGameViewImpl);
 public:
-	CGameViewImpl(CGame* game)
+	CGameViewImpl(Renderer::Backend::IDevice* device, CGame* game)
 		: Game(game),
 		ColladaManager(g_VFS), MeshManager(ColladaManager), SkeletonAnimManager(ColladaManager),
 		ObjectManager(MeshManager, SkeletonAnimManager, *game->GetSimulation2()),
 		LOSTexture(*game->GetSimulation2()),
 		TerritoryTexture(*game->GetSimulation2()),
-		MiniMapTexture(*game->GetSimulation2()),
+		MiniMapTexture(device, *game->GetSimulation2()),
 		ViewCamera(),
 		CullCamera(),
 		LockCullCamera(false),
@@ -122,12 +119,6 @@ public:
 	 */
 	bool Culling;
 
-	/**
-	 * Cache global lighting environment. This is used  to check whether the
-	 * environment has changed during the last frame, so that vertex data can be updated etc.
-	 */
-	CLightEnv CachedLightEnv;
-
 	CCinemaManager CinemaManager;
 
 	/**
@@ -163,11 +154,11 @@ void CGameView::SetConstrainCameraEnabled(bool enabled)
 
 #undef IMPLEMENT_BOOLEAN_SETTING
 
-CGameView::CGameView(CGame *pGame):
-	m(new CGameViewImpl(pGame))
+CGameView::CGameView(Renderer::Backend::IDevice* device, CGame *pGame):
+	m(new CGameViewImpl(device, pGame))
 {
 	m->CullCamera = m->ViewCamera;
-	g_Renderer.SetSceneCamera(m->ViewCamera, m->CullCamera);
+	g_Renderer.GetSceneRenderer().SetSceneCamera(m->ViewCamera, m->CullCamera);
 }
 
 CGameView::~CGameView()
@@ -212,19 +203,23 @@ CMiniMapTexture& CGameView::GetMiniMapTexture()
 	return m->MiniMapTexture;
 }
 
-int CGameView::Initialize()
-{
-	m->CameraController->LoadConfig();
-	return 0;
-}
-
 void CGameView::RegisterInit()
 {
 	// CGameView init
-	RegMemFun(this, &CGameView::Initialize, L"CGameView init", 1);
+	LDR_Register([this](const double)
+	{
+		m->CameraController->LoadConfig();
+		return 0;
+	}, L"CGameView init", 1);
 
-	RegMemFun(g_TexMan.GetSingletonPtr(), &CTerrainTextureManager::LoadTerrainTextures, L"LoadTerrainTextures", 60);
-	RegMemFun(g_Renderer.GetSingletonPtr(), &CRenderer::LoadAlphaMaps, L"LoadAlphaMaps", 5);
+	LDR_Register([](const double)
+	{
+		return g_TexMan.StartTerrainTextures();
+	}, L"StartTerrainTextures", 1);
+	LDR_Register([](const double)
+	{
+		return g_TexMan.PollTerrainTextures();
+	}, L"PollTerrainTextures", 60);
 }
 
 void CGameView::BeginFrame()
@@ -234,16 +229,27 @@ void CGameView::BeginFrame()
 		// Set up cull camera
 		m->CullCamera = m->ViewCamera;
 	}
-	g_Renderer.SetSceneCamera(m->ViewCamera, m->CullCamera);
-
-	CheckLightEnv();
+	g_Renderer.GetSceneRenderer().SetSceneCamera(m->ViewCamera, m->CullCamera);
 
 	m->Game->CachePlayerColors();
 }
 
-void CGameView::Render()
+void CGameView::Prepare(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-	g_Renderer.RenderScene(*this);
+	g_Renderer.GetSceneRenderer().PrepareScene(deviceCommandContext, *this);
+}
+
+void CGameView::Render(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
+{
+	g_Renderer.GetSceneRenderer().RenderScene(deviceCommandContext);
+}
+
+void CGameView::RenderOverlays(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
+{
+	g_Renderer.GetSceneRenderer().RenderSceneOverlays(deviceCommandContext);
 }
 
 ///////////////////////////////////////////////////////////
@@ -254,16 +260,16 @@ void CGameView::EnumerateObjects(const CFrustum& frustum, SceneCollector* c)
 	{
 	PROFILE3("submit terrain");
 
-	CTerrain* pTerrain = m->Game->GetWorld()->GetTerrain();
-	float waterHeight = g_Renderer.GetWaterManager()->m_WaterHeight + 0.001f;
-	const ssize_t patchesPerSide = pTerrain->GetPatchesPerSide();
+	const CTerrain& terrain = m->Game->GetWorld()->GetTerrain();
+	float waterHeight = g_Renderer.GetSceneRenderer().GetWaterManager().m_WaterHeight + 0.001f;
+	const ssize_t patchesPerSide = terrain.GetPatchesPerSide();
 
 	// find out which patches will be drawn
 	for (ssize_t j=0; j<patchesPerSide; ++j)
 	{
 		for (ssize_t i=0; i<patchesPerSide; ++i)
 		{
-			CPatch* patch=pTerrain->GetPatch(i,j);	// can't fail
+			CPatch* const patch = terrain.GetPatch(i,j);	// can't fail
 
 			// If the patch is underwater, calculate a bounding box that also contains the water plane
 			CBoundingBoxAligned bounds = patch->GetWorldBounds();
@@ -279,32 +285,10 @@ void CGameView::EnumerateObjects(const CFrustum& frustum, SceneCollector* c)
 	m->Game->GetSimulation2()->RenderSubmit(*c, frustum, m->Culling);
 }
 
-
-void CGameView::CheckLightEnv()
-{
-	if (m->CachedLightEnv == g_LightEnv)
-		return;
-
-	m->CachedLightEnv = g_LightEnv;
-	CTerrain* pTerrain = m->Game->GetWorld()->GetTerrain();
-
-	if (!pTerrain)
-		return;
-
-	PROFILE("update light env");
-	pTerrain->MakeDirty(RENDERDATA_UPDATE_COLOR);
-
-	const std::vector<CUnit*>& units = m->Game->GetWorld()->GetUnitManager().GetUnits();
-	for (size_t i = 0; i < units.size(); ++i)
-		units[i]->GetModel().SetDirtyRec(RENDERDATA_UPDATE_COLOR);
-}
-
-
 void CGameView::UnloadResources()
 {
 	g_TexMan.UnloadTerrainTextures();
-	g_Renderer.UnloadAlphaMaps();
-	g_Renderer.GetWaterManager()->UnloadWaterTextures();
+	g_Renderer.GetSceneRenderer().GetWaterManager().UnloadWaterTextures();
 }
 
 void CGameView::Update(const float deltaRealTime)
@@ -389,30 +373,31 @@ InReaction CGameView::HandleEvent(const SDL_Event_* ev)
 	case SDL_HOTKEYPRESS:
 	{
 		std::string hotkey = static_cast<const char*>(ev->ev.user.data1);
+		CSceneRenderer& sceneRenderer = g_Renderer.GetSceneRenderer();
 		if (hotkey == "wireframe")
 		{
 			if (g_XmppClient && g_rankedGame == true)
 				break;
-			else if (g_Renderer.GetModelRenderMode() == SOLID)
+			else if (sceneRenderer.GetModelRenderMode() == SOLID)
 			{
-				g_Renderer.SetTerrainRenderMode(EDGED_FACES);
-				g_Renderer.SetWaterRenderMode(EDGED_FACES);
-				g_Renderer.SetModelRenderMode(EDGED_FACES);
-				g_Renderer.SetOverlayRenderMode(EDGED_FACES);
+				sceneRenderer.SetTerrainRenderMode(EDGED_FACES);
+				sceneRenderer.SetWaterRenderMode(EDGED_FACES);
+				sceneRenderer.SetModelRenderMode(EDGED_FACES);
+				sceneRenderer.SetOverlayRenderMode(EDGED_FACES);
 			}
-			else if (g_Renderer.GetModelRenderMode() == EDGED_FACES)
+			else if (sceneRenderer.GetModelRenderMode() == EDGED_FACES)
 			{
-				g_Renderer.SetTerrainRenderMode(WIREFRAME);
-				g_Renderer.SetWaterRenderMode(WIREFRAME);
-				g_Renderer.SetModelRenderMode(WIREFRAME);
-				g_Renderer.SetOverlayRenderMode(WIREFRAME);
+				sceneRenderer.SetTerrainRenderMode(WIREFRAME);
+				sceneRenderer.SetWaterRenderMode(WIREFRAME);
+				sceneRenderer.SetModelRenderMode(WIREFRAME);
+				sceneRenderer.SetOverlayRenderMode(WIREFRAME);
 			}
 			else
 			{
-				g_Renderer.SetTerrainRenderMode(SOLID);
-				g_Renderer.SetWaterRenderMode(SOLID);
-				g_Renderer.SetModelRenderMode(SOLID);
-				g_Renderer.SetOverlayRenderMode(SOLID);
+				sceneRenderer.SetTerrainRenderMode(SOLID);
+				sceneRenderer.SetWaterRenderMode(SOLID);
+				sceneRenderer.SetModelRenderMode(SOLID);
+				sceneRenderer.SetOverlayRenderMode(SOLID);
 			}
 			return IN_HANDLED;
 		}

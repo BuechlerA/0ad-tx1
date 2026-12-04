@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,6 +20,9 @@
 #include "ScriptStats.h"
 
 #include "scriptinterface/ScriptInterface.h"
+
+#include <cstdint>
+#include <js/GCAPI.h>
 
 CScriptStatsTable* g_ScriptStatsTable;
 
@@ -105,7 +108,7 @@ CStr CScriptStatsTable::GetCellText(size_t row, size_t col)
 	}
 }
 
-AbstractProfileTable* CScriptStatsTable::GetChild(size_t UNUSED(row))
+AbstractProfileTable* CScriptStatsTable::GetChild(size_t /*row*/)
 {
 	return 0;
 }

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -24,7 +24,13 @@
 #define INCLUDED_ALLOCATORS_SHARED_PTR
 
 #include "lib/alignment.h"
+#include "lib/debug.h"
+#include "lib/status.h"
 #include "lib/sysdep/rtl.h" // rtl_AllocateAligned
+#include "lib/types.h"
+
+#include <cstddef>
+#include <memory>
 
 struct DummyDeleter
 {
@@ -50,7 +56,7 @@ struct ArrayDeleter
 };
 
 // (note: uses CheckedArrayDeleter)
-LIB_API std::shared_ptr<u8> Allocate(size_t size);
+std::shared_ptr<u8> Allocate(size_t size);
 
 
 struct AlignedDeleter

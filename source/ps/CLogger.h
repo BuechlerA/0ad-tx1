@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,12 +18,16 @@
 #ifndef INCLUDED_CLOGGER
 #define INCLUDED_CLOGGER
 
+#include "lib/code_annotation.h"
+
 #include <deque>
+#include <fmt/printf.h>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <sstream>
 
-#include <fmt/printf.h>
+class CCanvas2D;
 
 class CLogger;
 extern CLogger* g_Logger;
@@ -46,6 +50,8 @@ class CLogger
 {
 	NONCOPYABLE(CLogger);
 public:
+	class ScopedReplacement;
+
 	enum ELogMethod
 	{
 		Normal,
@@ -53,12 +59,7 @@ public:
 		Warning
 	};
 
-	// Default constructor - outputs to normal log files
-	CLogger();
-
-	// Special constructor (mostly for testing) - outputs to provided streams.
-	// Can take ownership of streams and delete them in the destructor.
-	CLogger(std::ostream* mainLog, std::ostream* interestingLog, bool takeOwnership, bool useDebugPrintf);
+	CLogger(std::ostream& mainLog, std::ostream& interestingLog, const bool useDebugPrintf);
 
 	~CLogger();
 
@@ -69,7 +70,7 @@ public:
 	void WriteWarning(const char* message);
 
 	// Render recent log messages onto the screen
-	void Render();
+	void Render(CCanvas2D& canvas);
 
 private:
 	void Init();
@@ -80,18 +81,17 @@ private:
 	void CleanupRenderQueue();
 
 	// the output streams
-	std::ostream* m_MainLog;
-	std::ostream* m_InterestingLog;
-	bool m_OwnsStreams;
+	std::ostream& m_MainLog;
+	std::ostream& m_InterestingLog;
 
 	// whether errors should be reported via debug_printf (default)
 	// or suppressed (for tests that intentionally trigger errors)
 	bool m_UseDebugPrintf;
 
 	// vars to hold message counts
-	int m_NumberOfMessages;
-	int m_NumberOfErrors;
-	int m_NumberOfWarnings;
+	int m_NumberOfMessages{0};
+	int m_NumberOfErrors{0};
+	int m_NumberOfWarnings{0};
 
 	// Used for Render()
 	struct RenderedMessage
@@ -101,26 +101,60 @@ private:
 		std::string message;
 	};
 	std::deque<RenderedMessage> m_RenderMessages;
-	double m_RenderLastEraseTime;
+
+	// The logger might be constructed too early to allow us to call timer_Time(),
+	// so we'll fill in the initial value later
+	double m_RenderLastEraseTime{-1.0};
 
 	// Lock for all state modified by logging commands
 	std::mutex m_Mutex;
 };
 
 /**
- * Helper class for unit tests - captures all log output while it is in scope,
- * and returns it as a single string.
+ * Replaces `g_Logger` for as long as it's in scope.
+ */
+class CLogger::ScopedReplacement
+{
+public:
+	ScopedReplacement(std::ostream& mainLog, std::ostream& interestingLog, const bool useDebugPrintf);
+
+	ScopedReplacement(const ScopedReplacement&) = delete;
+	ScopedReplacement& operator=(const ScopedReplacement&) = delete;
+	ScopedReplacement(ScopedReplacement&&) = delete;
+	ScopedReplacement& operator=(ScopedReplacement&&) = delete;
+	~ScopedReplacement();
+
+private:
+	CLogger m_ThisLogger;
+	CLogger* m_OldLogger;
+};
+
+/**
+ * This is used in the engine to log the messages to the logfiles.
+ */
+class FileLogger
+{
+public:
+	FileLogger();
+private:
+	std::ofstream m_MainLog;
+	std::ofstream m_InterestingLog;
+	CLogger::ScopedReplacement m_ScopedReplacement;
+};
+
+/**
+ * Helper class for unit tests - captures all log output, and returns it as a
+ * single string.
  */
 class TestLogger
 {
-	NONCOPYABLE(TestLogger);
 public:
 	TestLogger();
-	~TestLogger();
+
 	std::string GetOutput();
 private:
-	CLogger* m_OldLogger;
 	std::stringstream m_Stream;
+	CLogger::ScopedReplacement m_ScopedReplacement;
 };
 
 /**
@@ -128,12 +162,10 @@ private:
  */
 class TestStdoutLogger
 {
-	NONCOPYABLE(TestStdoutLogger);
 public:
 	TestStdoutLogger();
-	~TestStdoutLogger();
 private:
-	CLogger* m_OldLogger;
+	CLogger::ScopedReplacement m_ScopedReplacement;
 };
 
 #endif

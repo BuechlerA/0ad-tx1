@@ -29,7 +29,9 @@
     <Classes datatype="tokens">MercenaryCamp</Classes>
     <Tooltip>Cheap Barracks-like structure that is buildable in neutral territory, but casts no territory influence. Train Mercenaries.</Tooltip>
     <Icon>structures/mercenary_camp.png</Icon>
-    <RequiredTechnology>phase_town</RequiredTechnology>
+    <Requirements>
+      <Techs datatype="tokens">-phase_village phase_town</Techs>
+    </Requirements>
   </Identity>
   <Loot>
     <wood>20</wood>
@@ -39,14 +41,6 @@
   <Obstruction>
     <Static width="23.5" depth="23.5"/>
   </Obstruction>
-  <ProductionQueue>
-    <Entities datatype="tokens">
-      units/{civ}/infantry_spearman_merc_b
-      units/{civ}/infantry_swordsman_merc_b
-      units/{civ}/cavalry_spearman_merc_b
-      units/{civ}/cavalry_javelineer_merc_b
-    </Entities>
-  </ProductionQueue>
   <Sound>
     <SoundGroups>
       <select>interface/select/building/sel_gymnasium.xml</select>
@@ -57,6 +51,14 @@
     <DecayRate>1</DecayRate>
   </TerritoryDecay>
   <TerritoryInfluence disable=""/>
+  <Trainer>
+    <Entities datatype="tokens">
+      units/{civ}/infantry_spearman_merc_b
+      units/{civ}/infantry_swordsman_merc_b
+      units/{civ}/cavalry_spearman_merc_b
+      units/{civ}/cavalry_javelineer_merc_b
+    </Entities>
+  </Trainer>
   <VisualActor>
     <Actor>structures/ptolemies/settlement.xml</Actor>
     <FoundationActor>structures/fndn_7x7.xml</FoundationActor>

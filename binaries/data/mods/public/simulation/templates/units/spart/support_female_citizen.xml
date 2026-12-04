@@ -9,6 +9,7 @@
   </Attack>
   <Builder>
     <Entities datatype="tokens">
+      structures/spart/gerousia
       structures/spart/syssiton
       -structures/{civ}/wallset_stone
     </Entities>
@@ -24,7 +25,7 @@
     <Lang>greek</Lang>
     <GenericName>Spartan Woman</GenericName>
     <SpecificName>Spartiâtis</SpecificName>
-    <Icon>units/spart_support_female_citizen.png</Icon>
+    <Icon>units/spart/support_female_citizen.png</Icon>
   </Identity>
   <UnitAI>
     <CanPatrol>true</CanPatrol>

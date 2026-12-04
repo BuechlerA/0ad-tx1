@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,36 +19,30 @@
 
 #include "JSON.h"
 
+#include "lib/file/vfs/vfs_path.h"
+#include "lib/status.h"
+#include "lib/types.h"
+#include "lib/utf8.h"
+#include "ps/CLogger.h"
 #include "ps/CStr.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
-#include "ps/utf16string.h"
 #include "scriptinterface/FunctionWrapper.h"
 #include "scriptinterface/ScriptExceptions.h"
 #include "scriptinterface/ScriptRequest.h"
-#include "scriptinterface/ScriptTypes.h"
 
-// Ignore warnings in SM headers.
-#if GCC_VERSION || CLANG_VERSION
-# pragma GCC diagnostic push
-# pragma GCC diagnostic ignored "-Wunused-parameter"
-# pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
-#elif MSC_VERSION
-# pragma warning(push, 1)
-#endif
-
-#include "js/JSON.h"
-
-#if GCC_VERSION || CLANG_VERSION
-# pragma GCC diagnostic pop
-#elif MSC_VERSION
-# pragma warning(pop)
-#endif
+#include <js/Exception.h>
+#include <js/JSON.h>
+#include <js/RootingAPI.h>
+#include <js/Value.h>
+#include <sstream>
+#include <string>
 
 bool Script::ParseJSON(const ScriptRequest& rq, const std::string& string_utf8, JS::MutableHandleValue out)
 {
 	std::wstring attrsW = wstring_from_utf8(string_utf8);
-	utf16string string(attrsW.begin(), attrsW.end());
-	if (JS_ParseJSON(rq.cx, reinterpret_cast<const char16_t*>(string.c_str()), (u32)string.size(), out))
+	std::u16string string(attrsW.begin(), attrsW.end());
+	if (JS_ParseJSON(rq.cx, string.c_str(), (u32)string.size(), out))
 		return true;
 
 	ScriptException::CatchPending(rq);
@@ -85,7 +79,7 @@ struct Stringifier
 {
 	static bool callback(const char16_t* buf, u32 len, void* data)
 	{
-		utf16string str(buf, buf+len);
+		std::u16string str(buf, buf+len);
 		std::wstring strw(str.begin(), str.end());
 
 		Status err; // ignore Unicode errors

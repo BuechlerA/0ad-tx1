@@ -1,4 +1,4 @@
-/* Copyright (C) 2010 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -23,12 +23,12 @@
 #include "precompiled.h"
 #include "lib/sysdep/filesystem.h"
 
-#include "lib/sysdep/cpu.h"	// cpu_CAS
+#include "lib/debug.h"
 #include "lib/sysdep/os/win/wutil.h"	// StatusFromWin
 #include "lib/sysdep/os/win/wposix/waio.h"	// waio_reopen
-#include "lib/sysdep/os/win/wposix/wtime_internal.h"	// wtime_utc_filetime_to_time_t
 #include "lib/sysdep/os/win/wposix/crt_posix.h"			// _close, _lseeki64 etc.
 
+#include <atomic>
 
 //-----------------------------------------------------------------------------
 // WDIR suballocator
@@ -56,11 +56,11 @@ struct WDIR	// POD
 };
 
 static WDIR wdir_storage;
-static volatile intptr_t wdir_in_use;
+static std::atomic<bool> wdir_in_use{ false };
 
 static inline WDIR* wdir_alloc()
 {
-	if(cpu_CAS(&wdir_in_use, 0, 1))	// gained ownership
+	if(!wdir_in_use.exchange(true))	// gained ownership
 		return &wdir_storage;
 
 	// already in use (rare) - allocate from heap
@@ -71,7 +71,7 @@ static inline void wdir_free(WDIR* d)
 {
 	if(d == &wdir_storage)
 	{
-		const bool ok = cpu_CAS(&wdir_in_use, 1, 0);	// relinquish ownership
+		const bool ok = wdir_in_use.exchange(false);	// relinquish ownership
 		ENSURE(ok);	// ensure it wasn't double-freed
 	}
 	else	// allocated from heap
@@ -82,6 +82,31 @@ static inline void wdir_free(WDIR* d)
 //-----------------------------------------------------------------------------
 // dirent.h
 //-----------------------------------------------------------------------------
+
+static const long _1e7 = 10000000;
+
+// hectonanoseconds between Windows and POSIX epoch
+static const u64 posix_epoch_hns = 0x019DB1DED53E8000;
+
+// this function avoids the pitfall of casting FILETIME* to u64*,
+// which is not safe due to differing alignment guarantees!
+// on some platforms, that would result in an exception.
+static u64 u64_from_FILETIME(const FILETIME* ft)
+{
+    return u64_from_u32(ft->dwHighDateTime, ft->dwLowDateTime);
+}
+
+// convert UTC FILETIME to seconds-since-1970 UTC:
+// we just have to subtract POSIX epoch and scale down to units of seconds.
+//
+// note: RtlTimeToSecondsSince1970 isn't officially documented,
+// so don't use that.
+static time_t wtime_utc_filetime_to_time_t(FILETIME* ft)
+{
+    u64 hns = u64_from_FILETIME(ft);
+    u64 s = (hns - posix_epoch_hns) / _1e7;
+    return static_cast<time_t>(s & 0xFFFFFFFF);
+}
 
 static bool IsValidDirectory(const OsPath& path)
 {
@@ -102,8 +127,8 @@ static bool IsValidDirectory(const OsPath& path)
 	return true;
 }
 
-
-WDIR* wopendir(const OsPath& path)
+// Return owning pointer or nullptr on error.
+[[nodiscard]] WDIR* wopendir(const OsPath& path)
 {
 	WinScopedPreserveLastError s;
 
@@ -125,7 +150,9 @@ WDIR* wopendir(const OsPath& path)
 	d->hFind = FindFirstFileW(OsString(searchPath).c_str(), &d->findData);
 	if(d->hFind != INVALID_HANDLE_VALUE)
 		return d;	// success
-	if(GetLastError() == ERROR_NO_MORE_FILES)
+
+	const DWORD nativeError{GetLastError()};
+	if(nativeError == ERROR_NO_MORE_FILES)
 		return d;	// success, but directory is empty
 
 	Status status = StatusFromWin();
@@ -134,7 +161,13 @@ WDIR* wopendir(const OsPath& path)
 	// always copying the large WDIR or findData from a temporary)
 	wdir_free(d);
 
-	WARN_IF_ERR(status);
+	if(nativeError == ERROR_PATH_NOT_FOUND)
+		// TODO: This should be displayed to the user as a LOGWARNING when this code is moved to ps/
+		debug_printf("The path \"%s\" cannot be found. It is probably a dangling link "
+			"pointing to a non-existent path.\n", path.string8().c_str());
+	else
+		WARN_IF_ERR(status);
+
 	errno = ErrnoFromStatus(status);
 
 	return 0;
@@ -208,7 +241,7 @@ int wclosedir(WDIR* d)
 int wopen(const OsPath& pathname, int oflag)
 {
 	ENSURE(!(oflag & O_CREAT));	// must specify mode_arg if O_CREAT
-	return wopen(OsString(pathname).c_str(), oflag, _S_IREAD|_S_IWRITE);
+	return wopen(OsString(pathname), oflag, _S_IREAD|_S_IWRITE);
 }
 
 
@@ -253,29 +286,6 @@ int wclose(int fd)
 }
 
 
-//-----------------------------------------------------------------------------
-// unistd.h
-//-----------------------------------------------------------------------------
-
-// we don't want to #define read to _read, since that's a fairly common
-// identifier. therefore, translate from MS CRT names via thunk functions.
-// efficiency is less important, and the overhead could be optimized away.
-
-int read(int fd, void* buf, size_t nbytes)
-{
-	return _read(fd, buf, (int)nbytes);
-}
-
-int write(int fd, void* buf, size_t nbytes)
-{
-	return _write(fd, buf, (int)nbytes);
-}
-
-off_t lseek(int fd, off_t ofs, int whence)
-{
-	return _lseeki64(fd, ofs, whence);
-}
-
 
 int wtruncate(const OsPath& pathname, off_t length)
 {
@@ -300,12 +310,6 @@ int wunlink(const OsPath& pathname)
 int wrmdir(const OsPath& path)
 {
 	return _wrmdir(OsString(path).c_str());
-}
-
-
-int wrename(const OsPath& pathnameOld, const OsPath& pathnameNew)
-{
-	return _wrename(OsString(pathnameOld).c_str(), OsString(pathnameNew).c_str());
 }
 
 
@@ -337,7 +341,7 @@ static int ErrnoFromCreateDirectory()
 	}
 }
 
-int wmkdir(const OsPath& path, mode_t UNUSED(mode))
+int wmkdir(const OsPath& path, mode_t)
 {
 	if(!CreateDirectoryW(OsString(path).c_str(), (LPSECURITY_ATTRIBUTES)NULL))
 	{

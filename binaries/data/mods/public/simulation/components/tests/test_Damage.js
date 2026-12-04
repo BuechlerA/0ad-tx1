@@ -16,6 +16,7 @@ Engine.LoadHelperScript("Player.js");
 Engine.LoadHelperScript("Position.js");
 Engine.LoadHelperScript("ValueModification.js");
 Engine.LoadComponentScript("interfaces/DelayedDamage.js");
+Engine.LoadComponentScript("interfaces/Diplomacy.js");
 Engine.LoadComponentScript("interfaces/Health.js");
 Engine.LoadComponentScript("interfaces/Loot.js");
 Engine.LoadComponentScript("interfaces/Promotion.js");
@@ -31,12 +32,12 @@ function Test_Generic()
 {
 	ResetState();
 
-	let cmpTimer = ConstructComponent(SYSTEM_ENTITY, "Timer");
+	const cmpTimer = ConstructComponent(SYSTEM_ENTITY, "Timer");
 	cmpTimer.OnUpdate({ "turnLength": 1 });
-	let attacker = 11;
+	const attacker = 11;
 	let atkPlayerEntity = 1;
-	let attackerOwner = 6;
-	let cmpAttack = ConstructComponent(attacker, "Attack",
+	const attackerOwner = 6;
+	const cmpAttack = ConstructComponent(attacker, "Attack",
 		{
 			"Ranged": {
 				"Damage": {
@@ -44,7 +45,7 @@ function Test_Generic()
 				},
 				"MaxRange": 50,
 				"MinRange": 0,
-				"Delay": 0,
+				"EffectDelay": 0,
 				"Projectile": {
 					"Speed": 75.0,
 					"Spread": 0.5,
@@ -54,17 +55,17 @@ function Test_Generic()
 				}
 			}
 		});
-	let damage = 5;
-	let target = 21;
-	let targetOwner = 7;
-	let targetPos = new Vector3D(3, 0, 3);
+	const damage = 5;
+	const target = 21;
+	const targetOwner = 7;
+	const targetPos = new Vector3D(3, 0, 3);
 
 	let type = "Melee";
 	let damageTaken = false;
 
 	cmpAttack.GetAttackStrengths = attackType => ({ "Hack": 0, "Pierce": 0, "Crush": damage });
 
-	let data = {
+	const data = {
 		"type": "Melee",
 		"attackData": {
 			"Damage": { "Hack": 0, "Pierce": 0, "Crush": damage },
@@ -77,7 +78,7 @@ function Test_Generic()
 		"direction": new Vector3D(1, 0, 0)
 	};
 
-	AddMock(atkPlayerEntity, IID_Player, {
+	AddMock(atkPlayerEntity, IID_Diplomacy, {
 		"GetEnemies": () => [targetOwner]
 	});
 
@@ -161,7 +162,7 @@ function Test_Generic()
 	TestDamage();
 
 	atkPlayerEntity = 1;
-	AddMock(atkPlayerEntity, IID_Player, {
+	AddMock(atkPlayerEntity, IID_Diplomacy, {
 		"GetEnemies": () => [2, 3]
 	});
 	TS_ASSERT_UNEVAL_EQUALS(AttackHelper.GetPlayersToDamage(atkPlayerEntity, true), [0, 1, 2, 3, 4]);
@@ -180,7 +181,7 @@ function TestLinearSplashDamage()
 
 	const origin = new Vector2D(0, 0);
 
-	let data = {
+	const data = {
 		"type": "Ranged",
 		"attackData": { "Damage": { "Hack": 100, "Pierce": 0, "Crush": 0 } },
 		"attacker": attacker,
@@ -192,14 +193,14 @@ function TestLinearSplashDamage()
 		"friendlyFire": false,
 	};
 
-	let fallOff = function(x, y)
+	const fallOff = function(x, y)
 	{
 		return (1 - x * x / (data.radius * data.radius)) * (1 - 25 * y * y / (data.radius * data.radius));
 	};
 
-	let hitEnts = new Set();
+	const hitEnts = new Set();
 
-	AddMock(attackerOwner, IID_Player, {
+	AddMock(attackerOwner, IID_Diplomacy, {
 		"GetEnemies": () => [2]
 	});
 
@@ -288,14 +289,14 @@ function TestCircularSplashDamage()
 	Engine.PostMessage = (ent, iid, message) => {};
 
 	const radius = 10;
-	let attackerOwner = 1;
+	const attackerOwner = 1;
 
-	let fallOff = function(r)
+	const fallOff = function(r)
 	{
 		return 1 - r * r / (radius * radius);
 	};
 
-	AddMock(attackerOwner, IID_Player, {
+	AddMock(attackerOwner, IID_Diplomacy, {
 		"GetEnemies": () => [2]
 	});
 
@@ -372,21 +373,21 @@ function TestCircularSplashDamage()
 		}
 	});
 
-	let cmphealth64 = AddMock(64, IID_Health, {
+	const cmphealth64 = AddMock(64, IID_Health, {
 		"TakeDamage": (amount, __, ___) => {
 			TS_ASSERT_EQUALS(amount, 0);
 			return { "healthChange": -amount };
 		}
 	});
-	let spy64 = new Spy(cmphealth64, "TakeDamage");
+	const spy64 = new Spy(cmphealth64, "TakeDamage");
 
-	let cmpHealth65 = AddMock(65, IID_Health, {
+	const cmpHealth65 = AddMock(65, IID_Health, {
 		"TakeDamage": (amount, __, ___) => {
 			TS_ASSERT_EQUALS(amount, 100 * fallOff(2));
 			return { "healthChange": -amount };
 		}
 	});
-	let spy65 = new Spy(cmpHealth65, "TakeDamage");
+	const spy65 = new Spy(cmpHealth65, "TakeDamage");
 
 	AttackHelper.CauseDamageOverArea({
 		"type": "Ranged",
@@ -410,12 +411,12 @@ function Test_MissileHit()
 	ResetState();
 	Engine.PostMessage = (ent, iid, message) => {};
 
-	let cmpDelayedDamage = ConstructComponent(SYSTEM_ENTITY, "DelayedDamage");
+	const cmpDelayedDamage = ConstructComponent(SYSTEM_ENTITY, "DelayedDamage");
 
-	let target = 60;
-	let targetOwner = 1;
-	let targetPos = new Vector3D(3, 10, 0);
-	let hitEnts = new Set();
+	const target = 60;
+	const targetOwner = 1;
+	const targetPos = new Vector3D(3, 10, 0);
+	const hitEnts = new Set();
 
 	AddMock(SYSTEM_ENTITY, IID_Timer, {
 		"GetLatestTurnLength": () => 500
@@ -423,7 +424,7 @@ function Test_MissileHit()
 
 	const radius = 10;
 
-	let data = {
+	const data = {
 		"type": "Ranged",
 		"attackData": { "Damage": { "Hack": 0, "Pierce": 100, "Crush": 0 } },
 		"target": 60,
@@ -474,7 +475,7 @@ function Test_MissileHit()
 		"IsInWorld": () => true,
 	});
 
-	AddMock(10, IID_Player, {
+	AddMock(10, IID_Diplomacy, {
 		"GetEnemies": () => [2]
 	});
 
@@ -607,8 +608,8 @@ function Test_MissileHit()
 		"DistanceToPoint": (ent) => 0
 	});
 
-	let bonus = { "BonusCav": { "Classes": "Cavalry", "Multiplier": 400 } };
-	let splashBonus = { "BonusCav": { "Classes": "Cavalry", "Multiplier": 10000 } };
+	const bonus = { "BonusCav": { "Classes": "Cavalry", "Multiplier": 400 } };
+	const splashBonus = { "BonusCav": { "Classes": "Cavalry", "Multiplier": 10000 } };
 
 	AddMock(61, IID_Identity, {
 		"GetClassesList": () => ["Cavalry"],

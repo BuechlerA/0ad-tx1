@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,21 +20,46 @@
 #include "gui/GUIManager.h"
 
 #include "gui/CGUI.h"
+#include "lib/external_libraries/libsdl.h"
+#include "lib/file/file_system.h"
+#include "lib/file/vfs/vfs.h"
+#include "lib/input.h"
+#include "lib/path.h"
+#include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/ConfigDB.h"
 #include "ps/Filesystem.h"
 #include "ps/GameSetup/GameSetup.h"
 #include "ps/Hotkey.h"
 #include "ps/XML/Xeromyces.h"
-#include "scriptinterface/ScriptRequest.h"
-#include "scriptinterface/ScriptInterface.h"
-#include "scriptinterface/StructuredClone.h"
+#include "scriptinterface/FunctionWrapper.h"
 #include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
+#include "scriptinterface/StructuredClone.h"
 
+#include <SDL_events.h>
+#include <SDL_scancode.h>
+#include <array>
+#include <js/CallArgs.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
 #include <memory>
+#include <optional>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
+#include <variant>
+
+#include "js/Promise.h"
 
 class TestGuiManager : public CxxTest::TestSuite
 {
 	std::unique_ptr<CConfigDB> configDB;
+	std::optional<CXeromycesEngine> xeromycesEngine;
+	std::optional<ScriptInterface> scriptInterface;
 public:
 
 	void setUp()
@@ -45,15 +70,17 @@ public:
 
 		configDB = std::make_unique<CConfigDB>();
 
-		CXeromyces::Startup();
+		xeromycesEngine.emplace();
 
-		g_GUI = new CGUIManager();
+		scriptInterface.emplace("Engine", "GUIManager", *g_ScriptContext);
+		g_GUI = new CGUIManager{*g_ScriptContext, *scriptInterface};
 	}
 
 	void tearDown()
 	{
 		delete g_GUI;
-		CXeromyces::Terminate();
+		scriptInterface.reset();
+		xeromycesEngine.reset();
 		configDB.reset();
 		g_VFS.reset();
 		DeleteDirectory(DataDir()/"_testcache");
@@ -62,13 +89,12 @@ public:
 	void test_EventObject()
 	{
 		// Load up a test page.
-		const ScriptInterface& scriptInterface = *(g_GUI->GetScriptInterface());
-		ScriptRequest rq(scriptInterface);
+		ScriptRequest rq{g_GUI->GetScriptInterface()};
 		JS::RootedValue val(rq.cx);
 		Script::CreateObject(rq, &val);
 
 		Script::StructuredClone data = Script::WriteStructuredClone(rq, JS::NullHandleValue);
-		g_GUI->PushPage(L"event/page_event.xml", data, JS::UndefinedHandleValue);
+		g_GUI->OpenChildPage(L"event/page_event.xml", data);
 
 		const ScriptInterface& pageScriptInterface = *(g_GUI->GetActiveGUI()->GetScriptInterface());
 		ScriptRequest prq(pageScriptInterface);
@@ -126,13 +152,12 @@ public:
 		LoadHotkeys(*configDB);
 
 		// Load up a test page.
-		const ScriptInterface& scriptInterface = *(g_GUI->GetScriptInterface());
-		ScriptRequest rq(scriptInterface);
+		ScriptRequest rq{g_GUI->GetScriptInterface()};
 		JS::RootedValue val(rq.cx);
 		Script::CreateObject(rq, &val);
 
 		Script::StructuredClone data = Script::WriteStructuredClone(rq, JS::NullHandleValue);
-		g_GUI->PushPage(L"hotkey/page_hotkey.xml", data, JS::UndefinedHandleValue);
+		g_GUI->OpenChildPage(L"hotkey/page_hotkey.xml", data);
 
 		// Press 'a'.
 		SDL_Event_ hotkeyNotification;
@@ -198,28 +223,106 @@ public:
 		UnloadHotkeys();
 	}
 
+	static void CloseTopmostPage()
+	{
+		ScriptRequest rq{g_GUI->GetActiveGUI()->GetScriptInterface()};
+		JS::RootedValue global{rq.cx, rq.globalValue()};
+		TS_ASSERT(ScriptFunction::CallVoid(rq, global, "closePageCallback"));
+		// Check whether promises are settled in the page stack and flush the stack.
+		g_GUI->TickObjects();
+	}
+
 	void test_PageRegainedFocusEvent()
 	{
-		// Load up a test page.
-		const ScriptInterface& scriptInterface = *(g_GUI->GetScriptInterface());
-		ScriptRequest rq(scriptInterface);
-		JS::RootedValue val(rq.cx);
-		Script::CreateObject(rq, &val);
+		ScriptRequest rq{g_GUI->GetScriptInterface()};
+		const Script::StructuredClone undefined{
+			Script::WriteStructuredClone(rq, JS::UndefinedHandleValue)};
 
-		Script::StructuredClone data = Script::WriteStructuredClone(rq, JS::NullHandleValue);
-		g_GUI->PushPage(L"regainFocus/page_emptyPage.xml", data, JS::UndefinedHandleValue);
-
-		const ScriptInterface& pageScriptInterface = *(g_GUI->GetActiveGUI()->GetScriptInterface());
-		ScriptRequest prq(pageScriptInterface);
-		JS::RootedValue global(prq.cx, prq.globalValue());
-
-		g_GUI->PushPage(L"regainFocus/page_emptyPage.xml", data, JS::UndefinedHandleValue);
-		g_GUI->PopPage(data);
+		TS_ASSERT_EQUALS(g_GUI->GetPageCount(), 0);
+		g_GUI->OpenChildPage(L"regainFocus/page_emptyPage.xml", undefined);
+		TS_ASSERT_EQUALS(g_GUI->GetPageCount(), 1);
 
 		// This page instantly pushes an empty page with a callback that pops another page again.
-		g_GUI->PushPage(L"regainFocus/page_pushWithPopOnInit.xml", data, JS::UndefinedHandleValue);
+		g_GUI->OpenChildPage(L"regainFocus/page_pushWithPopOnInit.xml", undefined);
+		TS_ASSERT_EQUALS(g_GUI->GetPageCount(), 3);
 
-		// Pop the empty page and trigger the callback (effectively pops twice).
-		g_GUI->PopPage(data);
+		// Pop the empty page and execute the continuation.
+		CloseTopmostPage();
+		TS_ASSERT_EQUALS(g_GUI->GetPageCount(), 1);
+
+		CloseTopmostPage();
+		TS_ASSERT_EQUALS(g_GUI->GetPageCount(), 0);
+	}
+
+	void test_ResolveReject()
+	{
+		TestLogger logger;
+		constexpr std::array<std::tuple<bool, JS::PromiseState>, 2> testSteps{{
+			{false, JS::PromiseState::Fulfilled},
+			{true, JS::PromiseState::Rejected}}};
+
+		const ScriptRequest rq{g_GUI->GetScriptInterface()};
+
+		const Script::StructuredClone undefined{
+			Script::WriteStructuredClone(rq, JS::UndefinedHandleValue)};
+		g_GUI->OpenChildPage(L"regainFocus/page_emptyPage.xml", undefined);
+
+
+		for (const auto& [reject, result] : testSteps)
+		{
+			const JS::RootedValue value{rq.cx, JS::BooleanValue(reject)};
+			const Script::StructuredClone clonedValue{Script::WriteStructuredClone(rq, value)};
+
+			const JS::RootedValue promise{rq.cx,
+				g_GUI->OpenChildPage(L"resolveReject/page_resolveReject.xml", clonedValue)};
+
+			// Check whether promises are settled in the page stack and flush the stack.
+			g_GUI->TickObjects();
+			const JS::RootedObject promiseObject{rq.cx, &promise.toObject()};
+			TS_ASSERT_EQUALS(JS::GetPromiseState(promiseObject), result);
+		}
+	}
+
+	void test_Sequential()
+	{
+		const ScriptRequest rq{g_GUI->GetScriptInterface()};
+		const Script::StructuredClone undefined{
+			Script::WriteStructuredClone(rq, JS::UndefinedHandleValue)};
+		g_GUI->OpenChildPage(L"sequential/page_sequential.xml", undefined);
+		TS_ASSERT_EQUALS(g_GUI->GetPageCount(), 2);
+		CloseTopmostPage();
+		TS_ASSERT_EQUALS(g_GUI->GetPageCount(), 2);
+		CloseTopmostPage();
+		TS_ASSERT_EQUALS(g_GUI->GetPageCount(), 0);
+	}
+
+	void test_Result()
+	{
+		const ScriptRequest rq{g_GUI->GetScriptInterface()};
+		g_GUI->OpenChildPage(L"Result/page_Result.xml",
+			Script::WriteStructuredClone(rq, JS::FalseHandleValue));
+		TS_ASSERT(!g_GUI->TickObjects().value());
+
+		g_GUI->OpenChildPage(L"Result/page_Result.xml",
+			Script::WriteStructuredClone(rq, JS::TrueHandleValue));
+		TS_ASSERT(g_GUI->TickObjects().value());
+	}
+
+	void test_MultipleRootModules()
+	{
+		ScriptRequest rq{g_GUI->GetScriptInterface()};
+
+		TS_ASSERT_THROWS_EQUALS(g_GUI->OpenChildPage(
+			L"multiple_root-modules/page.xml",
+			Script::WriteStructuredClone(rq, JS::NullHandleValue)),
+			const std::logic_error& e, e.what(), "There can only be one root module per page.");
+	}
+
+	void test_Await()
+	{
+		ScriptRequest rq{g_GUI->GetScriptInterface()};
+
+		TS_ASSERT_THROWS(g_GUI->OpenChildPage(L"await/page.xml",
+			Script::WriteStructuredClone(rq, JS::NullHandleValue)), const std::bad_variant_access&);
 	}
 };

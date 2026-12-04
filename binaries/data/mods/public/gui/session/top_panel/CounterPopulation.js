@@ -20,16 +20,16 @@ class CounterPopulation
 	{
 		this.count.caption = sprintf(translate(this.CounterCaption), playerState);
 		let total = 0;
-		for (let resCode of g_ResourceData.GetCodes())
+		for (const resCode of g_ResourceData.GetCodes())
 			total += playerState.resourceGatherers[resCode];
 
-		this.stats.caption = total ? coloredText(total, this.DefaultTotalGatherersColor) : 0;
+		this.stats.caption = coloredText(total, total ? this.DefaultTotalGatherersColor : this.DefaultTotalGatherersColorZero);
 
 		this.isTrainingBlocked = playerState.trainingBlocked;
 
 		this.panel.tooltip =
 			setStringTags(translate(this.PopulationTooltip), CounterManager.ResourceTitleTags) +
-			getAllyStatTooltip(this.getTooltipData.bind(this)) + "\n" + this.CurrentGatherersTooltip;
+			getAllyStatTooltip(this.getTooltipData.bind(this));
 	}
 
 	getTooltipData(playerState, playername)
@@ -46,7 +46,7 @@ class CounterPopulation
 		if (this.panel.hidden)
 			return;
 
-		let newColor = this.isTrainingBlocked && Date.now() % 1000 < 500 ?
+		const newColor = this.isTrainingBlocked && Date.now() % 1000 < 500 ?
 			this.PopulationAlertColor :
 			this.DefaultPopulationColor;
 
@@ -65,13 +65,15 @@ CounterPopulation.prototype.PopulationTooltip = markForTranslation("Population: 
 CounterPopulation.prototype.AllyPopulationTooltip = markForTranslation("%(popCount)s/%(popLimit)s (%(popMax)s)");
 
 /**
- * Storing the translated and formatted gatherer string in the prototype.
+ * Color to highlight the total number of gatherers at zero.
  */
-CounterPopulation.prototype.CurrentGatherersTooltip = setStringTags(translate("Gatherers: current"), {"font": "sans-bold-16"});
+CounterPopulation.prototype.DefaultTotalGatherersColorZero = "200 200 200";
+
 /**
- * Color to highlight the total gatherers.
+ * Color to highlight the total number of gatherers.
  */
 CounterPopulation.prototype.DefaultTotalGatherersColor = "gold";
+
 /**
  * Colors to flash when pop limit reached.
  */

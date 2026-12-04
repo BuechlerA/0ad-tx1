@@ -42,20 +42,8 @@
   "Keywords": [],
   "Name": "Death Canyon (2)",
   "PlayerData": [
-    {
-      "Color": {
-        "b": 200,
-        "g": 46,
-        "r": 46
-      }
-    },
-    {
-      "Color": {
-        "b": 20,
-        "g": 20,
-        "r": 150
-      }
-    }
+    {},
+    {}
   ],
   "Preview": "death_canyon_1.png",
   "VictoryConditions": [
@@ -2353,7 +2341,7 @@
 			<Orientation y="-2.09356"/>
 		</Entity>
 		<Entity uid="408">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="359.62967" z="274.8566"/>
 			<Orientation y="2.47242"/>
@@ -2479,7 +2467,7 @@
 			<Orientation y="1.06276"/>
 		</Entity>
 		<Entity uid="431">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="718.8592" z="756.2179"/>
 			<Orientation y="1.52071"/>
@@ -3361,25 +3349,25 @@
 			<Orientation y="0.953"/>
 		</Entity>
 		<Entity uid="578">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="629.6297" z="197.92176"/>
 			<Orientation y="-2.14745"/>
 		</Entity>
 		<Entity uid="579">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="127.26034" z="249.76406"/>
 			<Orientation y="0.86977"/>
 		</Entity>
 		<Entity uid="580">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="581.01777" z="979.04957"/>
 			<Orientation y="-3.09939"/>
 		</Entity>
 		<Entity uid="581">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="880.2953" z="650.98981"/>
 			<Orientation y="1.01552"/>
@@ -3397,25 +3385,25 @@
 			<Orientation y="0.66274"/>
 		</Entity>
 		<Entity uid="584">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="70.01047" z="530.35846"/>
 			<Orientation y="-0.58722"/>
 		</Entity>
 		<Entity uid="585">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="534.91974" z="746.42261"/>
 			<Orientation y="-0.85636"/>
 		</Entity>
 		<Entity uid="586">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="393.82325" z="677.83582"/>
 			<Orientation y="-2.43297"/>
 		</Entity>
 		<Entity uid="587">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="808.25568" z="301.68232"/>
 			<Orientation y="-1.70023"/>
@@ -17448,14 +17436,12 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3452">
-			<Template>structures/bridge_hele</Template>
-			<Player>0</Player>
+			<Template>actor|props/special/eyecandy/bridge_edge_hele.xml</Template>
 			<Position x="580.9596" z="517.5047"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3453">
-			<Template>structures/bridge_hele</Template>
-			<Player>0</Player>
+			<Template>actor|props/special/eyecandy/bridge_edge_hele.xml</Template>
 			<Position x="568.75495" z="529.73041"/>
 			<Orientation y="-0.77804"/>
 		</Entity>
@@ -17744,28 +17730,28 @@
 			<Actor seed="25672"/>
 		</Entity>
 		<Entity uid="3510">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="364.24744" z="199.97895"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="21578"/>
 		</Entity>
 		<Entity uid="3511">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="367.19895" z="202.77402"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="20754"/>
 		</Entity>
 		<Entity uid="3512">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="370.77701" z="205.93918"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="40388"/>
 		</Entity>
 		<Entity uid="3513">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="373.22864" z="208.92185"/>
 			<Orientation y="2.35621"/>
@@ -17814,28 +17800,28 @@
 			<Actor seed="64810"/>
 		</Entity>
 		<Entity uid="3520">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="679.70301" z="774.214"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="49392"/>
 		</Entity>
 		<Entity uid="3521">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="682.66242" z="777.2704"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="15738"/>
 		</Entity>
 		<Entity uid="3522">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="685.97156" z="779.59894"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="46746"/>
 		</Entity>
 		<Entity uid="3523">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="689.19385" z="782.61536"/>
 			<Orientation y="2.35621"/>

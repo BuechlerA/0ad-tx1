@@ -11,34 +11,36 @@ Player.prototype.Schema =
 			"</element>" +
 		"</interleave>" +
 	"</element>" +
-	"<element name='SharedLosTech' a:help='Allies will share los when this technology is researched. Leave empty to never share LOS.'>" +
-		"<text/>" +
-	"</element>" +
-	"<element name='SharedDropsitesTech' a:help='Allies will share dropsites when this technology is researched. Leave empty to never share dropsites.'>" +
+	"<element name='Formations' a:help='Space-separated list of formations this player can use.'>" +
+		"<attribute name='datatype'>" +
+			"<value>tokens</value>" +
+		"</attribute>" +
 		"<text/>" +
 	"</element>" +
 	"<element name='SpyCostMultiplier'>" +
 		"<ref name='nonNegativeDecimal'/>" +
 	"</element>";
 
-/**
- * Don't serialize diplomacyColor or displayDiplomacyColor since they're modified by the GUI.
- */
+// The GUI expects these strings.
+Player.prototype.STATE_ACTIVE = "active";
+Player.prototype.STATE_DEFEATED = "defeated";
+Player.prototype.STATE_WON = "won";
+
 Player.prototype.Serialize = function()
 {
-	let state = {};
-	for (let key in this)
-		if (this.hasOwnProperty(key))
+	const state = {};
+	for (const key in this)
+		if (Object.hasOwn(this, key))
 			state[key] = this[key];
 
-	state.diplomacyColor = undefined;
-	state.displayDiplomacyColor = false;
+	// Modified by GUI, so don't serialise.
+	delete state.displayDiplomacyColor;
 	return state;
 };
 
 Player.prototype.Deserialize = function(state)
 {
-	for (let prop in state)
+	for (const prop in state)
 		this[prop] = state[prop];
 };
 
@@ -50,11 +52,7 @@ var panelEntityClasses = "Hero Relic";
 Player.prototype.Init = function()
 {
 	this.playerID = undefined;
-	this.name = undefined;	// Define defaults elsewhere (supporting other languages).
-	this.civ = undefined;
 	this.color = undefined;
-	this.diplomacyColor = undefined;
-	this.displayDiplomacyColor = false;
 	this.popUsed = 0; // Population of units owned or trained by this player.
 	this.popBonuses = 0; // Sum of population bonuses of player's entities.
 	this.maxPop = 300; // Maximum population.
@@ -62,16 +60,12 @@ Player.prototype.Init = function()
 	this.resourceCount = {};
 	this.resourceGatherers = {};
 	this.tradingGoods = []; // Goods for next trade-route and its probabilities * 100.
-	this.team = -1;	// Team number of the player, players on the same team will always have ally diplomatic status. Also this is useful for team emblems, scoring, etc.
-	this.teamsLocked = false;
-	this.state = "active"; // Game state. One of "active", "defeated", "won".
-	this.diplomacy = [];	// Array of diplomatic stances for this player with respect to other players (including gaia and self).
-	this.sharedDropsites = false;
-	this.formations = [];
+	this.state = this.STATE_ACTIVE;
+	this.formations = this.template.Formations._string.split(" ");
 	this.startCam = undefined;
 	this.controlAllUnits = false;
 	this.isAI = false;
-	this.cheatsEnabled = false;
+	this.isRemoved = false;
 	this.panelEntities = [];
 	this.resourceNames = {};
 	this.disabledTemplates = {};
@@ -84,18 +78,18 @@ Player.prototype.Init = function()
 	};
 
 	// Initial resources.
-	let resCodes = Resources.GetCodes();
-	for (let res of resCodes)
+	const resCodes = Resources.GetCodes();
+	for (const res of resCodes)
 	{
 		this.resourceCount[res] = 300;
 		this.resourceNames[res] = Resources.GetResource(res).name;
 		this.resourceGatherers[res] = 0;
 	}
 	// Trading goods probability in steps of 5.
-	let resTradeCodes = Resources.GetTradableCodes();
-	let quotient = Math.floor(20 / resTradeCodes.length);
-	let remainder = 20 % resTradeCodes.length;
-	for (let i in resTradeCodes)
+	const resTradeCodes = Resources.GetTradableCodes();
+	const quotient = Math.floor(20 / resTradeCodes.length);
+	const remainder = 20 % resTradeCodes.length;
+	for (const i in resTradeCodes)
 		this.tradingGoods.push({
 			"goods": resTradeCodes[i],
 			"proba": 5 * (quotient + (+i < remainder ? 1 : 0))
@@ -112,37 +106,9 @@ Player.prototype.GetPlayerID = function()
 	return this.playerID;
 };
 
-Player.prototype.SetName = function(name)
-{
-	this.name = name;
-};
-
-Player.prototype.GetName = function()
-{
-	return this.name;
-};
-
-Player.prototype.SetCiv = function(civcode)
-{
-	let oldCiv = this.civ;
-	this.civ = civcode;
-	// Normally, the civ is only set once. But in Atlas, map designers can change civs at any time.
-	if (oldCiv && this.playerID && oldCiv != civcode)
-		Engine.BroadcastMessage(MT_CivChanged, {
-			"player": this.playerID,
-			"from": oldCiv,
-			"to": civcode
-		});
-};
-
-Player.prototype.GetCiv = function()
-{
-	return this.civ;
-};
-
 Player.prototype.SetColor = function(r, g, b)
 {
-	let colorInitialized = !!this.color;
+	const colorInitialized = !!this.color;
 
 	this.color = { "r": r / 255, "g": g / 255, "b": b / 255, "a": 1 };
 
@@ -151,11 +117,6 @@ Player.prototype.SetColor = function(r, g, b)
 		Engine.BroadcastMessage(MT_PlayerColorChanged, {
 			"player": this.playerID
 		});
-};
-
-Player.prototype.SetDiplomacyColor = function(color)
-{
-	this.diplomacyColor = { "r": color.r / 255, "g": color.g / 255, "b": color.b / 255, "a": 1 };
 };
 
 Player.prototype.SetDisplayDiplomacyColor = function(displayDiplomacyColor)
@@ -170,7 +131,7 @@ Player.prototype.GetColor = function()
 
 Player.prototype.GetDisplayedColor = function()
 {
-	return this.displayDiplomacyColor ? this.diplomacyColor : this.color;
+	return this.displayDiplomacyColor ? Engine.QueryInterface(this.entity, IID_Diplomacy).GetColor() : this.color;
 };
 
 // Try reserving num population slots. Returns 0 on success or number of missing slots otherwise.
@@ -260,7 +221,7 @@ Player.prototype.UnBlockTraining = function()
 
 Player.prototype.SetResourceCounts = function(resources)
 {
-	for (let res in resources)
+	for (const res in resources)
 		this.resourceCount[res] = resources[res];
 };
 
@@ -305,15 +266,15 @@ Player.prototype.AddResource = function(type, amount)
  */
 Player.prototype.AddResources = function(amounts)
 {
-	for (let type in amounts)
+	for (const type in amounts)
 		this.resourceCount[type] += +amounts[type];
 };
 
 Player.prototype.GetNeededResources = function(amounts)
 {
 	// Check if we can afford it all.
-	let amountsNeeded = {};
-	for (let type in amounts)
+	const amountsNeeded = {};
+	for (const type in amounts)
 		if (this.resourceCount[type] != undefined && amounts[type] > this.resourceCount[type])
 			amountsNeeded[type] = amounts[type] - Math.floor(this.resourceCount[type]);
 
@@ -324,14 +285,14 @@ Player.prototype.GetNeededResources = function(amounts)
 
 Player.prototype.SubtractResourcesOrNotify = function(amounts)
 {
-	let amountsNeeded = this.GetNeededResources(amounts);
+	const amountsNeeded = this.GetNeededResources(amounts);
 
 	// If we don't have enough resources, send a notification to the player.
 	if (amountsNeeded)
 	{
-		let parameters = {};
+		const parameters = {};
 		let i = 0;
-		for (let type in amountsNeeded)
+		for (const type in amountsNeeded)
 		{
 			++i;
 			parameters["resourceType" + i] = this.resourceNames[type];
@@ -352,10 +313,10 @@ Player.prototype.SubtractResourcesOrNotify = function(amounts)
 		else if (i == 4)
 			msg = markForTranslation("Insufficient resources - %(resourceAmount1)s %(resourceType1)s, %(resourceAmount2)s %(resourceType2)s, %(resourceAmount3)s %(resourceType3)s, %(resourceAmount4)s %(resourceType4)s");
 		else
-			warn("Localisation: Strings are not localised for more than 4 resources");
+			warn("Localization: Strings are not localized for more than 4 resources");
 
 		// Send as time-notification.
-		let cmpGUIInterface = Engine.QueryInterface(SYSTEM_ENTITY, IID_GuiInterface);
+		const cmpGUIInterface = Engine.QueryInterface(SYSTEM_ENTITY, IID_GuiInterface);
 		cmpGUIInterface.PushNotification({
 			"players": [this.playerID],
 			"message": msg,
@@ -371,7 +332,7 @@ Player.prototype.SubtractResourcesOrNotify = function(amounts)
 		return false;
 	}
 
-	for (let type in amounts)
+	for (const type in amounts)
 		this.resourceCount[type] -= amounts[type];
 
 	return true;
@@ -382,18 +343,28 @@ Player.prototype.TrySubtractResources = function(amounts)
 	if (!this.SubtractResourcesOrNotify(amounts))
 		return false;
 
-	let cmpStatisticsTracker = QueryPlayerIDInterface(this.playerID, IID_StatisticsTracker);
+	const cmpStatisticsTracker = QueryPlayerIDInterface(this.playerID, IID_StatisticsTracker);
 	if (cmpStatisticsTracker)
-		for (let type in amounts)
+		for (const type in amounts)
 			cmpStatisticsTracker.IncreaseResourceUsedCounter(type, amounts[type]);
 
 	return true;
 };
 
+Player.prototype.RefundResources = function(amounts)
+{
+	const cmpStatisticsTracker = QueryPlayerIDInterface(this.playerID, IID_StatisticsTracker);
+	if (cmpStatisticsTracker)
+		for (const type in amounts)
+			cmpStatisticsTracker.IncreaseResourceUsedCounter(type, -amounts[type]);
+
+	this.AddResources(amounts);
+};
+
 Player.prototype.GetNextTradingGoods = function()
 {
-	let value = randFloat(0, 100);
-	let last = this.tradingGoods.length - 1;
+	const value = randFloat(0, 100);
+	const last = this.tradingGoods.length - 1;
 	let sumProba = 0;
 	for (let i = 0; i < last; ++i)
 	{
@@ -406,8 +377,8 @@ Player.prototype.GetNextTradingGoods = function()
 
 Player.prototype.GetTradingGoods = function()
 {
-	let tradingGoods = {};
-	for (let resource of this.tradingGoods)
+	const tradingGoods = {};
+	for (const resource of this.tradingGoods)
 		tradingGoods[resource.goods] = resource.proba;
 
 	return tradingGoods;
@@ -415,9 +386,9 @@ Player.prototype.GetTradingGoods = function()
 
 Player.prototype.SetTradingGoods = function(tradingGoods)
 {
-	let resTradeCodes = Resources.GetTradableCodes();
+	const resTradeCodes = Resources.GetTradableCodes();
 	let sumProba = 0;
-	for (let resource in tradingGoods)
+	for (const resource in tradingGoods)
 	{
 		if (resTradeCodes.indexOf(resource) == -1 || tradingGoods[resource] < 0)
 		{
@@ -434,16 +405,59 @@ Player.prototype.SetTradingGoods = function(tradingGoods)
 	}
 
 	this.tradingGoods = [];
-	for (let resource in tradingGoods)
+	for (const resource in tradingGoods)
 		this.tradingGoods.push({
 			"goods": resource,
 			"proba": tradingGoods[resource]
 		});
 };
 
+/**
+ * @param {string} message - The message to send in the chat. May be undefined.
+ */
+Player.prototype.Win = function(message)
+{
+	this.SetState(this.STATE_WON, message);
+};
+
+/**
+ * @param {string} message - The message to send in the chat. May be undefined.
+ */
+Player.prototype.Defeat = function(message)
+{
+	this.SetState(this.STATE_DEFEATED, message);
+};
+
+/**
+ * @return {string} - The string identified with the current state.
+ */
 Player.prototype.GetState = function()
 {
 	return this.state;
+};
+
+/**
+ * @return {boolean} -
+ */
+Player.prototype.IsActive = function()
+{
+	return this.state === this.STATE_ACTIVE;
+};
+
+/**
+ * @return {boolean} -
+ */
+Player.prototype.IsDefeated = function()
+{
+	return this.state === this.STATE_DEFEATED;
+};
+
+/**
+ * @return {boolean} -
+ */
+Player.prototype.HasWon = function()
+{
+	return this.state === this.STATE_WON;
 };
 
 /**
@@ -454,12 +468,12 @@ Player.prototype.GetState = function()
  */
 Player.prototype.SetState = function(newState, message)
 {
-	if (this.state != "active")
+	if (!this.IsActive())
 		return;
 
-	if (newState != "won" && newState != "defeated")
+	if (newState != this.STATE_WON && newState != this.STATE_DEFEATED)
 	{
-		warn("Can't change playerstate to " + this.state);
+		warn("Can't change playerstate to " + newState);
 		return;
 	}
 
@@ -471,26 +485,26 @@ Player.prototype.SetState = function(newState, message)
 
 	this.state = newState;
 
-	let won = newState == "won";
-	let cmpRangeManager = Engine.QueryInterface(SYSTEM_ENTITY, IID_RangeManager);
+	const won = this.HasWon();
+	const cmpRangeManager = Engine.QueryInterface(SYSTEM_ENTITY, IID_RangeManager);
 	if (won)
 		cmpRangeManager.SetLosRevealAll(this.playerID, true);
 	else
 	{
 		// Reassign all player's entities to Gaia.
-		let entities = cmpRangeManager.GetEntitiesByPlayer(this.playerID);
+		const entities = cmpRangeManager.GetEntitiesByPlayer(this.playerID);
 
 		// The ownership change is done in two steps so that entities don't hit idle
 		// (and thus possibly look for "enemies" to attack) before nearby allies get
 		// converted to Gaia as well.
-		for (let entity of entities)
+		for (const entity of entities)
 		{
-			let cmpOwnership = Engine.QueryInterface(entity, IID_Ownership);
+			const cmpOwnership = Engine.QueryInterface(entity, IID_Ownership);
 			cmpOwnership.SetOwnerQuiet(0);
 		}
 
 		// With the real ownership change complete, send OwnershipChanged messages.
-		for (let entity of entities)
+		for (const entity of entities)
 			Engine.PostMessage(entity, MT_OwnershipChanged, {
 				"entity": entity,
 				"from": this.playerID,
@@ -498,113 +512,18 @@ Player.prototype.SetState = function(newState, message)
 			});
 	}
 
-	Engine.PostMessage(this.entity, won ? MT_PlayerWon : MT_PlayerDefeated, { "playerId": this.playerID });
+	Engine.PostMessage(this.entity, won ? MT_PlayerWon : MT_PlayerDefeated,
+		{ "playerId": this.playerID });
 
-	if (message)
-	{
-		let cmpGUIInterface = Engine.QueryInterface(SYSTEM_ENTITY, IID_GuiInterface);
-		cmpGUIInterface.PushNotification({
-			"type": won ? "won" : "defeat",
-			"players": [this.playerID],
-			"allies": [this.playerID],
-			"message": message
-		});
-	}
-};
-
-Player.prototype.GetTeam = function()
-{
-	return this.team;
-};
-
-Player.prototype.SetTeam = function(team)
-{
-	if (this.teamsLocked)
+	if (!message)
 		return;
 
-	this.team = team;
-
-	// Set all team members as allies.
-	if (this.team != -1)
-	{
-		let numPlayers = Engine.QueryInterface(SYSTEM_ENTITY, IID_PlayerManager).GetNumPlayers();
-		for (let i = 0; i < numPlayers; ++i)
-		{
-			let cmpPlayer = QueryPlayerIDInterface(i);
-			if (this.team != cmpPlayer.GetTeam())
-				continue;
-
-			this.SetAlly(i);
-			cmpPlayer.SetAlly(this.playerID);
-		}
-	}
-
-	Engine.BroadcastMessage(MT_DiplomacyChanged, {
-		"player": this.playerID,
-		"otherPlayer": null
+	Engine.QueryInterface(SYSTEM_ENTITY, IID_GuiInterface).PushNotification({
+		"type": won ? "won" : "defeat",
+		"players": [this.playerID],
+		"allies": [this.playerID],
+		"message": message
 	});
-};
-
-Player.prototype.SetLockTeams = function(value)
-{
-	this.teamsLocked = value;
-};
-
-Player.prototype.GetLockTeams = function()
-{
-	return this.teamsLocked;
-};
-
-Player.prototype.GetDiplomacy = function()
-{
-	return this.diplomacy.slice();
-};
-
-Player.prototype.SetDiplomacy = function(dipl)
-{
-	this.diplomacy = dipl.slice();
-
-	Engine.BroadcastMessage(MT_DiplomacyChanged, {
-		"player": this.playerID,
-		"otherPlayer": null
-	});
-};
-
-Player.prototype.SetDiplomacyIndex = function(idx, value)
-{
-	let cmpPlayer = QueryPlayerIDInterface(idx);
-	if (!cmpPlayer)
-		return;
-
-	if (this.state != "active" || cmpPlayer.state != "active")
-		return;
-
-	this.diplomacy[idx] = value;
-
-	Engine.BroadcastMessage(MT_DiplomacyChanged, {
-		"player": this.playerID,
-		"otherPlayer": cmpPlayer.GetPlayerID()
-	});
-
-	// Mutual worsening of relations.
-	if (cmpPlayer.diplomacy[this.playerID] > value)
-		cmpPlayer.SetDiplomacyIndex(this.playerID, value);
-};
-
-Player.prototype.UpdateSharedLos = function()
-{
-	let cmpRangeManager = Engine.QueryInterface(SYSTEM_ENTITY, IID_RangeManager);
-	let cmpTechnologyManager = Engine.QueryInterface(this.entity, IID_TechnologyManager);
-	if (!cmpRangeManager || !cmpTechnologyManager)
-		return;
-
-	if (!cmpTechnologyManager.IsTechnologyResearched(this.template.SharedLosTech))
-	{
-		cmpRangeManager.SetSharedLos(this.playerID, [this.playerID]);
-		return;
-	}
-
-	cmpRangeManager.SetSharedLos(this.playerID, this.GetMutualAllies());
 };
 
 Player.prototype.GetFormations = function()
@@ -637,16 +556,6 @@ Player.prototype.HasStartingCamera = function()
 	return this.startCam !== undefined;
 };
 
-Player.prototype.HasSharedLos = function()
-{
-	let cmpTechnologyManager = Engine.QueryInterface(this.entity, IID_TechnologyManager);
-	return cmpTechnologyManager && cmpTechnologyManager.IsTechnologyResearched(this.template.SharedLosTech);
-};
-Player.prototype.HasSharedDropsites = function()
-{
-	return this.sharedDropsites;
-};
-
 Player.prototype.SetControlAllUnits = function(c)
 {
 	this.controlAllUnits = c;
@@ -667,92 +576,14 @@ Player.prototype.IsAI = function()
 	return this.isAI;
 };
 
-Player.prototype.GetPlayersByDiplomacy = function(func)
+Player.prototype.SetRemoved = function(flag)
 {
-	let players = [];
-	for (let i = 0; i < this.diplomacy.length; ++i)
-		if (this[func](i))
-			players.push(i);
-	return players;
+	this.isRemoved = flag;
 };
 
-Player.prototype.SetAlly = function(id)
+Player.prototype.IsRemoved = function()
 {
-	this.SetDiplomacyIndex(id, 1);
-};
-
-/**
- * Check if given player is our ally.
- */
-Player.prototype.IsAlly = function(id)
-{
-	return this.diplomacy[id] > 0;
-};
-
-Player.prototype.GetAllies = function()
-{
-	return this.GetPlayersByDiplomacy("IsAlly");
-};
-
-/**
- * Check if given player is our ally excluding ourself
- */
-Player.prototype.IsExclusiveAlly = function(id)
-{
-	return this.playerID != id && this.IsAlly(id);
-};
-
-/**
- * Check if given player is our ally, and we are its ally
- */
-Player.prototype.IsMutualAlly = function(id)
-{
-	let cmpPlayer = QueryPlayerIDInterface(id);
-	return this.IsAlly(id) && cmpPlayer && cmpPlayer.IsAlly(this.playerID);
-};
-
-Player.prototype.GetMutualAllies = function()
-{
-	return this.GetPlayersByDiplomacy("IsMutualAlly");
-};
-
-/**
- * Check if given player is our ally, and we are its ally, excluding ourself
- */
-Player.prototype.IsExclusiveMutualAlly = function(id)
-{
-	return this.playerID != id && this.IsMutualAlly(id);
-};
-
-Player.prototype.SetEnemy = function(id)
-{
-	this.SetDiplomacyIndex(id, -1);
-};
-
-/**
- * Check if given player is our enemy
- */
-Player.prototype.IsEnemy = function(id)
-{
-	return this.diplomacy[id] < 0;
-};
-
-Player.prototype.GetEnemies = function()
-{
-	return this.GetPlayersByDiplomacy("IsEnemy");
-};
-
-Player.prototype.SetNeutral = function(id)
-{
-	this.SetDiplomacyIndex(id, 0);
-};
-
-/**
- * Check if given player is neutral
- */
-Player.prototype.IsNeutral = function(id)
-{
-	return this.diplomacy[id] == 0;
+	return this.isRemoved;
 };
 
 /**
@@ -761,11 +592,12 @@ Player.prototype.IsNeutral = function(id)
 Player.prototype.OnGlobalInitGame = function(msg)
 {
 	// Replace the "{civ}" code with this civ ID.
-	let disabledTemplates = this.disabledTemplates;
+	const disabledTemplates = this.disabledTemplates;
 	this.disabledTemplates = {};
-	for (let template in disabledTemplates)
+	const civ = Engine.QueryInterface(this.entity, IID_Identity).GetCiv();
+	for (const template in disabledTemplates)
 		if (disabledTemplates[template])
-			this.disabledTemplates[template.replace(/\{civ\}/g, this.civ)] = true;
+			this.disabledTemplates[template.replace(/\{civ\}/g, civ)] = true;
 };
 
 /**
@@ -777,18 +609,18 @@ Player.prototype.OnGlobalOwnershipChanged = function(msg)
 	if (msg.from != this.playerID && msg.to != this.playerID)
 		return;
 
-	let cmpCost = Engine.QueryInterface(msg.entity, IID_Cost);
+	const cmpCost = Engine.QueryInterface(msg.entity, IID_Cost);
 
 	if (msg.from == this.playerID)
 	{
 		if (cmpCost)
 			this.popUsed -= cmpCost.GetPopCost();
 
-		let panelIndex = this.panelEntities.indexOf(msg.entity);
+		const panelIndex = this.panelEntities.indexOf(msg.entity);
 		if (panelIndex >= 0)
 			this.panelEntities.splice(panelIndex, 1);
 
-		let barterIndex = this.barterEntities.indexOf(msg.entity);
+		const barterIndex = this.barterEntities.indexOf(msg.entity);
 		if (barterIndex >= 0)
 			this.barterEntities.splice(barterIndex, 1);
 	}
@@ -797,7 +629,7 @@ Player.prototype.OnGlobalOwnershipChanged = function(msg)
 		if (cmpCost)
 			this.popUsed += cmpCost.GetPopCost();
 
-		let cmpIdentity = Engine.QueryInterface(msg.entity, IID_Identity);
+		const cmpIdentity = Engine.QueryInterface(msg.entity, IID_Identity);
 		if (!cmpIdentity)
 			return;
 
@@ -809,19 +641,6 @@ Player.prototype.OnGlobalOwnershipChanged = function(msg)
 	}
 };
 
-Player.prototype.OnResearchFinished = function(msg)
-{
-	if (msg.tech == this.template.SharedLosTech)
-		this.UpdateSharedLos();
-	else if (msg.tech == this.template.SharedDropsitesTech)
-		this.sharedDropsites = true;
-};
-
-Player.prototype.OnDiplomacyChanged = function()
-{
-	this.UpdateSharedLos();
-};
-
 Player.prototype.OnValueModification = function(msg)
 {
 	if (msg.component != "Player")
@@ -831,34 +650,24 @@ Player.prototype.OnValueModification = function(msg)
 		this.spyCostMultiplier = ApplyValueModificationsToEntity("Player/SpyCostMultiplier", +this.template.SpyCostMultiplier, this.entity);
 
 	if (msg.valueNames.some(mod => mod.startsWith("Player/BarterMultiplier/")))
-		for (let res in this.template.BarterMultiplier.Buy)
+		for (const res in this.template.BarterMultiplier.Buy)
 		{
 			this.barterMultiplier.buy[res] = ApplyValueModificationsToEntity("Player/BarterMultiplier/Buy/"+res, +this.template.BarterMultiplier.Buy[res], this.entity);
 			this.barterMultiplier.sell[res] = ApplyValueModificationsToEntity("Player/BarterMultiplier/Sell/"+res, +this.template.BarterMultiplier.Sell[res], this.entity);
 		}
 };
 
-Player.prototype.SetCheatsEnabled = function(flag)
-{
-	this.cheatsEnabled = flag;
-};
-
-Player.prototype.GetCheatsEnabled = function()
-{
-	return this.cheatsEnabled;
-};
-
 Player.prototype.TributeResource = function(player, amounts)
 {
-	let cmpPlayer = QueryPlayerIDInterface(player);
+	const cmpPlayer = QueryPlayerIDInterface(player);
 	if (!cmpPlayer)
 		return;
 
-	if (this.state != "active" || cmpPlayer.state != "active")
+	if (!this.IsActive() || !cmpPlayer.IsActive())
 		return;
 
-	let resTribCodes = Resources.GetTributableCodes();
-	for (let resCode in amounts)
+	const resTribCodes = Resources.GetTributableCodes();
+	for (const resCode in amounts)
 		if (resTribCodes.indexOf(resCode) == -1 ||
 		    !Number.isInteger(amounts[resCode]) ||
 		    amounts[resCode] < 0)
@@ -871,15 +680,15 @@ Player.prototype.TributeResource = function(player, amounts)
 		return;
 	cmpPlayer.AddResources(amounts);
 
-	let total = Object.keys(amounts).reduce((sum, type) => sum + amounts[type], 0);
-	let cmpOurStatisticsTracker = QueryPlayerIDInterface(this.playerID, IID_StatisticsTracker);
+	const total = Object.keys(amounts).reduce((sum, type) => sum + amounts[type], 0);
+	const cmpOurStatisticsTracker = QueryPlayerIDInterface(this.playerID, IID_StatisticsTracker);
 	if (cmpOurStatisticsTracker)
 		cmpOurStatisticsTracker.IncreaseTributesSentCounter(total);
-	let cmpTheirStatisticsTracker = QueryPlayerIDInterface(player, IID_StatisticsTracker);
+	const cmpTheirStatisticsTracker = QueryPlayerIDInterface(player, IID_StatisticsTracker);
 	if (cmpTheirStatisticsTracker)
 		cmpTheirStatisticsTracker.IncreaseTributesReceivedCounter(total);
 
-	let cmpGUIInterface = Engine.QueryInterface(SYSTEM_ENTITY, IID_GuiInterface);
+	const cmpGUIInterface = Engine.QueryInterface(SYSTEM_ENTITY, IID_GuiInterface);
 	if (cmpGUIInterface)
 		cmpGUIInterface.PushNotification({
 			"type": "tribute",
@@ -910,7 +719,7 @@ Player.prototype.RemoveDisabledTemplate = function(template)
 Player.prototype.SetDisabledTemplates = function(templates)
 {
 	this.disabledTemplates = {};
-	for (let template of templates)
+	for (const template of templates)
 		this.disabledTemplates[template] = true;
 	Engine.BroadcastMessage(MT_DisabledTemplatesChanged, { "player": this.playerID });
 };
@@ -935,7 +744,7 @@ Player.prototype.RemoveDisabledTechnology = function(tech)
 Player.prototype.SetDisabledTechnologies = function(techs)
 {
 	this.disabledTechnologies = {};
-	for (let tech of techs)
+	for (const tech of techs)
 		this.disabledTechnologies[tech] = true;
 	Engine.BroadcastMessage(MT_DisabledTechnologiesChanged, { "player": this.playerID });
 };
@@ -947,11 +756,15 @@ Player.prototype.GetDisabledTechnologies = function()
 
 Player.prototype.OnGlobalPlayerDefeated = function(msg)
 {
-	let cmpSound = Engine.QueryInterface(this.entity, IID_Sound);
+	const cmpSound = Engine.QueryInterface(this.entity, IID_Sound);
 	if (!cmpSound)
 		return;
 
-	let soundGroup = cmpSound.GetSoundGroup(this.playerID === msg.playerId ? "defeated" : this.IsAlly(msg.playerId) ? "defeated_ally" : this.state === "won" ? "won" : "defeated_enemy");
+	// Don't play defeat/win sounds for removed players.
+	if (this.playerID === msg.playerId && this.IsRemoved() || QueryPlayerIDInterface(msg.playerId)?.IsRemoved())
+		return;
+
+	const soundGroup = cmpSound.GetSoundGroup(this.playerID === msg.playerId ? "defeated" : Engine.QueryInterface(this.entity, IID_Diplomacy).IsAlly(msg.playerId) ? "defeated_ally" : this.HasWon() ? "won" : "defeated_enemy");
 	if (soundGroup)
 		Engine.QueryInterface(SYSTEM_ENTITY, IID_SoundManager).PlaySoundGroupForPlayer(soundGroup, this.playerID);
 };

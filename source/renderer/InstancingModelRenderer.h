@@ -1,4 +1,4 @@
-/* Copyright (C) 2012 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -25,6 +25,8 @@
 
 #include "renderer/ModelVertexRenderer.h"
 
+#include <span>
+
 struct InstancingModelRendererInternals;
 
 /**
@@ -35,17 +37,24 @@ struct InstancingModelRendererInternals;
 class InstancingModelRenderer : public ModelVertexRenderer
 {
 public:
-	InstancingModelRenderer(bool gpuSkinning, bool calculateTangents);
+	InstancingModelRenderer(bool calculateTangents);
 	~InstancingModelRenderer();
 
 	// Implementations
-	CModelRData* CreateModelData(const void* key, CModel* model);
-	void UpdateModelData(CModel* model, CModelRData* data, int updateflags);
+	CModelRData* CreateModelData(const void* key, CModel* model) override;
+	void UpdateModelsData(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		std::span<CModel*> models) override;
 
-	void BeginPass(int streamflags);
-	void EndPass(int streamflags);
-	void PrepareModelDef(const CShaderProgramPtr& shader, int streamflags, const CModelDef& def);
-	void RenderModel(const CShaderProgramPtr& shader, int streamflags, CModel* model, CModelRData* data);
+	void UploadModelsData(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		std::span<CModel*> models) override;
+
+	void PrepareModelDef(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CModelDef& def) override;
+	void RenderModel(Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IShaderProgram* shader, CModel* model, CModelRData* data) override;
 
 protected:
 	InstancingModelRendererInternals* m;

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,17 +17,24 @@
 
 #include "lib/self_test.h"
 
-#include "scriptinterface/FunctionWrapper.h"
-#include "scriptinterface/ScriptInterface.h"
-
+#include "lib/file/vfs/vfs.h"
+#include "lib/path.h"
+#include "lib/types.h"
 #include "maths/Fixed.h"
 #include "maths/FixedVector2D.h"
 #include "maths/FixedVector3D.h"
-#include "maths/MathUtil.h"
-#include "ps/CLogger.h"
 #include "ps/Filesystem.h"
+#include "scriptinterface/FunctionWrapper.h"
+#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
 
-#include "jsapi.h"
+#include <cmath>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <limits>
+#include <string>
 
 class TestScriptConversions : public CxxTest::TestSuite
 {
@@ -208,7 +215,7 @@ public:
 		JS::RootedValue testNANVal(rq.cx);
 		Script::ToJSVal(rq, &testNANVal, NAN);
 		TS_ASSERT(Script::FromJSVal(rq, testNANVal, f));
-		TS_ASSERT(isnan(f));
+		TS_ASSERT(std::isnan(f));
 	}
 
 	// NOTE: fixed and vector conversions are defined in simulation2/scripting/EngineScriptConversions.cpp

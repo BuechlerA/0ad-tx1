@@ -77,37 +77,37 @@
 ]]></ScriptSettings>
 	<Entities>
 		<Entity uid="11">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="369.3996" z="407.79676"/>
 			<Orientation y="-1.15609"/>
 		</Entity>
 		<Entity uid="13">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="374.31086" z="371.03003"/>
 			<Orientation y="-2.7968"/>
 		</Entity>
 		<Entity uid="15">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="391.77863" z="421.43421"/>
 			<Orientation y="2.33657"/>
 		</Entity>
 		<Entity uid="16">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="348.64585" z="412.94715"/>
 			<Orientation y="1.17974"/>
 		</Entity>
 		<Entity uid="17">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="349.00156" z="368.65391"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="18">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="395.75898" z="371.00098"/>
 			<Orientation y="-0.51825"/>
@@ -1415,73 +1415,73 @@
 			<Orientation y="-1.14585"/>
 		</Entity>
 		<Entity uid="329">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="103.50092" z="561.33979"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="330">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="223.52028" z="628.80463"/>
 			<Orientation y="0.47805"/>
 		</Entity>
 		<Entity uid="331">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="616.76655" z="506.09485"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="332">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="517.89313" z="658.7209"/>
 			<Orientation y="-2.60122"/>
 		</Entity>
 		<Entity uid="333">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="632.75721" z="142.8642"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="334">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="490.63837" z="103.6236"/>
 			<Orientation y="0.16128"/>
 		</Entity>
 		<Entity uid="335">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="133.16453" z="125.19297"/>
 			<Orientation y="2.99675"/>
 		</Entity>
 		<Entity uid="336">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="272.07456" z="160.0261"/>
 			<Orientation y="2.75542"/>
 		</Entity>
 		<Entity uid="337">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="143.73583" z="379.44623"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="338">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="371.64338" z="541.89869"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="339">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="629.248" z="366.12885"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="340">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="388.19925" z="39.73823"/>
 			<Orientation y="1.57903"/>
@@ -5436,13 +5436,13 @@
 			<Orientation y="-2.5569"/>
 		</Entity>
 		<Entity uid="1096">
-			<Template>gaia/fruit/fig</Template>
+			<Template>gaia/fruit/date</Template>
 			<Player>0</Player>
 			<Position x="357.5445" z="707.07837"/>
 			<Orientation y="-1.01194"/>
 		</Entity>
 		<Entity uid="1097">
-			<Template>gaia/fruit/fig</Template>
+			<Template>gaia/fruit/date</Template>
 			<Player>0</Player>
 			<Position x="362.57108" z="592.51136"/>
 			<Orientation y="2.35621"/>
@@ -5574,19 +5574,19 @@
 			<Orientation y="-2.49016"/>
 		</Entity>
 		<Entity uid="1119">
-			<Template>units/iber/support_female_citizen</Template>
+			<Template>units/iber/support_civilian</Template>
 			<Player>4</Player>
 			<Position x="583.79694" z="165.25968"/>
 			<Orientation y="-2.26198"/>
 		</Entity>
 		<Entity uid="1120">
-			<Template>units/iber/support_female_citizen</Template>
+			<Template>units/iber/support_civilian</Template>
 			<Player>4</Player>
 			<Position x="586.09998" z="162.19724"/>
 			<Orientation y="-2.30901"/>
 		</Entity>
 		<Entity uid="1121">
-			<Template>units/iber/support_female_citizen</Template>
+			<Template>units/iber/support_civilian</Template>
 			<Player>4</Player>
 			<Position x="588.2743" z="159.93577"/>
 			<Orientation y="-2.07206"/>
@@ -5622,19 +5622,19 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="1128">
-			<Template>units/cart/support_female_citizen</Template>
+			<Template>units/cart/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="578.44526" z="557.47742"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="1129">
-			<Template>units/cart/support_female_citizen</Template>
+			<Template>units/cart/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="581.8111" z="560.8252"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="1130">
-			<Template>units/cart/support_female_citizen</Template>
+			<Template>units/cart/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="584.92194" z="564.03608"/>
 			<Orientation y="2.35621"/>
@@ -5808,19 +5808,19 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="1159">
-			<Template>units/mace/support_female_citizen</Template>
+			<Template>units/mace/support_civilian</Template>
 			<Player>3</Player>
 			<Position x="122.5297" z="557.41028"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="1160">
-			<Template>units/mace/support_female_citizen</Template>
+			<Template>units/mace/support_civilian</Template>
 			<Player>3</Player>
 			<Position x="124.10042" z="559.9726"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="1161">
-			<Template>units/mace/support_female_citizen</Template>
+			<Template>units/mace/support_civilian</Template>
 			<Player>3</Player>
 			<Position x="126.22744" z="561.95936"/>
 			<Orientation y="2.35621"/>
@@ -5850,19 +5850,19 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="1166">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>2</Player>
 			<Position x="149.20751" z="140.91494"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="1167">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>2</Player>
 			<Position x="151.09012" z="143.11333"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="1168">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>2</Player>
 			<Position x="152.85328" z="145.51435"/>
 			<Orientation y="2.35621"/>

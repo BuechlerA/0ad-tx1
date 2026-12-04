@@ -21,10 +21,13 @@
     <Civ>spart</Civ>
     <GenericName>Spartan Senate</GenericName>
     <SpecificName>Gerousia</SpecificName>
-    <Tooltip>Train Heroes.</Tooltip>
+    <Tooltip>Research technologies and train Heroes.</Tooltip>
     <Classes datatype="tokens">ConquestCritical</Classes>
-    <VisibleClasses datatype="tokens">Council</VisibleClasses>
+    <VisibleClasses datatype="tokens">-City Town Council</VisibleClasses>
     <Icon>structures/tholos.png</Icon>
+    <Requirements>
+      <Techs datatype="tokens">-phase_city phase_town</Techs>
+    </Requirements>
   </Identity>
   <Loot>
     <stone>20</stone>
@@ -33,12 +36,21 @@
   <Obstruction>
     <Static width="20.0" depth="20.0"/>
   </Obstruction>
-  <ProductionQueue>
+  <ProductionQueue/>
+  <Trainer>
     <BatchTimeModifier>0.7</BatchTimeModifier>
     <Entities datatype="tokens">
       units/{civ}/hero_leonidas
+      units/{civ}/hero_brasidas
+      units/{civ}/hero_agis
     </Entities>
-  </ProductionQueue>
+  </Trainer>
+  <Researcher>
+    <Technologies datatype="tokens">
+      krypteia
+      unlock_neodamodes
+    </Technologies>
+  </Researcher>
   <Sound>
     <SoundGroups>
       <select>interface/select/building/sel_tholos.xml</select>

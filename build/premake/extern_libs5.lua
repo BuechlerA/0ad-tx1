@@ -7,14 +7,26 @@
 
 -- directory in which OS-specific library subdirectories reside.
 if os.istarget("macosx") then
-	libraries_dir = rootdir.."/libraries/osx/"
+	libraries_dir = rootdir.."/libraries/macos/"
 elseif os.istarget("windows") then
-	libraries_dir = rootdir.."/libraries/win32/"
+	if arch == "amd64" then
+		libraries_dir = rootdir.."/libraries/win64/"
+	else
+		libraries_dir = rootdir.."/libraries/win32/"
+	end
 else
 	-- No Unix-specific libs yet (use source directory instead!)
 end
 -- directory for shared, bundled libraries
-libraries_source_dir = rootdir.."/libraries/source/"
+if os.istarget("windows") then
+	if arch == "amd64" then
+		libraries_source_dir = rootdir.."/libraries/win64/"
+	else
+		libraries_source_dir = rootdir.."/libraries/win32/"
+	end
+else
+	libraries_source_dir = rootdir.."/libraries/source/"
+end
 third_party_source_dir = rootdir.."/source/third_party/"
 
 local function add_default_lib_paths(extern_lib)
@@ -26,19 +38,35 @@ local function add_source_lib_paths(extern_lib)
 end
 
 local function add_default_include_paths(extern_lib)
-	sysincludedirs { libraries_dir .. extern_lib .. "/include" }
+	externalincludedirs { libraries_dir .. extern_lib .. "/include" }
 end
 
 local function add_source_include_paths(extern_lib)
-	sysincludedirs { libraries_source_dir .. extern_lib .. "/include" }
+	externalincludedirs { libraries_source_dir .. extern_lib .. "/include" }
 end
 
 local function add_third_party_include_paths(extern_lib)
-	sysincludedirs { third_party_source_dir .. extern_lib .. "/include" }
+	externalincludedirs { third_party_source_dir .. extern_lib .. "/include" }
+end
+
+local function wx_config_path()
+	local wx_config = os.getenv("WX_CONFIG") or "wx-config"
+	local _, error_code = os.outputof("command -v " .. wx_config)
+	if error_code ~= 0 then
+		print("WX_CONFIG must be set and valid or wx-config must be present when atlas is enabled")
+		print("current value: " .. wx_config)
+		os.exit(1)
+	end
+	return wx_config
 end
 
 pkgconfig = require "pkgconfig"
 
+-- Configure pkgconfig for MacOSX systems
+if os.istarget("macosx") then
+	pkgconfig.add_pkg_config_path(libraries_dir .. "pkgconfig/")
+	pkgconfig.set_static_link_libs(true)
+end
 
 local function add_delayload(name, suffix, def)
 
@@ -184,8 +212,8 @@ extern_lib_defs = {
 	boost = {
 		compile_settings = function()
 			if os.istarget("windows") then
-				-- Force the autolink to use the vc141 libs.
-				defines { 'BOOST_LIB_TOOLSET="vc141"' }
+				-- Force the autolink to use the vc143 libs.
+				defines { 'BOOST_LIB_TOOLSET="vc143"' }
 				add_default_include_paths("boost")
 			elseif os.istarget("macosx") then
 				-- Suppress all the Boost warnings on OS X by including it as a system directory
@@ -193,23 +221,8 @@ extern_lib_defs = {
 			end
 			-- TODO: This actually applies to most libraries we use on BSDs, make this a global setting.
 			if os.istarget("bsd") then
-				sysincludedirs { "/usr/local/include" }
+				externalincludedirs { "/usr/local/include" }
 			end
-		end,
-		link_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
-				if os.istarget("windows") then
-					defines { 'BOOST_LIB_TOOLSET="vc141"' }
-				end
-				add_default_lib_paths("boost")
-			end
-			add_default_links({
-				-- The following are not strictly link dependencies on all systems, but
-				-- are included for compatibility with different versions of Boost
-				android_names = { "boost_filesystem-gcc-mt", "boost_system-gcc-mt" },
-				unix_names = { os.findlib("boost_filesystem-mt") and "boost_filesystem-mt" or "boost_filesystem", os.findlib("boost_system-mt") and "boost_system-mt" or "boost_system" },
-				osx_names = { "boost_filesystem", "boost_system" },
-			})
 		end,
 	},
 	comsuppw = {
@@ -223,23 +236,32 @@ extern_lib_defs = {
 	},
 	cxxtest = {
 		compile_settings = function()
-			sysincludedirs { libraries_source_dir .. "cxxtest-4.4" }
+			if not _OPTIONS["with-system-cxxtest"] then
+				externalincludedirs { libraries_source_dir .. "cxxtest-4.4" }
+				-- Upstream uses WIN32 instead of _WIN32 define
+				if os.istarget("windows") then
+					defines { "WIN32" }
+				end
+			end
 		end,
 	},
 	enet = {
 		compile_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_include_paths("enet")
+			else
+				pkgconfig.add_includes("libenet")
 			end
 		end,
 		link_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_lib_paths("enet")
+				add_default_links({
+					win_names  = { "enet" },
+				})
+			else
+				pkgconfig.add_links("libenet")
 			end
-			add_default_links({
-				win_names  = { "enet" },
-				unix_names = { "enet" },
-			})
 		end,
 	},
 	fcollada = {
@@ -265,16 +287,18 @@ extern_lib_defs = {
 	},
 	fmt = {
 		compile_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_include_paths("fmt")
+			elseif os.istarget("macosx") then
+				pkgconfig.add_includes("fmt")
 			end
 
 			-- With Linux & BSD, we assume that fmt is installed in a standard location.
 			--
-			-- It would be nice to not assume, and to instead use pkgconfig: however that
+			-- It would be nice to not assume, and to instead use pkg-config: however that
 			-- requires fmt 5.3.0 or greater.
 			--
-			-- Unfortunately (at the time of writing) only 69 out of 95 (~72.6%) of distros
+			-- Unfortunately (at the time of writing) only 92 out of 114 (~80.7%) of distros
 			-- that provide a fmt package meet this, according to
 			-- https://repology.org/badge/vertical-allrepos/fmt.svg?minversion=5.3
 			--
@@ -284,38 +308,56 @@ extern_lib_defs = {
 			-- Mint).
 			--
 			-- When fmt 5.3 (or better) becomes more widely used, then we can safely use the
-			-- following line:
-			-- pkgconfig.add_includes("fmt")
+			-- same line as we currently use for osx
 		end,
 		link_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
-				add_default_lib_paths("fmt")
-			end
-
 			if os.istarget("windows") then
+				add_default_lib_paths("fmt")
 				add_default_links({
 					win_names = { "fmt" },
 					dbg_suffix = "d",
 					no_delayload = 1,
 				})
+			elseif os.istarget("macosx") then
+				-- See comment above as to why this is not also used on Linux or BSD.
+				pkgconfig.add_links("fmt")
 			else
 				add_default_links({
 					unix_names = { "fmt" },
 				})
-
-				-- See comment above as to why this is commented out.
-				-- pkgconfig.add_links("fmt")
 			end
 		end
+	},
+	freetype = {
+		compile_settings = function()
+			if os.istarget("windows") then
+				add_default_include_paths("freetype")
+			else
+				pkgconfig.add_includes("freetype2")
+			end
+		end,
+		link_settings = function()
+			if os.istarget("windows") then
+				add_default_lib_paths("freetype")
+			else
+				pkgconfig.add_links("freetype2")
+			end
+			add_default_links({
+				win_names = { "freetype" },
+				no_delayload = 1,
+			})
+		end,
+	},
+	glad = {
+		add_third_party_include_paths("glad")
 	},
 	gloox = {
 		compile_settings = function()
 			if os.istarget("windows") then
 				add_default_include_paths("gloox")
+				defines { "GLOOX_IMPORTS" }
 			else
-				-- Support GLOOX_CONFIG for overriding the default (pkg-config --cflags gloox)
-				-- i.e. on OSX where it gets set in update-workspaces.sh
-				pkgconfig.add_includes("gloox", os.getenv("GLOOX_CONFIG"))
+				pkgconfig.add_includes("gloox")
 			end
 		end,
 		link_settings = function()
@@ -326,17 +368,12 @@ extern_lib_defs = {
 					no_delayload = 1,
 				})
 			else
-				pkgconfig.add_links("gloox", os.getenv("GLOOX_CONFIG"))
+				pkgconfig.add_links("gloox")
 
 				if os.istarget("macosx") then
-					-- Manually add gnutls dependencies, those are not present in gloox's pkg-config
-					add_default_lib_paths("nettle")
-					add_default_lib_paths("gmp")
-					add_default_links({
-						osx_names = { "nettle", "hogweed", "gmp" },
-					})
+					-- gloox depends on gnutls, but doesn't identify this via pkg-config
+					pkgconfig.add_links("gnutls")
 				end
-
 			end
 		end,
 	},
@@ -373,9 +410,8 @@ extern_lib_defs = {
 			if os.istarget("windows") then
 				add_default_include_paths("icu")
 			else
-				-- Support ICU_CONFIG for overriding the default (pkg-config --cflags icu-i18n)
-				-- i.e. on OSX where it gets set in update-workspaces.sh
-				pkgconfig.add_includes("icu-i18n", os.getenv("ICU_CONFIG"), "--cppflags")
+				pkgconfig.add_includes("icu-i18n")
+				pkgconfig.add_includes("icu-uc")
 			end
 		end,
 		link_settings = function()
@@ -387,25 +423,28 @@ extern_lib_defs = {
 					no_delayload = 1,
 				})
 			else
-				pkgconfig.add_links("icu-i18n", os.getenv("ICU_CONFIG"), "--ldflags-searchpath --ldflags-libsonly --ldflags-system")
+				pkgconfig.add_links("icu-i18n")
+				pkgconfig.add_links("icu-uc")
 			end
 		end,
 	},
 	libcurl = {
 		compile_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_include_paths("libcurl")
+			else
+				pkgconfig.add_includes("libcurl")
 			end
 		end,
 		link_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_lib_paths("libcurl")
+			else
+				pkgconfig.add_links("libcurl")
 			end
 			add_default_links({
 				win_names  = { "libcurl" },
-				unix_names = { "curl" },
-				osx_names = { "curl", "z" },
-				osx_frameworks = { "Security" }
+				osx_frameworks = { "Security" }, -- Not supplied by curl's pkg-config
 			})
 		end,
 	},
@@ -414,9 +453,7 @@ extern_lib_defs = {
 			if os.istarget("windows") then
 				add_default_include_paths("libpng")
 			else
-				-- Support LIBPNG_CONFIG for overriding the default (pkg-config --cflags libpng)
-				-- i.e. on OSX where it gets set in update-workspaces.sh
-				pkgconfig.add_includes("libpng", os.getenv("LIBPNG_CONFIG"))
+				pkgconfig.add_includes("libpng")
 			end
 		end,
 		link_settings = function()
@@ -426,24 +463,27 @@ extern_lib_defs = {
 					win_names  = { "libpng16" },
 				})
 			else
-				pkgconfig.add_links("libpng", os.getenv("LIBPNG_CONFIG"), "--ldflags")
+				pkgconfig.add_links("libpng")
 			end
 		end,
 	},
 	libsodium = {
 		compile_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_include_paths("libsodium")
+			else
+				pkgconfig.add_includes("libsodium")
 			end
 		end,
 		link_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_lib_paths("libsodium")
+				add_default_links({
+					win_names  = { "libsodium" },
+				})
+			else
+				pkgconfig.add_links("libsodium")
 			end
-			add_default_links({
-				win_names  = { "libsodium" },
-				unix_names = { "sodium" },
-			})
 		end,
 	},
 	libxml2 = {
@@ -451,14 +491,13 @@ extern_lib_defs = {
 			if os.istarget("windows") then
 				add_default_include_paths("libxml2")
 			else
-				-- Support XML2_CONFIG for overriding the default (pkg-config --cflags libxml-2.0)
-				-- i.e. on OSX where it gets set in update-workspaces.sh
-				pkgconfig.add_includes("libxml-2.0", os.getenv("XML2_CONFIG"))
-			end
-			if os.istarget("macosx") then
-				-- libxml2 needs _REENTRANT or __MT__ for thread support;
-				-- OS X doesn't get either set by default, so do it manually
-				defines { "_REENTRANT" }
+				pkgconfig.add_includes("libxml-2.0")
+
+				if os.istarget("macosx") then
+					-- libxml2 needs _REENTRANT or __MT__ for thread support;
+					-- OS X doesn't get either set by default, so do it manually
+					defines { "_REENTRANT" }
+				end
 			end
 		end,
 		link_settings = function()
@@ -470,24 +509,48 @@ extern_lib_defs = {
 					links { "libxml2" }
 				filter { }
 			else
-				pkgconfig.add_links("libxml-2.0", os.getenv("XML2_CONFIG"))
+				pkgconfig.add_links("libxml-2.0")
 			end
 		end,
 	},
 	miniupnpc = {
 		compile_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_include_paths("miniupnpc")
+			elseif os.istarget("macosx") then
+				pkgconfig.add_includes("miniupnpc")
 			end
+
+			-- On Linux and BSD systems we assume miniupnpc is installed in a standard location.
+			--
+			-- Support for pkg-config was added in v2.1 of miniupnpc (May 2018). However, the
+			-- implementation was flawed - it provided the wrong path to the project's headers.
+			-- This was corrected in v2.2.1 (December 2020).
+			--
+			-- At the time of writing, of the 123 Linux and BSD package repositories tracked by
+			-- Repology that supply a version of miniupnpc:
+			-- * 88 (~71.54%) have >= v2.1, needed to locate libraries
+			-- * 50 (~40.65%) have >= v2.2.1, needed to (correctly) locate headers
+			--
+			-- Once more recent versions become more widespread, we can safely start to use
+			-- pkg-config to find miniupnpc on Linux and BSD systems.
+			-- https://repology.org/badge/vertical-allrepos/miniupnpc.svg?minversion=2.2.1
 		end,
 		link_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_lib_paths("miniupnpc")
+				add_default_links({
+					win_names  = { "miniupnpc" },
+				})
+			elseif os.istarget("macosx") then
+				pkgconfig.add_links("miniupnpc")
+			else
+				-- Once miniupnpc v2.1 or better becomes near-universal (see above comment),
+				-- we can use pkg-config for Linux and BSD.
+				add_default_links({
+					unix_names = { "miniupnpc" },
+				})
 			end
-			add_default_links({
-				win_names  = { "miniupnpc" },
-				unix_names = { "miniupnpc" },
-			})
 		end,
 	},
 	nvtt = {
@@ -509,48 +572,32 @@ extern_lib_defs = {
 			})
 		end,
 	},
+	oleaut32 = {
+		link_settings = function()
+			add_default_links({
+				win_names = { "oleaut32" },
+				dbg_suffix = ""
+			})
+		end,
+	},
 	openal = {
 		compile_settings = function()
 			if os.istarget("windows") then
 				add_default_include_paths("openal")
+			else
+				pkgconfig.add_includes("openal")
 			end
 		end,
 		link_settings = function()
 			if os.istarget("windows") then
 				add_default_lib_paths("openal")
-			end
-			add_default_links({
-				win_names  = { "openal32" },
-				unix_names = { "openal" },
-				osx_frameworks = { "OpenAL" },
-				dbg_suffix = "",
-				no_delayload = 1, -- delayload seems to cause errors on startup
-			})
-		end,
-	},
-	opengl = {
-		compile_settings = function()
-			if os.istarget("windows") then
-				add_default_include_paths("opengl")
-			end
-		end,
-		link_settings = function()
-			if os.istarget("windows") then
-				add_default_lib_paths("opengl")
-			end
-			if _OPTIONS["gles"] then
 				add_default_links({
-					unix_names = { "GLESv2" },
-					dbg_suffix = "",
-				})
-			else
-				add_default_links({
-					win_names  = { "opengl32", "gdi32" },
-					unix_names = { "GL" },
-					osx_frameworks = { "OpenGL" },
+					win_names  = { "openal32" },
 					dbg_suffix = "",
 					no_delayload = 1, -- delayload seems to cause errors on startup
 				})
+			else
+				pkgconfig.add_links("openal")
 			end
 		end,
 	},
@@ -559,58 +606,66 @@ extern_lib_defs = {
 			if os.istarget("windows") then
 				includedirs { libraries_dir .. "sdl2/include/SDL" }
 			elseif not _OPTIONS["android"] then
-				-- Support SDL2_CONFIG for overriding the default (pkg-config sdl2)
-				-- i.e. on OSX where it gets set in update-workspaces.sh
-				pkgconfig.add_includes("sdl2", os.getenv("SDL2_CONFIG"))
+				pkgconfig.add_includes("sdl2")
 			end
 		end,
 		link_settings = function()
 			if os.istarget("windows") then
 				add_default_lib_paths("sdl2")
+				add_default_links({
+					win_names  = { "SDL2", "SDL2main" },
+					no_delayload = 1,
+				})
+
+				-- SDL2maind.pdb dont provide debug info, so we ignore the warning
+				filter { "system:windows", "configurations:Debug" }
+					linkoptions { "/IGNORE:4099" }
+				filter{}
 			elseif not _OPTIONS["android"] then
-				pkgconfig.add_links("sdl2", os.getenv("SDL2_CONFIG"))
+				pkgconfig.add_links("sdl2")
 			end
 		end,
 	},
 	spidermonkey = {
 		compile_settings = function()
+			-- This define is not supposed to be needed anymore, but it leaks into the
+			-- SpiderMonkey headers, and is necessary to build with ESR140 at the time
+			-- of writing (https://bugzilla.mozilla.org/show_bug.cgi?id=1987876).
+			filter "system:windows"
+				defines { "XP_WIN" }
+			filter { }
+
+			filter "Debug"
+				defines { "MOZ_DIAGNOSTIC_ASSERT_ENABLED" }
+			filter {}
+
 			if _OPTIONS["with-system-mozjs"] then
 				if not _OPTIONS["android"] then
-					pkgconfig.add_includes("mozjs-78")
+					pkgconfig.add_includes_after("mozjs-128")
 				end
 			else
-				if os.istarget("windows") then
-					include_dir = "include-win32"
-					buildoptions { "/FI\"js/RequiredDefines.h\"" }
-				else
-					include_dir = "include-unix"
-				end
 				filter "Debug"
-					sysincludedirs { libraries_source_dir.."spidermonkey/"..include_dir.."-debug" }
+					externalincludedirs { libraries_source_dir.."spidermonkey/include-debug" }
 					defines { "DEBUG" }
 				filter "Release"
-					sysincludedirs { libraries_source_dir.."spidermonkey/"..include_dir.."-release" }
+					externalincludedirs { libraries_source_dir.."spidermonkey/include-release" }
 				filter { }
 			end
 		end,
 		link_settings = function()
 			if _OPTIONS["with-system-mozjs"] then
 				if _OPTIONS["android"] then
-					links { "mozjs-78" }
+					links { "mozjs-128" }
 				else
-					pkgconfig.add_links("mozjs-78")
+					pkgconfig.add_links("mozjs-128")
 				end
 			else
-				filter { "Debug", "action:vs*" }
-					links { "mozjs78-ps-debug" }
-					links { "mozjs78-ps-rust-debug" }
-				filter { "Debug", "action:not vs*" }
-					links { "mozjs78-ps-debug" }
-					links { "mozjs78-ps-rust" }
+				filter { "Debug" }
+					links { "mozjs128-debug" }
 				filter { "Release" }
-					links { "mozjs78-ps-release" }
-					links { "mozjs78-ps-rust" }
+					links { "mozjs128-release" }
 				filter { }
+				links { "mozjs128-rust" }
 				add_source_lib_paths("spidermonkey")
 			end
 		end,
@@ -622,38 +677,36 @@ extern_lib_defs = {
 	},
 	valgrind = {
 		compile_settings = function()
-			add_source_include_paths("valgrind")
+			-- Optional dependency
+			--
+			-- valgrind doesn't support windows:
+			--   https://valgrind.org/info/platforms.html
+			if _OPTIONS["with-valgrind"] and not os.istarget("windows") then
+				pkgconfig.add_includes("valgrind")
+				defines { "CONFIG2_VALGRIND=1" }
+			end
 		end,
 	},
 	vorbis = {
 		compile_settings = function()
 			if os.istarget("windows") then
 				add_default_include_paths("vorbis")
-			elseif os.istarget("macosx") then
-				add_default_include_paths("libogg")
-				add_default_include_paths("vorbis")
+			else
+				pkgconfig.add_includes("ogg")
+				pkgconfig.add_includes("vorbisfile")
+				pkgconfig.add_includes("vorbis")
 			end
 		end,
 		link_settings = function()
 			if os.istarget("windows") then
 				add_default_lib_paths("vorbis")
-			elseif os.istarget("macosx") then
-				add_default_lib_paths("libogg")
-				add_default_lib_paths("vorbis")
-			end
-			-- TODO: We need to force linking with these as currently
-			-- they need to be loaded explicitly on execution
-			if os.getversion().description == "OpenBSD" then
 				add_default_links({
-					unix_names = { "ogg",
-						"vorbis" },
+					win_names  = { "vorbisfile", "vorbis" },
 				})
+			else
+				pkgconfig.add_links("vorbisfile")
+				pkgconfig.add_links("vorbis")
 			end
-			add_default_links({
-				win_names  = { "libvorbisfile" },
-				unix_names = { "vorbisfile" },
-				osx_names = { "vorbis", "vorbisenc", "vorbisfile", "ogg" },
-			})
 		end,
 	},
 	wxwidgets = {
@@ -664,16 +717,19 @@ extern_lib_defs = {
 			else
 				-- wxwidgets does not come with a definition file for pkg-config,
 				-- so we have to use wxwidgets' own config tool
-				wx_config_path = os.getenv("WX_CONFIG") or "wx-config"
-				pkgconfig.add_includes(nil, wx_config_path, "--unicode=yes --cxxflags")
+				pkgconfig.add_includes(nil, wx_config_path(), "--unicode=yes --cxxflags")
 			end
+			defines({ "wxNO_REQUIRE_LITERAL_MSGIDS" })
 		end,
 		link_settings = function()
 			if os.istarget("windows") then
-				libdirs { libraries_dir.."wxwidgets/lib/vc_lib" }
+				if arch == "amd64" then
+					libdirs { libraries_dir.."wxwidgets/lib/vc_x64_lib" }
+				else
+					libdirs { libraries_dir.."wxwidgets/lib/vc_lib" }
+				end
 			else
-				wx_config_path = os.getenv("WX_CONFIG") or "wx-config"
-				pkgconfig.add_links(nil, wx_config_path, "--unicode=yes --libs std,gl")
+				pkgconfig.add_links(nil, wx_config_path(), "--unicode=yes --libs std,gl")
 			end
 		end,
 	},
@@ -691,21 +747,32 @@ extern_lib_defs = {
 	},
 	zlib = {
 		compile_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_include_paths("zlib")
+			else
+				pkgconfig.add_includes("zlib")
 			end
 		end,
 		link_settings = function()
-			if os.istarget("windows") or os.istarget("macosx") then
+			if os.istarget("windows") then
 				add_default_lib_paths("zlib")
+				add_default_links({
+					win_names  = { "zlib1" },
+					no_delayload = 1,
+				})
+			else
+				pkgconfig.add_links("zlib")
 			end
+		end,
+	},
+	sockets = {
+		link_settings = function()
 			add_default_links({
-				win_names  = { "zlib1" },
-				unix_names = { "z" },
+				win_names = { "ws2_32" },
 				no_delayload = 1,
 			})
 		end,
-	},
+	}
 }
 
 

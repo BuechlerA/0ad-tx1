@@ -1,4 +1,4 @@
-/* Copyright (C) 2014 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,13 +18,19 @@
 #ifndef INCLUDED_SILHOUETTERENDERER
 #define INCLUDED_SILHOUETTERENDERER
 
+#include "graphics/Color.h"
 #include "graphics/Overlay.h"
+#include "graphics/ShaderTechniquePtr.h"
 #include "maths/BoundingBoxAligned.h"
+
+#include <vector>
 
 class CCamera;
 class CModel;
 class CPatch;
 class SceneCollector;
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class IVertexInputLayout; }
 
 class SilhouetteRenderer
 {
@@ -40,7 +46,10 @@ public:
 	void RenderSubmitOccluders(SceneCollector& collector);
 	void RenderSubmitCasters(SceneCollector& collector);
 
-	void RenderDebugOverlays(const CCamera& camera);
+	void RenderDebugBounds(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
+	void RenderDebugOverlays(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	void EndFrame();
 
@@ -64,13 +73,16 @@ private:
 	struct DebugRect
 	{
 		CColor color;
-		u16 x0, y0, x1, y1;
+		float x0, y0, x1, y1;
 	};
 
 	std::vector<DebugBounds> m_DebugBounds;
 	std::vector<DebugRect> m_DebugRects;
 
 	std::vector<SOverlaySphere> m_DebugSpheres;
+
+	CShaderTechniquePtr m_ShaderTech;
+	Renderer::Backend::IVertexInputLayout* m_VertexInputLayout = nullptr;
 };
 
 #endif // INCLUDED_SILHOUETTERENDERER

@@ -13,7 +13,7 @@
 		</object>
 
 		<!-- Filter Panel -->
-		<object size="0 40 312 64">
+		<object size="0 40 350 64">
 			<object name="modGenericFilter"
 				type="input"
 				style="ModernInput"
@@ -38,7 +38,7 @@
 			</object>
 		</object>
 
-		<object size = "100%-200 40 100%-20 64">
+		<object size = "100%-275 40 100%-20 64">
 			<object name="modCompatibleFilter"
 						type="checkbox"
 						checked="false"
@@ -55,7 +55,7 @@
 		<object
 			name="globalModDescription"
 			type="text"
-			size="312 32 100%-16 69"
+			size="350 32 100%-16 69"
 			textcolor="180 180 180"
 			text_align="left"
 			text_valign="center"
@@ -86,22 +86,22 @@
 
 				<!-- List headers -->
 				<!-- Keep the column names in sync with the property names of mods -->
-				<column id="name" color="255 255 255" width="10%">
+				<column id="name" textcolor="255 255 255" width="10%">
 					<translatableAttribute id="heading">Name</translatableAttribute>
 				</column>
-				<column id="version" color="255 255 255" width="7%">
+				<column id="version" textcolor="255 255 255" width="7%">
 					<translatableAttribute id="heading">Version</translatableAttribute>
 				</column>
-				<column id="folder" color="255 255 255" width="13%">
+				<column id="folder" textcolor="255 255 255" width="13%">
 					<translatableAttribute id="heading">(Folder)</translatableAttribute>
 				</column>
-				<column id="label" color="255 255 255" width="26%">
+				<column id="label" textcolor="255 255 255" width="26%">
 					<translatableAttribute id="heading">Mod Label</translatableAttribute>
 				</column>
-				<column id="dependencies" color="255 255 255" width="20%">
+				<column id="dependencies" textcolor="255 255 255" width="20%">
 					<translatableAttribute id="heading">Dependencies</translatableAttribute>
 				</column>
-				<column id="url" color="255 255 255" width="24%">
+				<column id="url" textcolor="255 255 255" width="24%">
 					<translatableAttribute id="heading">Website</translatableAttribute>
 				</column>
 			</object>
@@ -112,6 +112,7 @@
 
 			<object style="ModernLabelText" type="text" size="0 5 100% 25">
 				<translatableAttribute id="caption">Enabled Mods</translatableAttribute>
+				<translatableAttribute id="tooltip">Enabled mods are loaded from top to bottom. Mods loaded later might overwrite settings of mods loaded earlier. It is advisable to have more complex mods loaded last. Use the arrows on the right to change the loading order.</translatableAttribute>
 			</object>
 
 			<object name="modsEnabledList"
@@ -126,22 +127,22 @@
 				<action on="MouseLeftDoubleClickItem">disableMod();</action>
 
 				<!-- List headers -->
-				<column id="name" color="255 255 255" width="10%">
+				<column id="name" textcolor="255 255 255" width="10%">
 					<translatableAttribute id="heading">Name</translatableAttribute>
 				</column>
-				<column id="version" color="255 255 255" width="7%">
+				<column id="version" textcolor="255 255 255" width="7%">
 					<translatableAttribute id="heading">Version</translatableAttribute>
 				</column>
-				<column id="folder" color="255 255 255" width="13%">
+				<column id="folder" textcolor="255 255 255" width="13%">
 					<translatableAttribute id="heading">(Folder)</translatableAttribute>
 				</column>
-				<column id="label" color="255 255 255" width="26%">
+				<column id="label" textcolor="255 255 255" width="26%">
 					<translatableAttribute id="heading">Mod Label</translatableAttribute>
 				</column>
-				<column id="dependencies" color="255 255 255" width="20%">
+				<column id="dependencies" textcolor="255 255 255" width="20%">
 					<translatableAttribute id="heading">Dependencies</translatableAttribute>
 				</column>
-				<column id="url" color="255 255 255" width="24%">
+				<column id="url" textcolor="255 255 255" width="24%">
 					<translatableAttribute id="heading">Website</translatableAttribute>
 				</column>
 			</object>
@@ -189,7 +190,6 @@
 		<!-- BUTTONS -->
 		<object name="quitButton" type="button" style="ModernButtonRed" size="100%-932 100%-44 100%-752 100%-16">
 			<translatableAttribute id="caption">Quit</translatableAttribute>
-			<action on="Press">Engine.Exit();</action>
 		</object>
 
 		<object name="cancelButton" type="button" style="ModernButtonRed" size="100%-932 100%-44 100%-752 100%-16" hotkey="cancel">
@@ -199,7 +199,7 @@
 
 		<object type="button" style="ModernButtonRed" size="100%-748 100%-44 100%-568 100%-16">
 			<translatableAttribute id="caption">Help</translatableAttribute>
-			<action on="Press">Engine.PushGuiPage("page_modhelp.xml");</action>
+			<action on="Press">Engine.OpenChildPage("page_modhelp.xml");</action>
 		</object>
 
 		<object type="button" style="ModernButtonRed" size="100%-564 100%-44 100%-384 100%-16">

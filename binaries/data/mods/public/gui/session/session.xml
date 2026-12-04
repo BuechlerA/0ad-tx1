@@ -13,9 +13,9 @@
 <script directory="gui/session/diplomacy/playercontrols/"/>
 <script directory="gui/session/lobby/"/>
 <script directory="gui/session/lobby/LobbyRatingReport/"/>
+<script directory="gui/session/match_settings/"/>
 <script directory="gui/session/message_box/"/>
 <script directory="gui/session/minimap/"/>
-<script directory="gui/session/objectives/"/>
 <script directory="gui/session/top_panel/"/>
 <script directory="gui/session/top_panel/IconButtons/"/>
 <script directory="gui/session/trade/"/>
@@ -43,10 +43,10 @@
 	<include file="gui/session/TimeNotificationOverlay.xml"/>
 
 	<!-- Chat messages -->
-	<object name="chatPanel" size="0 131 100% 100%-240" z="0" absolute="true">
+	<object name="chatPanel" size="3 131 100% 100%-240" z="0" absolute="true">
 		<object name="chatLines">
 			<repeat count="20">
-				<object name="chatLine[n]" size="3 0 100% 17" type="button" style="chatPanelOverlay" tooltip_style="sessionToolTipBottomBold" ghost="true" hidden="true"/>
+				<object name="chatLine[n]" type="button" style="chatPanelOverlay" tooltip_style="sessionToolTipBottomBold" ghost="true" hidden="true"/>
 			</repeat>
 		</object>
 	</object>
@@ -55,7 +55,7 @@
 	<include directory="gui/session/developer_overlay/"/>
 	<include directory="gui/session/dialogs/"/>
 	<include directory="gui/session/diplomacy/"/>
-	<include directory="gui/session/objectives/"/>
+	<include directory="gui/session/match_settings/"/>
 	<include file="gui/session/GameSpeedControl.xml"/>
 	<include file="gui/session/PanelEntities.xml"/>
 	<include file="gui/session/ResearchProgress.xml"/>
@@ -79,8 +79,8 @@
 	<!-- Limit to the minimal supported width of 1024 pixels. -->
 	<object size="50%-512 0 50%+512 100%">
 
-		<object size="50%-512 100%-200 50%-312 100%">
-			<include directory="gui/session/minimap/"/>
+		<object size="50%-512 100%-204 50%-312 100%">
+			<include file="gui/session/minimap/MiniMap.xml"/>
 		</object>
 
 		<!-- Supplemental Details Panel (left). -->
@@ -95,7 +95,7 @@
 
 		<!-- Selection Details Panel (middle). -->
 		<object name="selectionDetails"
-			size="50%-114 100%-200 50%+114 100%"
+			size="50%-114 100%-204 50%+114 100%"
 			sprite="selectionDetailsPanel"
 			type="image"
 		>

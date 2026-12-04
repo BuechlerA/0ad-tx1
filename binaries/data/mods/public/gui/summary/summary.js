@@ -2,7 +2,7 @@ const g_CivData = loadCivData(false, false);
 
 var g_ScorePanelsData;
 
-var g_MaxHeadingTitle = 9;
+var g_MaxHeadingTitle = 18;
 var g_LongHeadingWidth = 250;
 var g_PlayerBoxYSize = 40;
 var g_PlayerBoxGap = 2;
@@ -135,10 +135,22 @@ var g_SelectedChart = {
 	"type": [0, 0]
 };
 
-function init(data)
+async function init(data)
 {
 	initSummaryData(data);
 	initGUISummary();
+
+	while (true)
+	{
+		const branchless = await new Promise(resolve => {
+			Engine.GetGUIObjectByName("continueButton").onPress = resolve.bind(null, true);
+			Engine.GetGUIObjectByName("summaryHotkey").onPress = resolve.bind(null, true);
+			Engine.GetGUIObjectByName("cancelHotkey").onPress = resolve.bind(null, false);
+		});
+
+		if (branchless || data.gui.isInGame)
+			return continueButton(data);
+	}
 }
 
 function initSummaryData(data)
@@ -173,7 +185,7 @@ function initGUISummary()
  */
 function initGUIWindow()
 {
-	let summaryWindow = Engine.GetGUIObjectByName("summaryWindow");
+	const summaryWindow = Engine.GetGUIObjectByName("summaryWindow");
 	summaryWindow.sprite = g_GameData.gui.dialog ? "ModernDialog" : "ModernWindow";
 	summaryWindow.size = g_GameData.gui.dialog ? "16 24 100%-16 100%-24" : "0 0 100% 100%";
 	Engine.GetGUIObjectByName("summaryWindowTitle").size = g_GameData.gui.dialog ? "50%-128 -16 50%+128 16" : "50%-128 4 50%+128 36";
@@ -183,11 +195,11 @@ function selectPanelGUI(panel)
 {
 	adjustTabDividers(Engine.GetGUIObjectByName("tabButton[" + panel + "]").size);
 
-	let generalPanel = Engine.GetGUIObjectByName("generalPanel");
-	let chartsPanel = Engine.GetGUIObjectByName("chartsPanel");
+	const generalPanel = Engine.GetGUIObjectByName("generalPanel");
+	const chartsPanel = Engine.GetGUIObjectByName("chartsPanel");
 
 	// We assume all scorePanels come before the charts.
-	let chartsHidden = panel < g_ScorePanelsData.length;
+	const chartsHidden = panel < g_ScorePanelsData.length;
 	generalPanel.hidden = !chartsHidden;
 	chartsPanel.hidden = chartsHidden;
 	if (chartsHidden)
@@ -209,10 +221,10 @@ function constructPlayersWithColor(color, playerListing)
 
 function updateChartColorAndLegend()
 {
-	let playerColors = [];
+	const playerColors = [];
 	for (let i = 1; i <= g_PlayerCount; ++i)
 	{
-		let playerState = g_GameData.sim.playerStates[i];
+		const playerState = g_GameData.sim.playerStates[i];
 		playerColors.push(
 			Math.floor(playerState.color.r * 255) + " " +
 			Math.floor(playerState.color.g * 255) + " " +
@@ -226,7 +238,7 @@ function updateChartColorAndLegend()
 				g_Teams.filter(el => el !== null).map(players => playerColors[players[0] - 1]) :
 				playerColors;
 
-	let chartLegend = Engine.GetGUIObjectByName("chartLegend");
+	const chartLegend = Engine.GetGUIObjectByName("chartLegend");
 	chartLegend.caption = (Engine.GetGUIObjectByName("toggleTeamBox").checked ?
 		g_Teams.filter(el => el !== null).map(players =>
 			constructPlayersWithColor(playerColors[players[0] - 1],	players.map(player =>
@@ -241,28 +253,26 @@ function updateChartColorAndLegend()
 function initGUICharts()
 {
 	updateChartColorAndLegend();
-	let chart1Part = Engine.GetGUIObjectByName("chart[1]Part");
-	let chart1PartSize = chart1Part.size;
-	chart1PartSize.rright += 50;
-	chart1PartSize.rleft += 50;
-	chart1PartSize.right -= 5;
-	chart1PartSize.left -= 5;
-	chart1Part.size = chart1PartSize;
+	const chart1Part = Engine.GetGUIObjectByName("chart[1]Part");
+	chart1Part.size.rright += 50;
+	chart1Part.size.rleft += 50;
+	chart1Part.size.right -= 5;
+	chart1Part.size.left -= 5;
+
 	Engine.GetGUIObjectByName("toggleTeam").hidden = !g_Teams;
 }
 
 function resizeDropdown(dropdown)
 {
-	let size = dropdown.size;
-	size.bottom = dropdown.size.top +
-		(Engine.GetTextWidth(dropdown.font, dropdown.list[dropdown.selected]) >
-			dropdown.size.right - dropdown.size.left - 32 ? 42 : 27);
-	dropdown.size = size;
+	dropdown.size.bottom = dropdown.size.top +
+		(dropdown.getPreferredHeaderTextSize().width >
+			dropdown.size.right - dropdown.size.left - dropdown.button_width &&
+		    dropdown.list[dropdown.selected].indexOf(" ") !== -1 ? 42 : 28);
 }
 
 function updateCategoryDropdown(number)
 {
-	let chartCategory = Engine.GetGUIObjectByName("chart[" + number + "]CategorySelection");
+	const chartCategory = Engine.GetGUIObjectByName("chart[" + number + "]CategorySelection");
 	chartCategory.list_data = g_ScorePanelsData.map((panel, idx) => idx);
 	chartCategory.list = g_ScorePanelsData.map(panel => panel.label);
 	chartCategory.onSelectionChange = function() {
@@ -283,11 +293,11 @@ function updateCategoryDropdown(number)
 
 function updateValueDropdown(number, category)
 {
-	let chartValue = Engine.GetGUIObjectByName("chart[" + number + "]ValueSelection");
-	let list = g_ScorePanelsData[category].headings.map(heading => heading.caption);
+	const chartValue = Engine.GetGUIObjectByName("chart[" + number + "]ValueSelection");
+	const list = g_ScorePanelsData[category].headings.map(heading => heading.caption);
 	list.shift();
 	chartValue.list = list;
-	let list_data = g_ScorePanelsData[category].headings.map(heading => heading.identifier);
+	const list_data = g_ScorePanelsData[category].headings.map(heading => heading.identifier);
 	list_data.shift();
 	chartValue.list_data = list_data;
 	chartValue.onSelectionChange = function() {
@@ -307,11 +317,11 @@ function updateValueDropdown(number, category)
 
 function updateTypeDropdown(number, category, item, itemNumber)
 {
-	let testValue = g_ScorePanelsData[category].counters[itemNumber].fn(g_GameData.sim.playerStates[1], 0, item);
-	let hide = !g_ScorePanelsData[category].counters[itemNumber].fn ||
-		typeof testValue != "object" || Object.keys(testValue).length < 2;
+	const testValue = g_ScorePanelsData[category].counters[itemNumber].fn(g_GameData.sim.playerStates[1], 0, item);
+	const hide = !g_ScorePanelsData[category].counters[itemNumber].fn ||
+		typeof testValue !== "object" || Object.keys(testValue).length < 2;
 	Engine.GetGUIObjectByName("chart[" + number + "]TypeLabel").hidden = hide;
-	let chartType = Engine.GetGUIObjectByName("chart[" + number + "]TypeSelection");
+	const chartType = Engine.GetGUIObjectByName("chart[" + number + "]TypeSelection");
 	chartType.hidden = hide;
 	if (hide)
 	{
@@ -335,16 +345,16 @@ function updateChart(number, category, item, itemNumber, type)
 {
 	if (!g_ScorePanelsData[category].counters[itemNumber].fn)
 		return;
-	let chart = Engine.GetGUIObjectByName("chart[" + number + "]");
+	const chart = Engine.GetGUIObjectByName("chart[" + number + "]");
 	chart.format_y = g_ScorePanelsData[category].headings[itemNumber + 1].format || "INTEGER";
 	Engine.GetGUIObjectByName("chart[" + number + "]XAxisLabel").caption = translate("Time elapsed");
 
-	let series = [];
+	const series = [];
 	if (Engine.GetGUIObjectByName("toggleTeamBox").checked)
-		for (let team in g_Teams)
+		for (const team in g_Teams)
 		{
-			let data = [];
-			for (let index in g_GameData.sim.playerStates[1].sequences.time)
+			const data = [];
+			for (const index in g_GameData.sim.playerStates[1].sequences.time)
 			{
 				let value = g_ScorePanelsData[category].teamCounterFn(team, index, item,
 					g_ScorePanelsData[category].counters, g_ScorePanelsData[category].headings);
@@ -357,9 +367,9 @@ function updateChart(number, category, item, itemNumber, type)
 	else
 		for (let j = 1; j <= g_PlayerCount; ++j)
 		{
-			let playerState = g_GameData.sim.playerStates[j];
-			let data = [];
-			for (let index in playerState.sequences.time)
+			const playerState = g_GameData.sim.playerStates[j];
+			const data = [];
+			for (const index in playerState.sequences.time)
 			{
 				let value = g_ScorePanelsData[category].counters[itemNumber].fn(playerState, index, item);
 				if (type)
@@ -374,17 +384,11 @@ function updateChart(number, category, item, itemNumber, type)
 
 function adjustTabDividers(tabSize)
 {
-	let tabButtonsLeft = Engine.GetGUIObjectByName("tabButtonsFrame").size.left;
+	const tabButtonsLeft = Engine.GetGUIObjectByName("tabButtonsFrame").size.left;
 
-	let leftSpacer = Engine.GetGUIObjectByName("tabDividerLeft");
-	let leftSpacerSize = leftSpacer.size;
-	leftSpacerSize.right = tabSize.left + tabButtonsLeft + 2;
-	leftSpacer.size = leftSpacerSize;
+	Engine.GetGUIObjectByName("tabDividerLeft").size.right = tabSize.left + tabButtonsLeft + 2;
 
-	let rightSpacer = Engine.GetGUIObjectByName("tabDividerRight");
-	let rightSpacerSize = rightSpacer.size;
-	rightSpacerSize.left = tabSize.right + tabButtonsLeft - 2;
-	rightSpacer.size = rightSpacerSize;
+	Engine.GetGUIObjectByName("tabDividerRight").size.left = tabSize.right + tabButtonsLeft - 2;
 }
 
 function updatePanelData(panelInfo)
@@ -392,21 +396,21 @@ function updatePanelData(panelInfo)
 	resetGeneralPanel();
 	updateGeneralPanelHeadings(panelInfo.headings);
 	updateGeneralPanelTitles(panelInfo.titleHeadings);
-	let rowPlayerObjectWidth = updateGeneralPanelCounter(panelInfo.counters);
+	const rowPlayerObjectWidth = updateGeneralPanelCounter(panelInfo.counters);
 	updateGeneralPanelTeams();
 
-	let index = g_GameData.sim.playerStates[1].sequences.time.length - 1;
-	let playerBoxesCounts = [];
+	const index = g_GameData.sim.playerStates[1].sequences.time.length - 1;
+	const playerBoxesCounts = [];
 	for (let i = 0; i < g_PlayerCount; ++i)
 	{
-		let playerState = g_GameData.sim.playerStates[i + 1];
+		const playerState = g_GameData.sim.playerStates[i + 1];
 
 		if (!playerBoxesCounts[playerState.team + 1])
 			playerBoxesCounts[playerState.team + 1] = 1;
 		else
 			playerBoxesCounts[playerState.team + 1] += 1;
 
-		let positionObject = playerBoxesCounts[playerState.team + 1] - 1;
+		const positionObject = playerBoxesCounts[playerState.team + 1] - 1;
 		let rowPlayer = "playerBox[" + positionObject + "]";
 		let playerOutcome = "playerOutcome[" + positionObject + "]";
 		let playerNameColumn = "playerName[" + positionObject + "]";
@@ -422,18 +426,16 @@ function updatePanelData(panelInfo)
 			playerCounterValue = "valueDataTeam[" + playerState.team + "][" + positionObject + "]";
 		}
 
-		let colorString = "color: " +
+		const colorString = "color: " +
 			Math.floor(playerState.color.r * 255) + " " +
 			Math.floor(playerState.color.g * 255) + " " +
 			Math.floor(playerState.color.b * 255);
 
-		let rowPlayerObject = Engine.GetGUIObjectByName(rowPlayer);
+		const rowPlayerObject = Engine.GetGUIObjectByName(rowPlayer);
 		rowPlayerObject.hidden = false;
 		rowPlayerObject.sprite = colorString + " " + g_PlayerBoxAlpha;
 
-		let boxSize = rowPlayerObject.size;
-		boxSize.right = rowPlayerObjectWidth;
-		rowPlayerObject.size = boxSize;
+		rowPlayerObject.size.right = rowPlayerObjectWidth;
 
 		setOutcomeIcon(playerState.state, Engine.GetGUIObjectByName(playerOutcome));
 
@@ -441,42 +443,44 @@ function updatePanelData(panelInfo)
 		playerNameColumn.caption = g_GameData.sim.playerStates[i + 1].name;
 		playerNameColumn.tooltip = translateAISettings(g_GameData.sim.mapSettings.PlayerData[i + 1]);
 
-		let civIcon = Engine.GetGUIObjectByName(playerCivicBoxColumn);
+		const civIcon = Engine.GetGUIObjectByName(playerCivicBoxColumn);
 		civIcon.sprite = "stretched:" + g_CivData[playerState.civ].Emblem;
 		civIcon.tooltip = g_CivData[playerState.civ].Name;
 
 		updateCountersPlayer(playerState, panelInfo.counters, panelInfo.headings, playerCounterValue, index);
 	}
 
-	let teamCounterFn = panelInfo.teamCounterFn;
+	const teamCounterFn = panelInfo.teamCounterFn;
 	if (g_Teams && teamCounterFn)
 		updateCountersTeam(teamCounterFn, panelInfo.counters, panelInfo.headings, index);
 }
 
-function continueButton()
+function continueButton(gameData)
 {
-	let summarySelection = {
+	const summarySelection = {
 		"panel": g_TabCategorySelected,
 		"charts": g_SelectedChart,
 		"teamCharts": Engine.GetGUIObjectByName("toggleTeamBox").checked
 	};
-	if (g_GameData.gui.isInGame)
-		Engine.PopGuiPage({
+	if (gameData.gui.isInGame)
+		return {
 			"summarySelection": summarySelection
-		});
-	else if (g_GameData.gui.dialog)
-		Engine.PopGuiPage();
+		};
+	if (gameData.gui.dialog)
+		return undefined;
 	else if (Engine.HasXmppClient())
 		Engine.SwitchGuiPage("page_lobby.xml", { "dialog": false });
-	else if (g_GameData.gui.isReplay)
+	else if (gameData.gui.isReplay)
 		Engine.SwitchGuiPage("page_replaymenu.xml", {
-			"replaySelectionData": g_GameData.gui.replaySelectionData,
+			"replaySelectionData": gameData.gui.replaySelectionData,
 			"summarySelection": summarySelection
 		});
-	else if (g_GameData.campaignData)
-		Engine.SwitchGuiPage(g_GameData.nextPage, g_GameData.campaignData);
+	else if (gameData.campaignData)
+		Engine.SwitchGuiPage(gameData.nextPage, gameData.campaignData);
 	else
 		Engine.SwitchGuiPage("page_pregame.xml");
+
+	return undefined;
 }
 
 function startReplay()
@@ -503,60 +507,56 @@ function startReplay()
 
 function initGUILabels()
 {
-	let assignedState = g_GameData.sim.playerStates[g_GameData.gui.assignedPlayer || -1];
+	const assignedState = g_GameData.sim.playerStates[g_GameData.gui.assignedPlayer || -1];
 
 	Engine.GetGUIObjectByName("summaryText").caption =
 		g_GameData.gui.isInGame ?
 			translate("Current Scores") :
-		g_GameData.gui.isReplay ?
-			translate("Scores at the end of the game.") :
-		g_GameData.gui.disconnected ?
-			translate("You have been disconnected.") :
-		!assignedState ?
-			translate("You have left the game.") :
-		assignedState.state == "won" ?
-			translate("You have won the battle!") :
-		assignedState.state == "defeated" ?
-			translate("You have been defeated…") :
-			translate("You have abandoned the game.");
+			g_GameData.gui.isReplay ?
+				translate("Scores at the end of the game.") :
+				g_GameData.gui.disconnected ?
+					translate("You have been disconnected.") :
+					!assignedState ?
+						translate("You have left the game.") :
+						assignedState.state == "won" ?
+							translate("You have won the battle!") :
+							assignedState.state == "defeated" ?
+								translate("You have been defeated…") :
+								translate("You have abandoned the game.");
 
 	Engine.GetGUIObjectByName("timeElapsed").caption = sprintf(
 		translate("Game time elapsed: %(time)s"), {
 			"time": timeToString(g_GameData.sim.timeElapsed)
-	});
+		});
 
-	let mapType = g_Settings.MapTypes.find(type => type.Name == g_GameData.sim.mapSettings.mapType);
-	let mapSize = g_Settings.MapSizes.find(size => size.Tiles == g_GameData.sim.mapSettings.Size || 0);
+	const mapType = g_Settings.MapTypes.find(type => type.Name == g_GameData.sim.mapSettings.mapType);
+	const mapSize = g_Settings.MapSizes.find(size => size.Tiles == g_GameData.sim.mapSettings.Size || 0);
 
 	Engine.GetGUIObjectByName("mapName").caption = sprintf(
 		translate("%(mapName)s - %(mapType)s"), {
-			"mapName": translate(g_GameData.sim.mapSettings.Name),
+			"mapName": translate(g_GameData.sim.mapSettings.mapName),
 			"mapType": mapSize ? mapSize.Name : (mapType ? mapType.Title : "")
 		});
 }
 
 function initGUIButtons()
 {
-	let replayButton = Engine.GetGUIObjectByName("replayButton");
+	const replayButton = Engine.GetGUIObjectByName("replayButton");
 	replayButton.hidden = g_GameData.gui.isInGame || !g_GameData.gui.replayDirectory;
 
-	let lobbyButton = Engine.GetGUIObjectByName("lobbyButton");
+	const lobbyButton = Engine.GetGUIObjectByName("lobbyButton");
 	lobbyButton.tooltip = colorizeHotkey(translate("%(hotkey)s: Toggle the multiplayer lobby in a dialog window."), "lobby");
 	lobbyButton.hidden = g_GameData.gui.isInGame || !Engine.HasXmppClient();
 
 	// Right-align lobby button
-	let lobbyButtonSize = lobbyButton.size;
-	let lobbyButtonWidth = lobbyButtonSize.right - lobbyButtonSize.left;
-	lobbyButtonSize.right = (replayButton.hidden ? Engine.GetGUIObjectByName("continueButton").size.left : replayButton.size.left) - 10;
-	lobbyButtonSize.left = lobbyButtonSize.right - lobbyButtonWidth;
-	lobbyButton.size = lobbyButtonSize;
+	const lobbyButtonWidth = lobbyButton.size.right - lobbyButton.size.left;
+	const right = (replayButton.hidden ? Engine.GetGUIObjectByName("continueButton").size.left : replayButton.size.left) - 10;
+	lobbyButton.size.right = right;
+	lobbyButton.size.left = right - lobbyButtonWidth;
 
-	let allPanelsData = g_ScorePanelsData.concat(g_ChartPanelsData);
-	for (let tab in allPanelsData)
-		allPanelsData[tab].tooltip =
-			sprintf(translate("Toggle the %(name)s summary tab."), { "name": allPanelsData[tab].label }) +
-			colorizeHotkey("\n" + translate("Use %(hotkey)s to move a summary tab right."), "tab.next") +
-			colorizeHotkey("\n" + translate("Use %(hotkey)s to move a summary tab left."), "tab.prev");
+	const allPanelsData = g_ScorePanelsData.concat(g_ChartPanelsData);
+	for (const tab in allPanelsData)
+		allPanelsData[tab].tooltip = sprintf(translate("Focus the %(name)s summary tab."), { "name": allPanelsData[tab].label });
 
 	placeTabButtons(
 		allPanelsData,
@@ -577,7 +577,7 @@ function initTeamData()
 		// Count teams
 		for (let player = 1; player <= g_PlayerCount; ++player)
 		{
-			let playerTeam = g_GameData.sim.playerStates[player].team;
+			const playerTeam = g_GameData.sim.playerStates[player].team;
 			if (!g_Teams[playerTeam])
 				g_Teams[playerTeam] = [];
 			g_Teams[playerTeam].push(player);

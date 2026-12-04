@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,34 +24,36 @@
 
 #include "precompiled.h"
 
-#include <fstream>
-
 #include "lib/self_test.h"
-#include <cxxtest/GlobalFixture.h>
 
-#if OS_WIN
-#include "lib/sysdep/os/win/wdbg_heap.h"
-#endif
-
-#include "lib/timer.h"
+#include "lib/code_generation.h"
+#include "lib/debug.h"
+#include "lib/os_path.h"
+#include "lib/path.h"
+#include "lib/sysdep/compiler.h"
+#include "lib/sysdep/os.h"
 #include "lib/sysdep/sysdep.h"
+#include "lib/timer.h"
+#include "lib/utf8.h"
 #include "ps/Profiler2.h"
 #include "ps/TaskManager.h"
+#include "ps/ThreadUtil.h"
 #include "scriptinterface/FunctionWrapper.h"
-#include "scriptinterface/ScriptEngine.h"
 #include "scriptinterface/ScriptContext.h"
+#include "scriptinterface/ScriptEngine.h"
 #include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
+
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
 
 class LeakReporter : public CxxTest::GlobalFixture
 {
 	virtual bool tearDownWorld()
 	{
-		// Enable leak reporting on exit.
-		// (This is done in tearDownWorld so that it doesn't report 'leaks'
-		// if the program is aborted before finishing cleanly.)
-#if OS_WIN
-		wdbg_heap_Enable(true);
-#endif
 		return true;
 	}
 
@@ -85,14 +87,14 @@ class MiscSetup : public CxxTest::GlobalFixture
 		m_ScriptEngine = new ScriptEngine;
 		g_ScriptContext = ScriptContext::CreateContext();
 
-		Threading::TaskManager::Initialise();
+		taskManager.emplace();
 
 		return true;
 	}
 
 	virtual bool tearDownWorld()
 	{
-		Threading::TaskManager::Instance().ClearQueue();
+		taskManager.reset();
 		g_ScriptContext.reset();
 		SAFE_DELETE(m_ScriptEngine);
 		g_Profiler2.Shutdown();
@@ -113,6 +115,7 @@ private:
 	// We're doing the initialization and shutdown of the ScriptEngine explicitly here
 	// to make sure it's only initialized when setUpWorld is called.
 	ScriptEngine* m_ScriptEngine;
+	std::optional<Threading::TaskManager> taskManager;
 };
 
 static LeakReporter leakReporter;
@@ -136,7 +139,7 @@ bool ts_str_contains(const std::wstring& str1, const std::wstring& str2)
 // available, so we use sys_ExecutablePathname.
 OsPath DataDir()
 {
-	return sys_ExecutablePathname().Parent()/".."/"data";
+	return sys_ExecutablePathname().Parent().Parent()/"data";
 }
 
 // Script-based testing setup:
@@ -157,7 +160,7 @@ void ScriptTestSetup(const ScriptInterface& scriptInterface)
 	// Load the TS_* function definitions
 	// (We don't use VFS because tests might not have the normal VFS paths loaded)
 	OsPath path = DataDir()/"tests"/"test_setup.js";
-	std::ifstream ifs(OsString(path).c_str());
+	std::ifstream ifs(OsString(path));
 	ENSURE(ifs.good());
 	std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
 	ENSURE(scriptInterface.LoadScript(L"test_setup.js", content));

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -16,17 +16,30 @@
  */
 
 #include "precompiled.h"
+
 #include "Hotkey.h"
 
-#include <boost/tokenizer.hpp>
-
 #include "lib/external_libraries/libsdl.h"
-#include "ps/CConsole.h"
 #include "ps/CLogger.h"
 #include "ps/CStr.h"
 #include "ps/ConfigDB.h"
 #include "ps/Globals.h"
 #include "ps/KeyName.h"
+#include "ps/Profiler2.h"
+
+#include <SDL_events.h>
+#include <SDL_mouse.h>
+#include <SDL_scancode.h>
+#include <algorithm>
+#include <boost/iterator/iterator_categories.hpp>
+#include <boost/iterator/iterator_facade.hpp>
+#include <boost/token_functions.hpp>
+#include <boost/tokenizer.hpp>
+#include <cstddef>
+#include <map>
+#include <string>
+#include <type_traits>
+#include <utility>
 
 static bool unified[UNIFIED_LAST - UNIFIED_SHIFT];
 
@@ -71,7 +84,6 @@ namespace {
 
 static_assert(std::is_integral<std::underlying_type<SDL_Scancode>::type>::value, "SDL_Scancode is not an integral enum.");
 static_assert(SDL_USEREVENT_ == SDL_USEREVENT, "SDL_USEREVENT_ is not the same type as the real SDL_USEREVENT");
-static_assert(UNUSED_HOTKEY_CODE == SDL_SCANCODE_UNKNOWN);
 
 // Look up each key binding in the config file and set the mappings for
 // all key combinations that trigger it.
@@ -94,7 +106,7 @@ static void LoadConfigBindings(CConfigDB& configDB)
 
 		for (const CStr& hotkey : configPair.second)
 		{
-			std::vector<SKey> keyCombination;
+			PS::StaticVector<SKey, 8> keyCombination;
 
 			// Iterate through multiple-key bindings (e.g. Ctrl+I)
 			boost::char_separator<char> sep("+");
@@ -114,7 +126,7 @@ static void LoadConfigBindings(CConfigDB& configDB)
 				keyCombination.push_back(key);
 			}
 
-			std::vector<SKey>::iterator itKey, itKey2;
+			PS::StaticVector<SKey, 8>::iterator itKey, itKey2;
 			for (itKey = keyCombination.begin(); itKey != keyCombination.end(); ++itKey)
 			{
 				SHotkeyMapping bindCode;
@@ -124,7 +136,7 @@ static void LoadConfigBindings(CConfigDB& configDB)
 
 				for (itKey2 = keyCombination.begin(); itKey2 != keyCombination.end(); ++itKey2)
 					if (itKey != itKey2) // Push any auxiliary keys
-						bindCode.requires.push_back(*itKey2);
+						bindCode.required.push_back(*itKey2);
 
 				g_HotkeyMap[itKey->code].push_back(bindCode);
 			}
@@ -134,6 +146,7 @@ static void LoadConfigBindings(CConfigDB& configDB)
 
 void LoadHotkeys(CConfigDB& configDB)
 {
+	PROFILE2("LoadHotkeys");
 	pressedHotkeys.clear();
 	LoadConfigBindings(configDB);
 }
@@ -320,7 +333,7 @@ InReaction HotkeyInputPrepHandler(const SDL_Event_* ev)
 				continue;
 
 			bool accept = true;
-			for (const SKey& k : hotkey.requires)
+			for (const SKey& k : hotkey.required)
 			{
 				accept = isPressed(k);
 				if (!accept)
@@ -330,14 +343,14 @@ InReaction HotkeyInputPrepHandler(const SDL_Event_* ev)
 				continue;
 
 			// Check if this is an equally precise or more precise match
-			if (hotkey.requires.size() + 1 >= closestMapMatch)
+			if (hotkey.required.size() + 1u >= closestMapMatch)
 			{
 				// Check if more precise
-				if (hotkey.requires.size() + 1 > closestMapMatch)
+				if (hotkey.required.size() + 1u > closestMapMatch)
 				{
 					// Throw away the old less-precise matches
 					newPressedHotkeys.clear();
-					closestMapMatch = hotkey.requires.size() + 1;
+					closestMapMatch = hotkey.required.size() + 1u;
 				}
 				newPressedHotkeys.emplace_back(&hotkey, isReleasedKey);
 			}
@@ -372,7 +385,7 @@ InReaction HotkeyInputActualHandler(const SDL_Event_* ev)
 				std::find_if(newPressedHotkeys.begin(), newPressedHotkeys.end(),
 							 [&hotkey](const PressedHotkey& v){ return v.mapping->name == hotkey.mapping->name; })->retriggered = hotkey.retriggered;
 			// If the already-pressed hotkey has a lower specificity than the new hotkey(s), de-activate it.
-			else if (hotkey.mapping->requires.size() + 1 < closestMapMatch)
+			else if (hotkey.mapping->required.size() + 1u < closestMapMatch)
 			{
 				releasedHotkeys.emplace_back(hotkey.mapping->name.c_str(), hotkey.retriggered);
 				continue;
@@ -381,7 +394,7 @@ InReaction HotkeyInputActualHandler(const SDL_Event_* ev)
 			// Check that the hotkey still matches all active keys.
 			bool accept = isPressed(hotkey.mapping->primary);
 			if (accept)
-				for (const SKey& k : hotkey.mapping->requires)
+				for (const SKey& k : hotkey.mapping->required)
 				{
 					accept = isPressed(k);
 					if (!accept)
@@ -394,9 +407,9 @@ InReaction HotkeyInputActualHandler(const SDL_Event_* ev)
 				// If this hotkey has higher specificity than the new hotkeys we wanted to trigger/retrigger,
 				// then discard this new addition(s). This works because at any given time, all hotkeys
 				// active must have the same specificity.
-				if (hotkey.mapping->requires.size() + 1 > closestMapMatch)
+				if (hotkey.mapping->required.size() + 1u > closestMapMatch)
 				{
-					closestMapMatch = hotkey.mapping->requires.size() + 1;
+					closestMapMatch = hotkey.mapping->required.size() + 1u;
 					newPressedHotkeys.clear();
 					newPressedHotkeys.emplace_back(hotkey.mapping, hotkey.retriggered);
 				}

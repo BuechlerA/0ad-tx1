@@ -87,6 +87,11 @@
       </data>
     </choice>
   </define>
+  <define name="font">
+    <data type="string">
+      <param name="pattern">(mono|sans)-(bold-|italic-)?(stroke-)?[0-9]{1,3}</param>
+    </data>
+  </define>
   <define name="size">
     <list>
       <data type="decimal"/>
@@ -106,6 +111,12 @@
       <data type="decimal"/>
       <data type="decimal"/>
     </list>
+  </define>
+  <define name="sort_order">
+    <choice>
+      <value>asc</value>
+      <value>desc</value>
+    </choice>
   </define>
   <define name="unique_settings">
     <a:documentation/>
@@ -242,7 +253,7 @@
       </optional>
       <optional>
         <attribute name="flare_animation_speed">
-          <data type="nonNegativeInteger"/>
+          <data type="decimal"/>
         </attribute>
       </optional>
       <optional>
@@ -252,11 +263,23 @@
       </optional>
       <optional>
         <attribute name="flare_lifetime_seconds">
-          <data type="nonNegativeInteger"/>
+          <data type="decimal"/>
         </attribute>
       </optional>
       <optional>
-        <attribute name="font"/>
+        <attribute name="flare_start_fade_seconds">
+          <data type="decimal"/>
+        </attribute>
+      </optional>
+      <optional>
+        <attribute name="flare_stop_fade_seconds">
+          <data type="decimal"/>
+        </attribute>
+      </optional>
+      <optional>
+        <attribute name="font">
+          <ref name="font"/>
+        </attribute>
       </optional>
       <optional>
         <attribute name="format_x"/>
@@ -385,19 +408,22 @@
         <attribute name="sprite_asc"/>
       </optional>
       <optional>
-        <attribute name="sprite_heading"/>
+        <attribute name="sprite_background"/>
       </optional>
       <optional>
         <attribute name="sprite_bar"/>
       </optional>
       <optional>
-        <attribute name="sprite_background"/>
+        <attribute name="sprite_bar_disabled"/>
       </optional>
       <optional>
         <attribute name="sprite_desc"/>
       </optional>
       <optional>
         <attribute name="sprite_disabled"/>
+      </optional>
+      <optional>
+        <attribute name="sprite_heading"/>
       </optional>
       <optional>
         <attribute name="sprite_list"/>
@@ -489,6 +515,21 @@
       <optional>
         <attribute name="tooltip_style"/>
       </optional>
+      <optional>
+        <attribute name="orientation">
+          <choice>
+            <value>horizontal</value>
+            <value>vertical</value>
+            <value>both</value>
+          </choice>
+        </attribute>
+      </optional>
+      <optional>
+        <attribute name="min_width"/>
+      </optional>
+      <optional>
+        <attribute name="min_height"/>
+      </optional>
     </interleave>
   </define>
   <define name="objects">
@@ -508,6 +549,9 @@
     <element name="script">
       <interleave>
         <text/>
+        <optional>
+          <attribute name="module"/>
+        </optional>
         <optional>
           <attribute name="file"/>
         </optional>
@@ -568,7 +612,12 @@
       <interleave>
         <attribute name="id"/>
         <optional>
-          <attribute name="color">
+          <attribute name="textcolor">
+            <ref name="ccolor"/>
+          </attribute>
+        </optional>
+        <optional>
+          <attribute name="textcolor_selected">
             <ref name="ccolor"/>
           </attribute>
         </optional>
@@ -581,6 +630,11 @@
         <optional>
           <attribute name="hidden">
             <ref name="bool"/>
+          </attribute>
+        </optional>
+        <optional>
+          <attribute name="sort_order">
+            <ref name="sort_order"/>
           </attribute>
         </optional>
       </interleave>
@@ -730,16 +784,28 @@
           <attribute name="sprite_button_bottom_over"/>
         </optional>
         <optional>
-          <attribute name="sprite_bar_vertical"/>
+          <attribute name="sprite_slider_vertical"/>
         </optional>
         <optional>
-          <attribute name="sprite_bar_vertical_over"/>
+          <attribute name="sprite_slider_vertical_over"/>
         </optional>
         <optional>
-          <attribute name="sprite_bar_vertical_pressed"/>
+          <attribute name="sprite_slider_vertical_pressed"/>
         </optional>
         <optional>
           <attribute name="sprite_back_vertical"/>
+        </optional>
+        <optional>
+          <attribute name="sprite_slider_horizontal"/>
+        </optional>
+        <optional>
+          <attribute name="sprite_slider_horizontal_over"/>
+        </optional>
+        <optional>
+          <attribute name="sprite_slider_horizontal_pressed"/>
+        </optional>
+        <optional>
+          <attribute name="sprite_back_horizontal"/>
         </optional>
       </interleave>
     </element>
@@ -773,7 +839,9 @@
           </attribute>
         </optional>
         <optional>
-          <attribute name="font"/>
+          <attribute name="font">
+            <ref name="font"/>
+          </attribute>
         </optional>
         <optional>
           <attribute name="maxwidth">

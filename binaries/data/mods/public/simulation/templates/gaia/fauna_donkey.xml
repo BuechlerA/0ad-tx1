@@ -12,6 +12,9 @@
     <SpecificName>Equus africanus asinus</SpecificName>
     <Icon>gaia/fauna_donkey.png</Icon>
   </Identity>
+  <Loot>
+    <xp>10</xp>
+  </Loot>
   <ResourceSupply>
     <Max>200</Max>
   </ResourceSupply>
@@ -28,6 +31,7 @@
   </StatusBars>
   <UnitMotion>
     <WalkSpeed op="mul">0.8</WalkSpeed>
+    <Acceleration op="mul">0.8</Acceleration>
   </UnitMotion>
   <VisualActor>
     <Actor>fauna/donkey.xml</Actor>

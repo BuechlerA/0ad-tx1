@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,14 +19,16 @@
 #define INCLUDED_RELAXNG
 
 #include "lib/file/vfs/vfs.h"
+#include "lib/file/vfs/vfs_path.h"
 #include "maths/MD5.h"
+
+#include <libxml/parser.h>
+#include <string>
 
 typedef struct _xmlRelaxNG xmlRelaxNG;
 typedef xmlRelaxNG *xmlRelaxNGPtr;
 typedef struct _xmlDoc xmlDoc;
 typedef xmlDoc *xmlDocPtr;
-
-class IRelaxNGGrammar;
 
 class RelaxNGValidator
 {

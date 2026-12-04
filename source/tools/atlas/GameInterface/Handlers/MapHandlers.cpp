@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,44 +18,71 @@
 #include "precompiled.h"
 
 #include "MessageHandler.h"
-#include "../CommandProc.h"
-#include "../GameLoop.h"
-#include "../MessagePasser.h"
 
 #include "graphics/GameView.h"
 #include "graphics/LOSTexture.h"
 #include "graphics/MapIO.h"
 #include "graphics/MapWriter.h"
 #include "graphics/MiniMapTexture.h"
+#include "graphics/MiniPatch.h"
 #include "graphics/Patch.h"
 #include "graphics/Terrain.h"
 #include "graphics/TerrainTextureEntry.h"
-#include "graphics/TerrainTextureManager.h"
-#include "lib/bits.h"
+#include "lib/debug.h"
+#include "lib/file/vfs/vfs.h"
 #include "lib/file/vfs/vfs_path.h"
+#include "lib/file/vfs/vfs_util.h"
+#include "lib/os_path.h"
+#include "lib/path.h"
+#include "lib/posix/posix_types.h"
 #include "lib/status.h"
+#include "lib/types.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector3D.h"
 #include "maths/MathUtil.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
 #include "ps/Game.h"
-#include "ps/GameSetup/GameSetup.h"
 #include "ps/Loader.h"
 #include "ps/World.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/WaterManager.h"
-#include "scriptinterface/Object.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "simulation2/Simulation2.h"
 #include "simulation2/components/ICmpOwnership.h"
-#include "simulation2/components/ICmpPlayer.h"
-#include "simulation2/components/ICmpPlayerManager.h"
 #include "simulation2/components/ICmpPosition.h"
 #include "simulation2/components/ICmpRangeManager.h"
 #include "simulation2/components/ICmpTemplateManager.h"
 #include "simulation2/components/ICmpTerrain.h"
 #include "simulation2/components/ICmpVisual.h"
-#include "simulation2/system/ParamNode.h"
+#include "simulation2/helpers/Player.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
+#include "tools/atlas/GameInterface/CommandProc.h"
+#include "tools/atlas/GameInterface/Messages.h"
+#include "tools/atlas/GameInterface/Shareable.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <iterator>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
+
+class CFileInfo;
 
 #ifdef _MSC_VER
 # pragma warning(disable: 4458) // Declaration hides class member.
@@ -123,7 +150,7 @@ QUERYHANDLER(GenerateMap)
 
 		msg->status = 0;
 	}
-	catch (PSERROR_Game_World_MapLoadFailed&)
+	catch (std::exception&)
 	{
 		// Cancel loading
 		LDR_Cancel();
@@ -201,14 +228,14 @@ MESSAGEHANDLER(ImportHeightmap)
 	// resize terrain to heightmap size
 	// Notice that the number of tiles/pixels per side of the heightmap image is
 	// one less than the number of vertices per side of the heightmap.
-	CTerrain* terrain = g_Game->GetWorld()->GetTerrain();
+	CTerrain& terrain = g_Game->GetWorld()->GetTerrain();
 	const ssize_t newSize = (sqrt(heightmap_source.size()) - 1) / PATCH_SIZE;
-	const ssize_t offset = (newSize - terrain->GetPatchesPerSide()) / 2;
-	terrain->ResizeAndOffset(newSize, offset, offset);
+	const ssize_t offset = (newSize - terrain.GetPatchesPerSide()) / 2;
+	terrain.ResizeAndOffset(newSize, offset, offset);
 
 	// copy heightmap data into map
-	u16* heightmap = g_Game->GetWorld()->GetTerrain()->GetHeightMap();
-	ENSURE(heightmap_source.size() == (std::size_t) SQR(g_Game->GetWorld()->GetTerrain()->GetVerticesPerSide()));
+	u16* const heightmap = g_Game->GetWorld()->GetTerrain().GetHeightMap();
+	ENSURE(heightmap_source.size() == (std::size_t) SQR(g_Game->GetWorld()->GetTerrain().GetVerticesPerSide()));
 	std::copy(heightmap_source.begin(), heightmap_source.end(), heightmap);
 
 	// update simulation
@@ -224,8 +251,8 @@ MESSAGEHANDLER(SaveMap)
 	CMapWriter writer;
 	VfsPath pathname = VfsPath(*msg->filename).ChangeExtension(L".pmp");
 	writer.SaveMap(pathname,
-		g_Game->GetWorld()->GetTerrain(),
-		g_Renderer.GetWaterManager(), g_Renderer.GetSkyManager(),
+		&g_Game->GetWorld()->GetTerrain(),
+		&g_Renderer.GetSceneRenderer().GetWaterManager(), &g_Renderer.GetSceneRenderer().GetSkyManager(),
 		&g_LightEnv, g_Game->GetView()->GetCamera(), g_Game->GetView()->GetCinema(),
 		&g_Renderer.GetPostprocManager(),
 		g_Game->GetSimulation2());
@@ -286,8 +313,8 @@ QUERYHANDLER(RasterizeMinimap)
 {
 	// TODO: remove the code duplication of the rasterization algorithm, using
 	// CMinimap version.
-	const CTerrain* terrain = g_Game->GetWorld()->GetTerrain();
-	const ssize_t dimension = terrain->GetVerticesPerSide() - 1;
+	const CTerrain& terrain = g_Game->GetWorld()->GetTerrain();
+	const ssize_t dimension = terrain.GetVerticesPerSide() - 1;
 	const ssize_t bpp = 24;
 	const ssize_t imageDataSize = dimension * dimension * (bpp / 8);
 
@@ -297,7 +324,7 @@ QUERYHANDLER(RasterizeMinimap)
 
 	ssize_t w = dimension;
 	ssize_t h = dimension;
-	float waterHeight = g_Renderer.GetWaterManager()->m_WaterHeight;
+	const float waterHeight = g_Renderer.GetSceneRenderer().GetWaterManager().m_WaterHeight;
 
 	for (ssize_t j = 0; j < h; ++j)
 	{
@@ -305,10 +332,10 @@ QUERYHANDLER(RasterizeMinimap)
 		ssize_t position = 3 * (h - j - 1) * dimension;
 		for (ssize_t i = 0; i < w; ++i)
 		{
-			float avgHeight = (terrain->GetVertexGroundLevel(i, j)
-				+ terrain->GetVertexGroundLevel(i + 1, j)
-				+ terrain->GetVertexGroundLevel(i, j + 1)
-				+ terrain->GetVertexGroundLevel(i + 1, j + 1)
+			const float avgHeight = (terrain.GetVertexGroundLevel(i, j)
+				+ terrain.GetVertexGroundLevel(i + 1, j)
+				+ terrain.GetVertexGroundLevel(i, j + 1)
+				+ terrain.GetVertexGroundLevel(i + 1, j + 1)
 				) / 4.0f;
 
 			if (avgHeight < waterHeight && avgHeight > waterHeight - shallowPassageHeight)
@@ -328,10 +355,10 @@ QUERYHANDLER(RasterizeMinimap)
 			else
 			{
 				u32 color = std::numeric_limits<u32>::max();
-				u32 hmap = static_cast<u32>(terrain->GetHeightMap()[j * dimension + i]) >> 8;
+				const u32 hmap = static_cast<u32>(terrain.GetHeightMap()[j * dimension + i]) >> 8;
 				float scale = hmap / 3.0f + 170.0f / 255.0f;
 
-				CMiniPatch* mp = terrain->GetTile(i, j);
+				CMiniPatch* const mp = terrain.GetTile(i, j);
 				if (mp)
 				{
 					CTerrainTextureEntry* tex = mp->GetTextureEntry();
@@ -356,9 +383,44 @@ QUERYHANDLER(GetRMSData)
 	msg->data = g_Game->GetSimulation2()->GetRMSData();
 }
 
+QUERYHANDLER(ExpandBiomes)
+{
+	std::vector<std::string> unexpandedBiomes = *msg->biomes;
+	std::vector<std::string> expandedBiomes;
+	for (const std::string& toExpand : unexpandedBiomes)
+	{
+		if (toExpand.empty())
+		{
+			LOGERROR("Got an empty biome");
+			continue;
+		}
+		if (toExpand.back() != '/')
+		{
+			expandedBiomes.push_back(toExpand);
+			continue;
+		}
+
+		VfsPaths biomesList;
+		if (vfs::GetPathnames(g_VFS, "maps/random/rmbiome/" + toExpand, L"*.json", biomesList) ==
+			INFO::OK)
+		{
+			std::transform(biomesList.begin(), biomesList.end(), std::back_inserter(expandedBiomes),
+				[&](const VfsPath& biome)
+				{
+					return toExpand + biome.Basename().string8();
+				});
+		}
+		else
+			LOGERROR("Error reading biome files in %s", toExpand);
+
+	}
+
+	msg->biomes = std::move(expandedBiomes);
+}
+
 QUERYHANDLER(GetCurrentMapSize)
 {
-	msg->size = g_Game->GetWorld()->GetTerrain()->GetTilesPerSide();
+	msg->size = g_Game->GetWorld()->GetTerrain().GetTilesPerSide();
 }
 
 BEGIN_COMMAND(ResizeMap)
@@ -419,8 +481,8 @@ BEGIN_COMMAND(ResizeMap)
 
 	void ResizeTerrain(ssize_t patches, int offsetX, int offsetY)
 	{
-		CTerrain* terrain = g_Game->GetWorld()->GetTerrain();
-		terrain->ResizeAndOffset(patches, -offsetX, -offsetY);
+		CTerrain& terrain = g_Game->GetWorld()->GetTerrain();
+		terrain.ResizeAndOffset(patches, -offsetX, -offsetY);
 	}
 
 	void DeleteObjects(const std::vector<DeletedObject>& deletedObjects)
@@ -614,7 +676,7 @@ QUERYHANDLER(VFSFileRealPath)
 		msg->realPath = realPathname.string();
 }
 
-static Status AddToFilenames(const VfsPath& pathname, const CFileInfo& UNUSED(fileInfo), const uintptr_t cbData)
+static Status AddToFilenames(const VfsPath& pathname, const CFileInfo& /*fileInfo*/, const uintptr_t cbData)
 {
 	std::vector<std::wstring>& filenames = *(std::vector<std::wstring>*)cbData;
 	filenames.push_back(pathname.string().c_str());

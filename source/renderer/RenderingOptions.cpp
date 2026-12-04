@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,12 +19,23 @@
 
 #include "RenderingOptions.h"
 
+#include "graphics/TextureManager.h"
 #include "ps/CLogger.h"
-#include "ps/ConfigDB.h"
 #include "ps/CStr.h"
-#include "renderer/Renderer.h"
+#include "ps/CStrIntern.h"
+#include "ps/CStrInternStatic.h"
+#include "ps/ConfigDB.h"
+#include "ps/VideoMode.h"
 #include "renderer/PostprocManager.h"
+#include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/ShadowMap.h"
+#include "renderer/WaterManager.h"
+#include "renderer/backend/IDevice.h"
+
+#include <functional>
+#include <string>
+#include <vector>
 
 CRenderingOptions g_RenderingOptions;
 
@@ -36,7 +47,9 @@ public:
 	template<typename T>
 	void Setup(CStr8 name, T& variable)
 	{
-		hooks.emplace_back(g_ConfigDB.RegisterHookAndCall(name, [name, &variable]() { CFG_GET_VAL(name, variable); }));
+		hooks.emplace_back(g_ConfigDB.RegisterHookAndCall(name, [name, &variable]() {
+			variable = g_ConfigDB.Get(name, variable);
+		}));
 	}
 	void Setup(CStr8 name, std::function<void()> hook)
 	{
@@ -74,6 +87,37 @@ CStr8 RenderPathEnum::ToString(RenderPath path)
 	return "default"; // Silence warning about reaching end of non-void function.
 }
 
+RenderDebugMode RenderDebugModeEnum::FromString(const CStr8& name)
+{
+	if (name == str_RENDER_DEBUG_MODE_NONE.c_str())
+		return RenderDebugMode::NONE;
+	if (name == str_RENDER_DEBUG_MODE_AO.c_str())
+		return RenderDebugMode::AO;
+	if (name == str_RENDER_DEBUG_MODE_ALPHA.c_str())
+		return RenderDebugMode::ALPHA;
+	if (name == str_RENDER_DEBUG_MODE_CUSTOM.c_str())
+		return RenderDebugMode::CUSTOM;
+
+	LOGWARNING("Unknown render debug mode %s", name.c_str());
+	return RenderDebugMode::NONE;
+}
+
+CStrIntern RenderDebugModeEnum::ToString(RenderDebugMode mode)
+{
+	switch (mode)
+	{
+	case RenderDebugMode::AO:
+		return str_RENDER_DEBUG_MODE_AO;
+	case RenderDebugMode::ALPHA:
+		return str_RENDER_DEBUG_MODE_ALPHA;
+	case RenderDebugMode::CUSTOM:
+		return str_RENDER_DEBUG_MODE_CUSTOM;
+	default:
+		break;
+	}
+	return str_RENDER_DEBUG_MODE_NONE;
+}
+
 CRenderingOptions::CRenderingOptions() : m_ConfigHooks(new ConfigHooks())
 {
 	m_RenderPath = RenderPath::DEFAULT;
@@ -84,13 +128,10 @@ CRenderingOptions::CRenderingOptions() : m_ConfigHooks(new ConfigHooks())
 	m_WaterRefraction = false;
 	m_WaterReflection = false;
 	m_ShadowAlphaFix = false;
-	m_ARBProgramShadow = true;
 	m_ShadowPCF = false;
 	m_Particles = false;
 	m_Silhouettes = false;
-	m_PreferGLSL = false;
 	m_Fog = false;
-	m_ForceAlphaTest = false;
 	m_GPUSkinning = false;
 	m_SmoothLOS = false;
 	m_PostProc = false;
@@ -107,51 +148,37 @@ CRenderingOptions::~CRenderingOptions()
 void CRenderingOptions::ReadConfigAndSetupHooks()
 {
 	m_ConfigHooks->Setup("renderpath", [this]() {
-		CStr renderPath;
-		CFG_GET_VAL("renderpath", renderPath);
-		SetRenderPath(RenderPathEnum::FromString(renderPath));
-	});
-
-	m_ConfigHooks->Setup("preferglsl", [this]() {
-		bool enabled;
-		CFG_GET_VAL("preferglsl", enabled);
-		SetPreferGLSL(enabled);
-		if (CRenderer::IsInitialised())
-			g_Renderer.GetShadowMap().RecreateTexture();
+		SetRenderPath(RenderPathEnum::FromString(g_ConfigDB.Get("renderpath", std::string{})));
 	});
 
 	m_ConfigHooks->Setup("shadowquality", []() {
 		if (CRenderer::IsInitialised())
-			g_Renderer.GetShadowMap().RecreateTexture();
+			g_Renderer.GetSceneRenderer().GetShadowMap().RecreateTexture();
 	});
 	m_ConfigHooks->Setup("shadowscascadecount", []() {
 		if (CRenderer::IsInitialised())
 		{
-			g_Renderer.GetShadowMap().RecreateTexture();
+			g_Renderer.GetSceneRenderer().GetShadowMap().RecreateTexture();
 			g_Renderer.MakeShadersDirty();
 		}
 	});
 	m_ConfigHooks->Setup("shadowscovermap", []() {
 		if (CRenderer::IsInitialised())
 		{
-			g_Renderer.GetShadowMap().RecreateTexture();
+			g_Renderer.GetSceneRenderer().GetShadowMap().RecreateTexture();
 			g_Renderer.MakeShadersDirty();
 		}
 	});
 	m_ConfigHooks->Setup("shadowscutoffdistance", []() {
 		if (CRenderer::IsInitialised())
-			g_Renderer.GetShadowMap().RecreateTexture();
+			g_Renderer.GetSceneRenderer().GetShadowMap().RecreateTexture();
 	});
 
 	m_ConfigHooks->Setup("shadows", [this]() {
-		bool enabled;
-		CFG_GET_VAL("shadows", enabled);
-		SetShadows(enabled);
+		SetShadows(g_ConfigDB.Get("shadows", false));
 	});
 	m_ConfigHooks->Setup("shadowpcf", [this]() {
-		bool enabled;
-		CFG_GET_VAL("shadowpcf", enabled);
-		SetShadowPCF(enabled);
+		SetShadowPCF(g_ConfigDB.Get("shadowpcf", false));
 	});
 
 	m_ConfigHooks->Setup("postproc", m_PostProc);
@@ -171,33 +198,78 @@ void CRenderingOptions::ReadConfigAndSetupHooks()
 			g_Renderer.GetPostprocManager().UpdateSharpeningTechnique();
 	});
 
+	m_ConfigHooks->Setup("renderer.scale", []()
+		{
+			if (CRenderer::IsInitialised())
+				g_Renderer.GetPostprocManager().Resize();
+		});
+
+	m_ConfigHooks->Setup("renderer.upscale.technique", []()
+		{
+			if (!CRenderer::IsInitialised())
+				return;
+			g_Renderer.GetPostprocManager().SetUpscaleTechnique(
+				g_ConfigDB.Get("renderer.upscale.technique", std::string{}));
+		});
+
 	m_ConfigHooks->Setup("smoothlos", m_SmoothLOS);
 
-	m_ConfigHooks->Setup("watereffects", m_WaterEffects);
-	m_ConfigHooks->Setup("waterfancyeffects", m_WaterFancyEffects);
+	m_ConfigHooks->Setup("watereffects", [this]() {
+		SetWaterEffects(g_ConfigDB.Get("watereffects", false));
+		if (CRenderer::IsInitialised())
+			g_Renderer.GetSceneRenderer().GetWaterManager().RecreateOrLoadTexturesIfNeeded();
+	});
+	m_ConfigHooks->Setup("waterfancyeffects", [this]() {
+		SetWaterFancyEffects(g_ConfigDB.Get("waterfancyeffects", false));
+		if (CRenderer::IsInitialised())
+			g_Renderer.GetSceneRenderer().GetWaterManager().RecreateOrLoadTexturesIfNeeded();
+	});
 	m_ConfigHooks->Setup("waterrealdepth", m_WaterRealDepth);
-	m_ConfigHooks->Setup("waterrefraction", m_WaterRefraction);
-	m_ConfigHooks->Setup("waterreflection", m_WaterReflection);
+	m_ConfigHooks->Setup("waterrefraction", [this]() {
+		SetWaterRefraction(g_ConfigDB.Get("waterrefraction", false));
+		if (CRenderer::IsInitialised())
+			g_Renderer.GetSceneRenderer().GetWaterManager().RecreateOrLoadTexturesIfNeeded();
+	});
+	m_ConfigHooks->Setup("waterreflection", [this]() {
+		SetWaterReflection(g_ConfigDB.Get("waterreflection", false));
+		if (CRenderer::IsInitialised())
+			g_Renderer.GetSceneRenderer().GetWaterManager().RecreateOrLoadTexturesIfNeeded();
+	});
 
 	m_ConfigHooks->Setup("particles", m_Particles);
 	m_ConfigHooks->Setup("fog", [this]() {
-		bool enabled;
-		CFG_GET_VAL("fog", enabled);
-		SetFog(enabled);
+		SetFog(g_ConfigDB.Get("fog", false));
 	});
 	m_ConfigHooks->Setup("silhouettes", m_Silhouettes);
 
-	m_ConfigHooks->Setup("forcealphatest", m_ForceAlphaTest);
 	m_ConfigHooks->Setup("gpuskinning", [this]() {
-		bool enabled;
-		CFG_GET_VAL("gpuskinning", enabled);
-		if (enabled && !m_PreferGLSL)
-			LOGWARNING("GPUSkinning has been disabled, because it is not supported with PreferGLSL disabled.");
-		else if (enabled)
+		const Renderer::Backend::IDevice::Capabilities& capabilities{
+			g_VideoMode.GetBackendDevice()->GetCapabilities()};
+		if (!g_ConfigDB.Get("gpuskinning", false))
+			return;
+
+		if (capabilities.computeShaders && capabilities.storage)
 			m_GPUSkinning = true;
+		else
+		{
+			m_GPUSkinning = false;
+			LOGMESSAGE("GPU skinning isn't supported on the current hardware.");
+		}
+
+		if (CRenderer::IsInitialised())
+			g_Renderer.MakeShadersDirty();
 	});
 
 	m_ConfigHooks->Setup("renderactors", m_RenderActors);
+
+	m_ConfigHooks->Setup("textures.quality", []() {
+		if (CRenderer::IsInitialised())
+			g_Renderer.GetTextureManager().OnQualityChanged();
+	});
+	m_ConfigHooks->Setup("textures.maxanisotropy", []() {
+		if (CRenderer::IsInitialised())
+			g_Renderer.GetTextureManager().OnQualityChanged();
+	});
 }
 
 void CRenderingOptions::ClearHooks()
@@ -226,27 +298,16 @@ void CRenderingOptions::SetFog(bool value)
 		g_Renderer.MakeShadersDirty();
 }
 
-void CRenderingOptions::SetPreferGLSL(bool value)
-{
-	if (m_GPUSkinning && !value)
-	{
-		LOGWARNING("GPUSkinning have been disabled, because it is not supported with PreferGLSL disabled.");
-		m_GPUSkinning = false;
-	}
-	else if (!m_GPUSkinning && value)
-		CFG_GET_VAL("gpuskinning", m_GPUSkinning);
-
-	m_PreferGLSL = value;
-	if (!CRenderer::IsInitialised())
-		return;
-	g_Renderer.MakeShadersDirty();
-	g_Renderer.RecomputeSystemShaderDefines();
-}
-
-
 void CRenderingOptions::SetRenderPath(RenderPath value)
 {
 	m_RenderPath = value;
 	if (CRenderer::IsInitialised())
 		g_Renderer.SetRenderPath(m_RenderPath);
+}
+
+void CRenderingOptions::SetRenderDebugMode(RenderDebugMode value)
+{
+	m_RenderDebugMode = value;
+	if (CRenderer::IsInitialised())
+		g_Renderer.MakeShadersDirty();
 }

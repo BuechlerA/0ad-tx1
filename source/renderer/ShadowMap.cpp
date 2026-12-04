@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,25 +20,41 @@
 #include "ShadowMap.h"
 
 #include "graphics/Camera.h"
-#include "graphics/LightEnv.h"
-#include "graphics/ShaderManager.h"
-#include "gui/GUIMatrix.h"
+#include "graphics/Color.h"
 #include "lib/bits.h"
-#include "lib/ogl.h"
+#include "lib/config2.h"
+#include "lib/debug.h"
 #include "maths/BoundingBoxAligned.h"
 #include "maths/Brush.h"
 #include "maths/Frustum.h"
 #include "maths/MathUtil.h"
 #include "maths/Matrix3D.h"
+#include "maths/Vector3D.h"
 #include "ps/CLogger.h"
-#include "ps/ConfigDB.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
-#include "ps/Profile.h"
+#include "ps/ConfigDB.h"
 #include "renderer/DebugRenderer.h"
 #include "renderer/Renderer.h"
 #include "renderer/RenderingOptions.h"
+#include "renderer/SceneRenderer.h"
+#include "renderer/backend/Backend.h"
+#include "renderer/backend/CompareOp.h"
+#include "renderer/backend/Format.h"
+#include "renderer/backend/IDevice.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IFramebuffer.h"
+#include "renderer/backend/IShaderProgram.h"
+#include "renderer/backend/ITexture.h"
+#include "renderer/backend/Sampler.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
 
 namespace
 {
@@ -55,10 +71,10 @@ constexpr float DEFAULT_CASCADE_DISTANCE_RATIO = 1.7f;
  */
 struct ShadowMapInternals
 {
-	// the EXT_framebuffer_object framebuffer
-	GLuint Framebuffer;
-	// handle of shadow map
-	GLuint Texture;
+	Renderer::Backend::IDevice* Device = nullptr;
+
+	std::unique_ptr<Renderer::Backend::IFramebuffer> Framebuffer;
+	std::unique_ptr<Renderer::Backend::ITexture> Texture;
 
 	// bit depth for the depth texture
 	int DepthTextureBits;
@@ -108,14 +124,11 @@ struct ShadowMapInternals
 	// incorrectly when the FBO has only a depth attachment.
 	// When m_ShadowAlphaFix is true, we use DummyTexture to store a useless
 	// alpha texture which is attached to the FBO as a workaround.
-	GLuint DummyTexture;
+	std::unique_ptr<Renderer::Backend::ITexture> DummyTexture;
 
 	// Copy of renderer's standard view camera, saved between
 	// BeginRender and EndRender while we replace it with the shadow camera
 	CCamera SavedViewCamera;
-
-	// Save the caller's FBO so it can be restored
-	GLint SavedViewFBO;
 
 	void CalculateShadowMatrices(const int cascade);
 	void CreateTexture();
@@ -124,14 +137,12 @@ struct ShadowMapInternals
 
 void ShadowMapInternals::UpdateCascadesParameters()
 {
-	CascadeCount = 1;
-	CFG_GET_VAL("shadowscascadecount", CascadeCount);
+	CascadeCount = g_ConfigDB.Get("shadowscascadecount", 1);
 
-	if (CascadeCount < 1 || CascadeCount > MAX_CASCADE_COUNT || !g_RenderingOptions.GetPreferGLSL())
+	if (CascadeCount < 1 || CascadeCount > MAX_CASCADE_COUNT || Device->GetBackend() == Renderer::Backend::Backend::GL_ARB)
 		CascadeCount = 1;
 
-	ShadowsCoverMap = false;
-	CFG_GET_VAL("shadowscovermap", ShadowsCoverMap);
+	ShadowsCoverMap = g_ConfigDB.Get("shadowscovermap", false);
 }
 
 void CalculateBoundsForCascade(
@@ -151,20 +162,18 @@ void CalculateBoundsForCascade(
 	// We can solve 3D problem in 2D space, because the frustum is
 	// symmetric by 2 planes. Than means we can use only one corner
 	// to find a circumscribed sphere.
-	CCamera::Quad corners;
-
-	camera.GetViewQuad(nearPlane, corners);
-	for (CVector3D& corner : corners)
+	CCamera::Quad nearCorners{camera.GetViewQuad(nearPlane)};
+	for (CVector3D& corner : nearCorners)
 		corner = camera.GetOrientation().Transform(corner);
-	const CVector3D cornerNear = corners[0];
-	for (const CVector3D& corner : corners)
+	const CVector3D cornerNear = nearCorners[0];
+	for (const CVector3D& corner : nearCorners)
 		*frustumBBAA += lightTransform.Transform(corner);
 
-	camera.GetViewQuad(farPlane, corners);
-	for (CVector3D& corner : corners)
+	CCamera::Quad farCorners{camera.GetViewQuad(farPlane)};
+	for (CVector3D& corner : farCorners)
 		corner = camera.GetOrientation().Transform(corner);
-	const CVector3D cornerDist = corners[0];
-	for (const CVector3D& corner : corners)
+	const CVector3D cornerDist = farCorners[0];
+	for (const CVector3D& corner : farCorners)
 		*frustumBBAA += lightTransform.Transform(corner);
 
 	// We solve 2D case for the right trapezoid.
@@ -186,12 +195,11 @@ void CalculateBoundsForCascade(
 	bbaa->Expand(insets);
 }
 
-ShadowMap::ShadowMap()
+ShadowMap::ShadowMap(Renderer::Backend::IDevice* device)
 {
 	m = new ShadowMapInternals;
+	m->Device = device;
 	m->Framebuffer = 0;
-	m->Texture = 0;
-	m->DummyTexture = 0;
 	m->Width = 0;
 	m->Height = 0;
 	m->QualityLevel = 0;
@@ -212,12 +220,9 @@ ShadowMap::ShadowMap()
 
 ShadowMap::~ShadowMap()
 {
-	if (m->Texture)
-		glDeleteTextures(1, &m->Texture);
-	if (m->DummyTexture)
-		glDeleteTextures(1, &m->DummyTexture);
-	if (m->Framebuffer)
-		pglDeleteFramebuffersEXT(1, &m->Framebuffer);
+	m->Framebuffer.reset();
+	m->Texture.reset();
+	m->DummyTexture.reset();
 
 	delete m;
 }
@@ -226,16 +231,9 @@ ShadowMap::~ShadowMap()
 // size has changed
 void ShadowMap::RecreateTexture()
 {
-	if (m->Texture)
-		glDeleteTextures(1, &m->Texture);
-	if (m->DummyTexture)
-		glDeleteTextures(1, &m->DummyTexture);
-	if (m->Framebuffer)
-		pglDeleteFramebuffersEXT(1, &m->Framebuffer);
-
-	m->Texture = 0;
-	m->DummyTexture = 0;
-	m->Framebuffer = 0;
+	m->Framebuffer.reset();
+	m->Texture.reset();
+	m->DummyTexture.reset();
 
 	m->UpdateCascadesParameters();
 
@@ -297,8 +295,8 @@ void ShadowMap::SetupFrame(const CCamera& camera, const CVector3D& lightdir)
 
 	m->ShadowsCutoffDistance = DEFAULT_SHADOWS_CUTOFF_DISTANCE;
 	m->CascadeDistanceRatio = DEFAULT_CASCADE_DISTANCE_RATIO;
-	CFG_GET_VAL("shadowscutoffdistance", m->ShadowsCutoffDistance);
-	CFG_GET_VAL("shadowscascadedistanceratio", m->CascadeDistanceRatio);
+	m->ShadowsCutoffDistance = g_ConfigDB.Get("shadowscutoffdistance", m->ShadowsCutoffDistance);
+	m->CascadeDistanceRatio = g_ConfigDB.Get("shadowscascadedistanceratio", m->CascadeDistanceRatio);
 	m->CascadeDistanceRatio = Clamp(m->CascadeDistanceRatio, 1.1f, 16.0f);
 
 	m->Cascades[GetCascadeCount() - 1].Distance = m->ShadowsCutoffDistance;
@@ -475,6 +473,15 @@ void ShadowMapInternals::CalculateShadowMatrices(const int cascade)
 	lightToTex._34 = -shadowRenderBound[0].Z * texscalez;
 	lightToTex._44 = 1.0;
 
+	if (Device->GetBackend() == Renderer::Backend::Backend::VULKAN)
+	{
+		CMatrix3D flip;
+		flip.SetIdentity();
+		flip._22 = -1.0f;
+		flip._24 = 1.0;
+		lightToTex = flip * lightToTex;
+	}
+
 	Cascades[cascade].TextureMatrix = lightToTex * LightTransform;
 }
 
@@ -482,28 +489,11 @@ void ShadowMapInternals::CalculateShadowMatrices(const int cascade)
 void ShadowMapInternals::CreateTexture()
 {
 	// Cleanup
-	if (Texture)
-	{
-		glDeleteTextures(1, &Texture);
-		Texture = 0;
-	}
-	if (DummyTexture)
-	{
-		glDeleteTextures(1, &DummyTexture);
-		DummyTexture = 0;
-	}
-	if (Framebuffer)
-	{
-		pglDeleteFramebuffersEXT(1, &Framebuffer);
-		Framebuffer = 0;
-	}
+	Framebuffer.reset();
+	Texture.reset();
+	DummyTexture.reset();
 
-	// save the caller's FBO
-	glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &SavedViewFBO);
-
-	pglGenFramebuffersEXT(1, &Framebuffer);
-
-	CFG_GET_VAL("shadowquality", QualityLevel);
+	QualityLevel = g_ConfigDB.Get("shadowquality", QualityLevel);
 
 	// Get shadow map size as next power of two up from view width/height.
 	int shadowMapSize;
@@ -519,7 +509,7 @@ void ShadowMapInternals::CreateTexture()
 		break;
 	// Ultra
 	case 2:
-		shadowMapSize = std::max(round_up_to_pow2(std::max(g_Renderer.GetWidth(), g_Renderer.GetHeight())) * 4, 4096);
+		shadowMapSize = std::max(round_up_to_pow2(std::max(g_Renderer.GetWidth(), g_Renderer.GetHeight())), 4096);
 		break;
 	// Medium as is
 	default:
@@ -528,7 +518,8 @@ void ShadowMapInternals::CreateTexture()
 	}
 
 	// Clamp to the maximum texture size.
-	shadowMapSize = std::min(shadowMapSize, static_cast<int>(ogl_max_tex_size));
+	shadowMapSize = std::min(
+		shadowMapSize, static_cast<int>(Device->GetCapabilities().maxTextureSize));
 
 	Width = Height = shadowMapSize;
 
@@ -536,18 +527,24 @@ void ShadowMapInternals::CreateTexture()
 	EffectiveWidth = Width;
 	EffectiveHeight = Height;
 
-	GLenum format;
 	const char* formatName;
+	Renderer::Backend::Format backendFormat = Renderer::Backend::Format::UNDEFINED;
 #if CONFIG2_GLES
-	format = GL_DEPTH_COMPONENT;
-	formatName = "DEPTH_COMPONENT";
+	formatName = "Format::D24_UNORM";
+	backendFormat = Renderer::Backend::Format::D24_UNORM;
 #else
 	switch (DepthTextureBits)
 	{
-	case 16: format = GL_DEPTH_COMPONENT16; formatName = "DEPTH_COMPONENT16"; break;
-	case 24: format = GL_DEPTH_COMPONENT24; formatName = "DEPTH_COMPONENT24"; break;
-	case 32: format = GL_DEPTH_COMPONENT32; formatName = "DEPTH_COMPONENT32"; break;
-	default: format = GL_DEPTH_COMPONENT; formatName = "DEPTH_COMPONENT"; break;
+	case 16: formatName = "Format::D16_UNORM"; backendFormat = Renderer::Backend::Format::D16_UNORM; break;
+	case 24: formatName = "Format::D24_UNORM"; backendFormat = Renderer::Backend::Format::D24_UNORM; break;
+	case 32: formatName = "Format::D32_SFLOAT"; backendFormat = Renderer::Backend::Format::D32_SFLOAT; break;
+	default:
+		formatName = "Default";
+		backendFormat = Device->GetPreferredDepthStencilFormat(
+			Renderer::Backend::ITexture::Usage::SAMPLED |
+				Renderer::Backend::ITexture::Usage::DEPTH_STENCIL_ATTACHMENT,
+			true, false);
+		break;
 	}
 #endif
 	ENSURE(formatName);
@@ -557,161 +554,134 @@ void ShadowMapInternals::CreateTexture()
 
 	if (g_RenderingOptions.GetShadowAlphaFix())
 	{
-		glGenTextures(1, &DummyTexture);
-		g_Renderer.BindTexture(0, DummyTexture);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, Width, Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+		DummyTexture = Device->CreateTexture2D("ShadowMapDummy",
+			Renderer::Backend::ITexture::Usage::COLOR_ATTACHMENT,
+			Renderer::Backend::Format::R8G8B8A8_UNORM, Width, Height,
+			Renderer::Backend::Sampler::MakeDefaultSampler(
+				Renderer::Backend::Sampler::Filter::NEAREST,
+				Renderer::Backend::Sampler::AddressMode::CLAMP_TO_EDGE));
 	}
-
-	glGenTextures(1, &Texture);
-	g_Renderer.BindTexture(0, Texture);
-
-	glTexImage2D(GL_TEXTURE_2D, 0, format, Width, Height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, NULL);
-	// GLES requires type == UNSIGNED_SHORT or UNSIGNED_INT
-
-	// set texture parameters
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 #if CONFIG2_GLES
 	// GLES doesn't do depth comparisons, so treat it as a
 	// basic unfiltered depth texture
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	const Renderer::Backend::Sampler::Filter depthFilter{
+		Device->GetBackend() == Renderer::Backend::Backend::GL
+		? Renderer::Backend::Sampler::Filter::NEAREST
+		: Renderer::Backend::Sampler::Filter::LINEAR};
 #else
+	// Use LINEAR to trigger automatic PCF on some devices.
+	const Renderer::Backend::Sampler::Filter depthFilter{
+		Renderer::Backend::Sampler::Filter::LINEAR};
+#endif
+
+	Renderer::Backend::Sampler::Desc samplerDesc =
+		Renderer::Backend::Sampler::MakeDefaultSampler(
+			depthFilter,
+			Renderer::Backend::Sampler::AddressMode::CLAMP_TO_EDGE);
 	// Enable automatic depth comparisons
-	glTexParameteri(GL_TEXTURE_2D, GL_DEPTH_TEXTURE_MODE, GL_INTENSITY);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+	samplerDesc.compareEnabled = true;
+	samplerDesc.compareOp = Renderer::Backend::CompareOp::LESS_OR_EQUAL;
 
-	// Use GL_LINEAR to trigger automatic PCF on some devices
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-#endif
+	Texture = Device->CreateTexture2D("ShadowMapDepth",
+		Renderer::Backend::ITexture::Usage::SAMPLED |
+			Renderer::Backend::ITexture::Usage::DEPTH_STENCIL_ATTACHMENT,
+		backendFormat, Width, Height, samplerDesc);
 
-	ogl_WarnIfError();
+	const bool useDummyTexture = g_RenderingOptions.GetShadowAlphaFix();
 
-	// bind to framebuffer object
-	glBindTexture(GL_TEXTURE_2D, 0);
-	pglBindFramebufferEXT(GL_FRAMEBUFFER_EXT, Framebuffer);
+	// In case we used ShadowAlphaFix, we ought to clear the unused
+	// color buffer too, else Mali 400 drivers get confused.
+	// Might as well clear stencil too for completeness.
+	Renderer::Backend::SColorAttachment colorAttachment{};
+	colorAttachment.texture = DummyTexture.get();
+	colorAttachment.loadOp = Renderer::Backend::AttachmentLoadOp::CLEAR;
+	colorAttachment.storeOp = Renderer::Backend::AttachmentStoreOp::DONT_CARE;
+	colorAttachment.clearColor = CColor{0.0f, 0.0f, 0.0f, 0.0f};
 
-	pglFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_TEXTURE_2D, Texture, 0);
+	Renderer::Backend::SDepthStencilAttachment depthStencilAttachment{};
+	depthStencilAttachment.texture = Texture.get();
+	depthStencilAttachment.loadOp = Renderer::Backend::AttachmentLoadOp::CLEAR;
+	depthStencilAttachment.storeOp = Renderer::Backend::AttachmentStoreOp::STORE;
 
-	if (g_RenderingOptions.GetShadowAlphaFix())
+	Framebuffer = Device->CreateFramebuffer("ShadowMapFramebuffer",
+		useDummyTexture ? &colorAttachment : nullptr, &depthStencilAttachment);
+	if (!Framebuffer)
 	{
-		pglFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, DummyTexture, 0);
-	}
-	else
-	{
-#if CONFIG2_GLES
-#warning TODO: figure out whether the glDrawBuffer/glReadBuffer stuff is needed, since it is not supported by GLES
-#else
-		glDrawBuffer(GL_NONE);
-#endif
-	}
+		LOGERROR("Failed to create shadows framebuffer");
 
-#if !CONFIG2_GLES
-	glReadBuffer(GL_NONE);
-#endif
-
-	ogl_WarnIfError();
-
-	GLenum status = pglCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
-
-	pglBindFramebufferEXT(GL_FRAMEBUFFER_EXT, SavedViewFBO);
-
-	if (status != GL_FRAMEBUFFER_COMPLETE_EXT)
-	{
-		LOGWARNING("Framebuffer object incomplete: 0x%04X", status);
-
-		// Disable shadow rendering (but let the user try again if they want)
+		// Disable shadow rendering (but let the user try again if they want).
 		g_RenderingOptions.SetShadows(false);
 	}
 }
 
-// Set up to render into shadow map texture
-void ShadowMap::BeginRender()
+void ShadowMap::BeginRender(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-	{
-		PROFILE("bind framebuffer");
-		glBindTexture(GL_TEXTURE_2D, 0);
-		pglBindFramebufferEXT(GL_FRAMEBUFFER_EXT, m->Framebuffer);
-	}
+	ENSURE(m->Framebuffer);
+	deviceCommandContext->BeginFramebufferPass(m->Framebuffer.get());
 
-	// clear buffers
-	{
-		PROFILE("clear depth texture");
-		// In case we used m_ShadowAlphaFix, we ought to clear the unused
-		// color buffer too, else Mali 400 drivers get confused.
-		// Might as well clear stencil too for completeness.
-		if (g_RenderingOptions.GetShadowAlphaFix())
-		{
-			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-			glColorMask(0, 0, 0, 0);
-		}
-		else
-			glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-	}
-
-	m->SavedViewCamera = g_Renderer.GetViewCamera();
-
-	glEnable(GL_SCISSOR_TEST);
+	m->SavedViewCamera = g_Renderer.GetSceneRenderer().GetViewCamera();
 }
 
-void ShadowMap::PrepareCamera(const int cascade)
+void ShadowMap::PrepareCamera(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext, const int cascade)
 {
 	m->CalculateShadowMatrices(cascade);
 
-	const SViewPort vp = { 0, 0, m->EffectiveWidth, m->EffectiveHeight };
-	g_Renderer.SetViewport(vp);
+	Renderer::Backend::IDeviceCommandContext::Rect viewportRect{};
+	viewportRect.width = m->EffectiveWidth;
+	viewportRect.height = m->EffectiveHeight;
+	deviceCommandContext->SetViewports(1, &viewportRect);
 
 	CCamera camera = m->SavedViewCamera;
 	camera.SetProjection(m->Cascades[cascade].LightProjection);
 	camera.GetOrientation() = m->InvLightTransform;
-	g_Renderer.SetViewCamera(camera);
+	camera.UpdateFrustum();
+	g_Renderer.GetSceneRenderer().SetViewCamera(camera);
 
 	const SViewPort& cascadeViewPort = m->Cascades[cascade].ViewPort;
-	glScissor(
-		cascadeViewPort.m_X, cascadeViewPort.m_Y,
-		cascadeViewPort.m_Width, cascadeViewPort.m_Height);
+	Renderer::Backend::IDeviceCommandContext::Rect scissorRect;
+	scissorRect.x = cascadeViewPort.m_X;
+	scissorRect.y = cascadeViewPort.m_Y;
+	scissorRect.width = cascadeViewPort.m_Width;
+	scissorRect.height = cascadeViewPort.m_Height;
+	deviceCommandContext->SetScissors(1, &scissorRect);
 }
 
-// Finish rendering into shadow map texture
-void ShadowMap::EndRender()
+void ShadowMap::EndRender(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-	glDisable(GL_SCISSOR_TEST);
+	deviceCommandContext->SetScissors(0, nullptr);
 
-	g_Renderer.SetViewCamera(m->SavedViewCamera);
+	deviceCommandContext->EndFramebufferPass();
 
-	{
-		PROFILE("unbind framebuffer");
-		pglBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
-	}
-
-	const SViewPort vp = { 0, 0, g_Renderer.GetWidth(), g_Renderer.GetHeight() };
-	g_Renderer.SetViewport(vp);
-
-	if (g_RenderingOptions.GetShadowAlphaFix())
-		glColorMask(1, 1, 1, 1);
+	g_Renderer.GetSceneRenderer().SetViewCamera(m->SavedViewCamera);
 }
 
-void ShadowMap::BindTo(const CShaderProgramPtr& shader) const
+void ShadowMap::BindTo(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IShaderProgram* shader) const
 {
-	if (!shader->GetTextureBinding(str_shadowTex).Active())
+	const int32_t shadowTexBindingSlot = shader->GetBindingSlot(str_shadowTex);
+	if (shadowTexBindingSlot < 0 || !m->Texture)
 		return;
 
-	shader->BindTexture(str_shadowTex, m->Texture);
-	shader->Uniform(str_shadowScale, m->Width, m->Height, 1.0f / m->Width, 1.0f / m->Height);
-	const CVector3D cameraForward = g_Renderer.GetCullCamera().GetOrientation().GetIn();
-	shader->Uniform(str_cameraForward, cameraForward.X, cameraForward.Y, cameraForward.Z,
-		cameraForward.Dot(g_Renderer.GetCullCamera().GetOrientation().GetTranslation()));
+	deviceCommandContext->SetTexture(shadowTexBindingSlot, m->Texture.get());
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_shadowScale), m->Width, m->Height, 1.0f / m->Width, 1.0f / m->Height);
+	const CVector3D cameraForward = g_Renderer.GetSceneRenderer().GetCullCamera().GetOrientation().GetIn();
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_cameraForward), cameraForward.X, cameraForward.Y, cameraForward.Z,
+		cameraForward.Dot(g_Renderer.GetSceneRenderer().GetCullCamera().GetOrientation().GetTranslation()));
+
 	if (GetCascadeCount() == 1)
 	{
-		shader->Uniform(str_shadowTransform, m->Cascades[0].TextureMatrix);
-		shader->Uniform(str_shadowDistance, m->Cascades[0].Distance);
+		deviceCommandContext->SetUniform(
+			shader->GetBindingSlot(str_shadowTransform),
+			m->Cascades[0].TextureMatrix.AsFloatArray());
+		deviceCommandContext->SetUniform(
+			shader->GetBindingSlot(str_shadowDistance), m->Cascades[0].Distance);
 	}
 	else
 	{
@@ -722,10 +692,14 @@ void ShadowMap::BindTo(const CShaderProgramPtr& shader) const
 			shadowDistances.emplace_back(cascade.Distance);
 			shadowTransforms.emplace_back(cascade.TextureMatrix);
 		}
-		shader->Uniform(str_shadowTransforms_0, GetCascadeCount(), shadowTransforms.data());
-		shader->Uniform(str_shadowTransforms, GetCascadeCount(), shadowTransforms.data());
-		shader->Uniform(str_shadowDistances_0, GetCascadeCount(), shadowDistances.data());
-		shader->Uniform(str_shadowDistances, GetCascadeCount(), shadowDistances.data());
+		deviceCommandContext->SetUniform(
+			shader->GetBindingSlot(str_shadowTransform),
+			std::span<const float>(
+				shadowTransforms[0]._data,
+				shadowTransforms[0].AsFloatArray().size() * GetCascadeCount()));
+		deviceCommandContext->SetUniform(
+			shader->GetBindingSlot(str_shadowDistance),
+			std::span<const float>(shadowDistances.data(), shadowDistances.size()));
 	}
 }
 
@@ -739,11 +713,7 @@ void ShadowMap::SetDepthTextureBits(int bits)
 {
 	if (bits != m->DepthTextureBits)
 	{
-		if (m->Texture)
-		{
-			glDeleteTextures(1, &m->Texture);
-			m->Texture = 0;
-		}
+		m->Texture.reset();
 		m->Width = m->Height = 0;
 
 		m->DepthTextureBits = bits;
@@ -752,26 +722,22 @@ void ShadowMap::SetDepthTextureBits(int bits)
 
 void ShadowMap::RenderDebugBounds()
 {
-	glDepthMask(0);
-	glDisable(GL_CULL_FACE);
-
 	// Render various shadow bounds:
 	//  Yellow = bounds of objects in view frustum that receive shadows
 	//  Red = culling frustum used to find potential shadow casters
 	//  Blue = frustum used for rendering the shadow map
 
-	const CMatrix3D transform = g_Renderer.GetViewCamera().GetViewProjection() * m->InvLightTransform;
+	const CMatrix3D transform = g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection() * m->InvLightTransform;
 
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-	g_Renderer.GetDebugRenderer().DrawBoundingBoxOutline(m->ShadowReceiverBound, CColor(1.0f, 1.0f, 0.0f, 1.0f), transform);
+	g_Renderer.GetDebugRenderer().DrawBoundingBox(
+		m->ShadowReceiverBound, CColor(1.0f, 1.0f, 0.0f, 1.0f), transform, true);
 
 	for (int cascade = 0; cascade < GetCascadeCount(); ++cascade)
 	{
-		glEnable(GL_BLEND);
-		g_Renderer.GetDebugRenderer().DrawBoundingBox(m->Cascades[cascade].ShadowRenderBound, CColor(0.0f, 0.0f, 1.0f, 0.10f), transform);
-		g_Renderer.GetDebugRenderer().DrawBoundingBoxOutline(m->Cascades[cascade].ShadowRenderBound, CColor(0.0f, 0.0f, 1.0f, 0.5f), transform);
-		glDisable(GL_BLEND);
+		g_Renderer.GetDebugRenderer().DrawBoundingBox(
+			m->Cascades[cascade].ShadowRenderBound, CColor(0.0f, 0.0f, 1.0f, 0.10f), transform);
+		g_Renderer.GetDebugRenderer().DrawBoundingBox(
+			m->Cascades[cascade].ShadowRenderBound, CColor(0.0f, 0.0f, 1.0f, 0.5f), transform, true);
 
 		const CFrustum frustum = GetShadowCasterCullFrustum(cascade);
 		// We don't have a function to create a brush directly from a frustum, so use
@@ -781,65 +747,9 @@ void ShadowMap::RenderDebugBounds()
 		CBrush frustumBrush;
 		brush.Intersect(frustum, frustumBrush);
 
-		glEnable(GL_BLEND);
 		g_Renderer.GetDebugRenderer().DrawBrush(frustumBrush, CColor(1.0f, 0.0f, 0.0f, 0.1f));
-		g_Renderer.GetDebugRenderer().DrawBrushOutline(frustumBrush, CColor(1.0f, 0.0f, 0.0f, 0.5f));
-		glDisable(GL_BLEND);
+		g_Renderer.GetDebugRenderer().DrawBrush(frustumBrush, CColor(1.0f, 0.0f, 0.0f, 0.1f), true);
 	}
-
-	glEnable(GL_CULL_FACE);
-	glDepthMask(1);
-
-	ogl_WarnIfError();
-}
-
-void ShadowMap::RenderDebugTexture()
-{
-	glDepthMask(0);
-
-	glDisable(GL_DEPTH_TEST);
-
-#if !CONFIG2_GLES
-	g_Renderer.BindTexture(0, m->Texture);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-#endif
-
-	CShaderTechniquePtr texTech = g_Renderer.GetShaderManager().LoadEffect(str_canvas2d);
-	texTech->BeginPass();
-	CShaderProgramPtr texShader = texTech->GetShader();
-
-	texShader->Uniform(str_transform, GetDefaultGuiMatrix());
-	texShader->BindTexture(str_tex, m->Texture);
-	texShader->Uniform(str_colorAdd, CColor(0.0f, 0.0f, 0.0f, 1.0f));
-	texShader->Uniform(str_colorMul, CColor(1.0f, 1.0f, 1.0f, 0.0f));
-	texShader->Uniform(str_grayscaleFactor, 0.0f);
-
-	float s = 256.f;
-	float boxVerts[] = {
- 		0,0, 0,s, s,0,
-		s,0, 0,s, s,s
-	};
-	float boxUV[] = {
-		0,0, 0,1, 1,0,
-		1,0, 0,1, 1,1
-	};
-
-	texShader->VertexPointer(2, GL_FLOAT, 0, boxVerts);
-	texShader->TexCoordPointer(GL_TEXTURE0, 2, GL_FLOAT, 0, boxUV);
-	texShader->AssertPointersBound();
-	glDrawArrays(GL_TRIANGLES, 0, 6);
-
-	texTech->EndPass();
-
-#if !CONFIG2_GLES
-	g_Renderer.BindTexture(0, m->Texture);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
-#endif
-
-	glEnable(GL_DEPTH_TEST);
-	glDepthMask(1);
-
-	ogl_WarnIfError();
 }
 
 int ShadowMap::GetCascadeCount() const

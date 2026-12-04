@@ -2,10 +2,18 @@
 <Entity parent="template_unit_infantry_melee_swordsman">
   <Builder>
     <Entities datatype="tokens">
+      structures/spart/gerousia
       structures/spart/syssiton
       -structures/{civ}/wallset_stone
     </Entities>
   </Builder>
+  <Attack>
+    <Melee>
+      <Damage>
+        <Hack>9.5</Hack>
+      </Damage>
+    </Melee>
+  </Attack>
   <Cost>
     <Resources>
       <metal op="add">25</metal>
@@ -17,9 +25,19 @@
     <GenericName>Skiritai Commando</GenericName>
     <SpecificName>Ékdromos Skirítēs</SpecificName>
     <Rank>Elite</Rank>
-    <Icon>units/spart_champion_infantry_sword.png</Icon>
-    <RequiredTechnology>phase_town</RequiredTechnology>
+    <Icon>units/spart/champion_infantry_sword.png</Icon>
+    <Requirements>
+      <Techs datatype="tokens">phase_town</Techs>
+    </Requirements>
   </Identity>
+  <Resistance>
+    <Entity>
+      <Damage>
+        <Hack>5</Hack>
+        <Pierce>5</Pierce>
+      </Damage>
+    </Entity>
+  </Resistance>
   <Loot>
     <metal op="add">3</metal>
   </Loot>

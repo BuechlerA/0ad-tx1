@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,6 +22,16 @@
 #include "gui/CGUI.h"
 #include "gui/CGUIScrollBarVertical.h"
 #include "gui/CGUIText.h"
+#include "gui/IGUIScrollBar.h"
+#include "gui/SGUIMessage.h"
+#include "maths/Rect.h"
+#include "maths/Size2D.h"
+
+#include <limits>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 CText::CText(CGUI& pGUI)
 	: IGUIObject(pGUI),
@@ -47,10 +57,6 @@ CText::CText(CGUI& pGUI)
 
 	// Add text
 	AddText();
-}
-
-CText::~CText()
-{
 }
 
 void CText::SetupText()
@@ -113,6 +119,11 @@ CSize2D CText::GetTextSize()
 	return m_GeneratedTexts[0].GetSize();
 }
 
+CSize2D CText::GetPreferredTextSize()
+{
+	return CGUIText{m_pGUI, m_Caption, m_Font, std::numeric_limits<float>::max(), m_BufferZone, m_TextAlign, this}.GetSize();
+}
+
 const CStrW& CText::GetTooltipText() const
 {
 	for (const CGUIText& text : m_GeneratedTexts)
@@ -130,7 +141,8 @@ const CStrW& CText::GetTooltipText() const
 void CText::HandleMessage(SGUIMessage& Message)
 {
 	IGUIObject::HandleMessage(Message);
-	IGUIScrollBarOwner::HandleMessage(Message);
+	if (m_ScrollBar)
+		IGUIScrollBarOwner::HandleMessage(Message);
 	//IGUITextOwner::HandleMessage(Message); <== placed it after the switch instead!
 
 	switch (Message.type)
@@ -148,24 +160,6 @@ void CText::HandleMessage(SGUIMessage& Message)
 
 		break;
 
-	case GUIM_MOUSE_WHEEL_DOWN:
-	{
-		GetScrollBar(0).ScrollPlus();
-		// Since the scroll was changed, let's simulate a mouse movement
-		//  to check if scrollbar now is hovered
-		SGUIMessage msg(GUIM_MOUSE_MOTION);
-		HandleMessage(msg);
-		break;
-	}
-	case GUIM_MOUSE_WHEEL_UP:
-	{
-		GetScrollBar(0).ScrollMinus();
-		// Since the scroll was changed, let's simulate a mouse movement
-		//  to check if scrollbar now is hovered
-		SGUIMessage msg(GUIM_MOUSE_MOTION);
-		HandleMessage(msg);
-		break;
-	}
 	case GUIM_LOAD:
 	{
 		GetScrollBar(0).SetX(m_CachedActualSize.right);
@@ -185,18 +179,16 @@ void CText::HandleMessage(SGUIMessage& Message)
 
 void CText::Draw(CCanvas2D& canvas)
 {
-	m_pGUI.DrawSprite(m_Sprite, canvas, m_CachedActualSize);
+	m_pGUI.DrawSprite(m_Sprite, canvas, m_CachedActualSize, m_VisibleArea);
 
 	float scroll = 0.f;
 	if (m_ScrollBar)
 		scroll = GetScrollBar(0).GetPos();
 
 	// Clipping area (we'll have to subtract the scrollbar)
-	CRect cliparea;
+	CRect cliparea = m_VisibleArea ? m_VisibleArea : m_CachedActualSize;
 	if (m_Clip)
 	{
-		cliparea = m_CachedActualSize;
-
 		if (m_ScrollBar)
 		{
 			// subtract scrollbar from cliparea
@@ -222,5 +214,5 @@ void CText::Draw(CCanvas2D& canvas)
 		IGUIScrollBarOwner::Draw(canvas);
 
 	// Draw the overlays last
-	m_pGUI.DrawSprite(m_SpriteOverlay, canvas, m_CachedActualSize);
+	m_pGUI.DrawSprite(m_SpriteOverlay, canvas, m_CachedActualSize, m_VisibleArea);
 }

@@ -10,9 +10,13 @@ class DeveloperOverlay
 		this.devCommandsOverlay.onPress = this.toggle.bind(this);
 
 		this.checkBoxes = this.getCheckboxNames().map((name, i) =>
-			new DeveloperOverlayCheckbox(
-				new DeveloperOverlayCheckboxes.prototype[name](playerViewControl, selection),
+			new DeveloperOverlayControlCheckbox(
+				new DeveloperOverlayControlCheckboxes.prototype[name](playerViewControl, selection),
 				i));
+		this.dropDowns = this.getDropDownNames().map((name, i) =>
+			new DeveloperOverlayControlDropDown(
+				new DeveloperOverlayControlDrowDowns.prototype[name](playerViewControl, selection),
+				i + this.checkBoxes.length));
 
 		this.resize();
 	}
@@ -22,7 +26,12 @@ class DeveloperOverlay
 	 */
 	getCheckboxNames()
 	{
-		return Object.keys(DeveloperOverlayCheckboxes.prototype);
+		return Object.keys(DeveloperOverlayControlCheckboxes.prototype);
+	}
+
+	getDropDownNames()
+	{
+		return Object.keys(DeveloperOverlayControlDrowDowns.prototype);
 	}
 
 	toggle()
@@ -35,11 +44,14 @@ class DeveloperOverlay
 		this.checkBoxes.forEach(checkbox => {
 			checkbox.setHidden(this.devCommandsOverlay.hidden);
 		});
+		this.dropDowns.forEach(dropDown => {
+			dropDown.setHidden(this.devCommandsOverlay.hidden);
+		});
 	}
 
 	sendNotification()
 	{
-		let message = this.devCommandsOverlay.hidden ? this.CloseNotification : this.OpenNotification;
+		const message = this.devCommandsOverlay.hidden ? this.CloseNotification : this.OpenNotification;
 
 		// Only players can send the simulation chat command
 		if (Engine.GetPlayerID() == -1)
@@ -56,11 +68,10 @@ class DeveloperOverlay
 
 	resize()
 	{
-		let size = this.devCommandsOverlay.size;
-		size.bottom =
-			size.top +
-			this.checkBoxes.reduce((height, checkbox) => height + checkbox.getHeight(), 0);
-		this.devCommandsOverlay.size = size;
+		this.devCommandsOverlay.size.bottom =
+			this.devCommandsOverlay.size.top +
+			this.checkBoxes.reduce((height, checkbox) => height + checkbox.getHeight(), 0) +
+			this.dropDowns.reduce((height, dropDown) => height + dropDown.getHeight(), 0);
 	}
 }
 

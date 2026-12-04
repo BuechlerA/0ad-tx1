@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,6 +20,10 @@
 #include "JSInterface_Lobby.h"
 
 #include "gui/GUIManager.h"
+#include "lib/code_annotation.h"
+#include "lib/code_generation.h"
+#include "lib/config2.h"
+#include "lib/debug.h"
 #include "lib/utf8.h"
 #include "lobby/IXmppClient.h"
 #include "network/NetServer.h"
@@ -27,10 +31,18 @@
 #include "ps/CStr.h"
 #include "ps/Util.h"
 #include "scriptinterface/FunctionWrapper.h"
-
+#include "scriptinterface/ScriptExceptions.h"
 #include "third_party/encryption/pkcs5_pbkdf2.h"
 
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <sodium.h>
+#include <stdexcept>
 #include <string>
+
+class ScriptInterface;
+namespace JS { class CallArgs; }
 
 namespace JSI_Lobby
 {
@@ -46,17 +58,15 @@ void SetRankedGame(bool isRanked)
 
 #if CONFIG2_LOBBY
 
-void StartXmppClient(const ScriptRequest& rq, const std::wstring& username, const std::wstring& password, const std::wstring& room, const std::wstring& nick, int historyRequestSize)
+void StartXmppClient(const std::wstring& username, const std::wstring& password, const std::wstring& room,
+	const std::wstring& nick, int historyRequestSize)
 {
 	if (g_XmppClient)
-	{
-		ScriptException::Raise(rq, "Cannot call StartXmppClient with an already initialized XmppClient!");
-		return;
-	}
+		throw std::logic_error{"Cannot call StartXmppClient with an already initialized XmppClient!"};
 
 	g_XmppClient =
 		IXmppClient::create(
-			g_GUI->GetScriptInterface().get(),
+			&g_GUI->GetScriptInterface(),
 			utf8_from_wstring(username),
 			utf8_from_wstring(password),
 			utf8_from_wstring(room),
@@ -66,17 +76,17 @@ void StartXmppClient(const ScriptRequest& rq, const std::wstring& username, cons
 	g_rankedGame = true;
 }
 
-void StartRegisterXmppClient(const ScriptRequest& rq, const std::wstring& username, const std::wstring& password)
+void StartRegisterXmppClient(const std::wstring& username, const std::wstring& password)
 {
 	if (g_XmppClient)
 	{
-		ScriptException::Raise(rq, "Cannot call StartRegisterXmppClient with an already initialized XmppClient!");
-		return;
+		throw std::logic_error{
+			"Cannot call StartRegisterXmppClient with an already initialized XmppClient!"};
 	}
 
 	g_XmppClient =
 		IXmppClient::create(
-			g_GUI->GetScriptInterface().get(),
+			&g_GUI->GetScriptInterface(),
 			utf8_from_wstring(username),
 			utf8_from_wstring(password),
 			std::string(),
@@ -85,13 +95,10 @@ void StartRegisterXmppClient(const ScriptRequest& rq, const std::wstring& userna
 			true);
 }
 
-void StopXmppClient(const ScriptRequest& rq)
+void StopXmppClient()
 {
 	if (!g_XmppClient)
-	{
-		ScriptException::Raise(rq, "Cannot call StopXmppClient without an initialized XmppClient!");
-		return;
-	}
+		throw std::logic_error{"Cannot call StopXmppClient without an initialized XmppClient!"};
 
 	SAFE_DELETE(g_XmppClient);
 	g_rankedGame = false;
@@ -113,11 +120,7 @@ IXmppClient* XmppGetter(const ScriptRequest&, JS::CallArgs&)
 void SendRegisterGame(const ScriptInterface& scriptInterface, JS::HandleValue data)
 {
 	if (!g_XmppClient)
-	{
-		ScriptRequest rq(scriptInterface);
-		ScriptException::Raise(rq, "Cannot call SendRegisterGame without an initialized XmppClient!");
-		return;
-	}
+		throw std::logic_error{"Cannot call SendRegisterGame without an initialized XmppClient!"};
 
 	// Prevent JS mods to register matches in the lobby that were started with lobby authentication disabled
 	if (!g_NetServer || !g_NetServer->UseLobbyAuth())
@@ -218,6 +221,8 @@ void RegisterScriptFunctions(const ScriptRequest& rq)
 	REGISTER_XMPP(SetNick, "LobbySetNick");
 	REGISTER_XMPP(GetNick, "LobbyGetNick");
 	REGISTER_XMPP(GetJID, "LobbyGetJID");
+	REGISTER_XMPP(GetUsername, "LobbyGetUsername");
+	REGISTER_XMPP(ChangePassword, "LobbyChangePassword");
 	REGISTER_XMPP(kick, "LobbyKick");
 	REGISTER_XMPP(ban, "LobbyBan");
 	REGISTER_XMPP(GetPresence, "LobbyGetPlayerPresence");

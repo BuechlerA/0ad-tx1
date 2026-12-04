@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,9 +20,13 @@
 #include "JSInterface_Renderer.h"
 
 #include "graphics/TextureManager.h"
-#include "renderer/RenderingOptions.h"
+#include "ps/CStr.h"
+#include "ps/CStrIntern.h"
 #include "renderer/Renderer.h"
+#include "renderer/RenderingOptions.h"
 #include "scriptinterface/FunctionWrapper.h"
+
+#include <string>
 
 namespace JSI_Renderer
 {
@@ -47,6 +51,16 @@ std::string GetRenderPath()
 	return RenderPathEnum::ToString(g_RenderingOptions.GetRenderPath());
 }
 
+std::string GetRenderDebugMode()
+{
+	return RenderDebugModeEnum::ToString(g_RenderingOptions.GetRenderDebugMode()).c_str();
+}
+
+void SetRenderDebugMode(const std::string& mode)
+{
+	g_RenderingOptions.SetRenderDebugMode(RenderDebugModeEnum::FromString(mode));
+}
+
 bool TextureExists(const std::wstring& filename)
 {
 	return g_Renderer.GetTextureManager().TextureExists(filename);
@@ -60,6 +74,8 @@ void RegisterScriptFunctions(const ScriptRequest& rq)
 {
 	ScriptFunction::Register<&GetRenderPath>(rq, "Renderer_GetRenderPath");
 	ScriptFunction::Register<&TextureExists>(rq, "TextureExists");
+	ScriptFunction::Register<&GetRenderDebugMode>(rq, "Renderer_GetRenderDebugMode");
+	ScriptFunction::Register<&SetRenderDebugMode>(rq, "Renderer_SetRenderDebugMode");
 	REGISTER_BOOLEAN_SCRIPT_SETTING(DisplayFrustum);
 	REGISTER_BOOLEAN_SCRIPT_SETTING(DisplayShadowsFrustum);
 }

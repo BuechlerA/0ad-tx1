@@ -8,7 +8,7 @@
     <Civ>gaia</Civ>
     <GenericName>Stone Resource</GenericName>
     <SpecificName>Kushite Bird Statue</SpecificName>
-    <Icon>gaia/geology_stone_2.png</Icon>
+    <Icon>gaia/geology_stone_1.png</Icon>
   </Identity>
   <Obstruction>
     <Static width="1.5" depth="3.5"/>
@@ -17,11 +17,6 @@
     <Max>200</Max>
     <Type>stone.ruins</Type>
   </ResourceSupply>
-  <Sound>
-    <SoundGroups>
-      <select>interface/select/building/sel_universal.xml</select>
-    </SoundGroups>
-  </Sound>
   <VisualActor>
     <Actor>props/structures/kushites/statue_bird.xml</Actor>
   </VisualActor>

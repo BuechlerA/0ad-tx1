@@ -20,7 +20,7 @@ PARAM ambient = program.local[2];
 
 #if USE_FP_SHADOW && USE_SHADOW_PCF
   PARAM shadowScale = program.local[3];
-  TEMP offset, size, weight;
+  TEMP offset, size, weight, depthSample;
 #endif
 
 #if USE_SPECULAR
@@ -101,13 +101,17 @@ TEX tex, v_tex, texture[0], 2D;
       MUL weight, weight, shadowScale.zwzw;
 
       MOV offset.xy, weight.zwww;
-      TEX temp.x, offset, texture[1], SHADOW2D;
+      TEX depthSample.r, offset, texture[1], SHADOW2D;
+      MOV temp.x, depthSample.r;
       MOV offset.x, weight.x;
-      TEX temp.y, offset, texture[1], SHADOW2D;
+      TEX depthSample.r, offset, texture[1], SHADOW2D;
+      MOV temp.y, depthSample.r;
       MOV offset.xy, weight.zyyy;
-      TEX temp.z, offset, texture[1], SHADOW2D;
+      TEX depthSample.r, offset, texture[1], SHADOW2D;
+      MOV temp.z, depthSample.r;
       MOV offset.x, weight.x;
-      TEX temp.w, offset, texture[1], SHADOW2D;
+      TEX depthSample.r, offset, texture[1], SHADOW2D;
+      MOV temp.w, depthSample.r;
 
       MUL size, size.zxzx, size.wwyy;
       DP4 shadow.x, temp, size;
@@ -131,7 +135,7 @@ TEX tex, v_tex, texture[0], 2D;
     MAD temp.rgb, sundiffuse, shadow.x, ambient;
     MUL color.rgb, texdiffuse, temp;
   #endif
-  
+
 #else
   #if USE_SPECULAR
     MAD temp.rgb, fragment.color, 2.0, ambient;
@@ -144,8 +148,10 @@ TEX tex, v_tex, texture[0], 2D;
 
 #if !IGNORE_LOS
   // Multiply everything by the LOS texture
-  TEX tex.a, v_los, texture[2], 2D;
-  MUL color.rgb, color, tex.a;
+  TEX tex.r, v_los, texture[2], 2D;
+  SUB tex.r, tex.r, 0.03;
+  MUL tex.r, tex.r, 0.97;
+  MUL color.rgb, color, tex.r;
 #endif
 
 MUL result.color.rgb, color, shadingColor;

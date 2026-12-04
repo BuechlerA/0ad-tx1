@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Entity parent="template_unit_fauna_herd_domestic">
+  <Identity>
+    <Requirements>
+      <Techs datatype="tokens">phase_city</Techs>
+    </Requirements>
+  </Identity>
   <Sound>
     <SoundGroups>
       <select>actor/fauna/animal/cattle_select.xml</select>
@@ -11,5 +16,6 @@
   <UnitMotion>
     <WalkSpeed op="mul">0.4</WalkSpeed>
     <RunMultiplier>1.4</RunMultiplier>
+    <Acceleration op="mul">0.4</Acceleration>
   </UnitMotion>
 </Entity>

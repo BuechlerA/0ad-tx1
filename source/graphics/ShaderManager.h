@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,54 +19,65 @@
 #define INCLUDED_SHADERMANAGER
 
 #include "graphics/ShaderDefines.h"
-#include "graphics/ShaderProgram.h"
+#include "graphics/ShaderProgramPtr.h"
 #include "graphics/ShaderTechnique.h"
+#include "graphics/ShaderTechniquePtr.h"
+#include "lib/file/vfs/vfs_path.h"
+#include "lib/path.h"
+#include "lib/status.h"
+#include "ps/CStr.h"
+#include "ps/CStrIntern.h"
 
+#include <cstddef>
+#include <map>
 #include <memory>
 #include <set>
+#include <string>
 #include <unordered_map>
+
+class CShaderProgram;
+namespace Renderer::Backend { class IDevice; }
 
 /**
  * Shader manager: loads and caches shader programs.
  *
  * For a high-level overview of shaders and materials, see
- * http://trac.wildfiregames.com/wiki/MaterialSystem
+ * https://gitea.wildfiregames.com/0ad/0ad/wiki/MaterialSystem
  */
 class CShaderManager
 {
 public:
-	CShaderManager();
+	CShaderManager(Renderer::Backend::IDevice* device);
 	~CShaderManager();
-
-	/**
-	 * Load a shader program.
-	 * @param name name of shader XML specification (file is loaded from shaders/${name}.xml)
-	 * @param defines key/value set of preprocessor definitions
-	 * @return loaded program, or null pointer on error
-	 */
-	CShaderProgramPtr LoadProgram(const char* name, const CShaderDefines& defines);
 
 	/**
 	 * Load a shader effect.
 	 * Effects can be implemented via many techniques; this returns the best usable technique.
 	 * @param name name of effect XML specification (file is loaded from shaders/effects/${name}.xml)
-	 * @param defines1,defines2 key/value set of preprocessor definitions; defines2 has higher precedence
+	 * @param defines key/value set of preprocessor definitions
 	 * @return loaded technique, or empty technique on error
 	 */
-	CShaderTechniquePtr LoadEffect(CStrIntern name, const CShaderDefines& defines1, const CShaderDefines& defines2);
+	CShaderTechniquePtr LoadEffect(CStrIntern name, const CShaderDefines& defines);
 
 	/**
-	 * Load a shader effect, with default system defines (from CRenderer::GetSystemShaderDefines).
+	 * Load a shader effect, with empty defines.
 	 */
 	CShaderTechniquePtr LoadEffect(CStrIntern name);
 
 	/**
+	 * Load a shader effect with the pipeline state description overwriting.
+	 * TODO: we should set all needed states in XML.
+	 */
+	using PipelineStateDescCallback = CShaderTechnique::PipelineStateDescCallback;
+	CShaderTechniquePtr LoadEffect(
+		CStrIntern name, const CShaderDefines& defines, const PipelineStateDescCallback& callback);
+
+	/**
 	 * Returns the number of shader effects that are currently loaded.
 	 */
-	size_t GetNumEffectsLoaded();
+	size_t GetNumEffectsLoaded() const;
 
 private:
-
 	struct CacheKey
 	{
 		std::string name;
@@ -80,7 +91,9 @@ private:
 		}
 	};
 
-	// A CShaderProgram contains expensive GL state, so we ought to cache it.
+	Renderer::Backend::IDevice* m_Device = nullptr;
+
+	// A CShaderProgram contains expensive backend state, so we ought to cache it.
 	// The compiled state depends solely on the filename and list of defines,
 	// so we store that in CacheKey.
 	// TODO: is this cache useful when we already have an effect cache?
@@ -96,8 +109,7 @@ private:
 	struct EffectCacheKey
 	{
 		CStrIntern name;
-		CShaderDefines defines1;
-		CShaderDefines defines2;
+		CShaderDefines defines;
 
 		bool operator==(const EffectCacheKey& b) const;
 	};
@@ -111,14 +123,30 @@ private:
 	EffectCacheMap m_EffectCache;
 
 	// Store the set of shaders that need to be reloaded when the given file is modified
-	using HotloadFilesMap = std::unordered_map<VfsPath, std::set<std::weak_ptr<CShaderProgram>, std::owner_less<std::weak_ptr<CShaderProgram> > > >;
-	HotloadFilesMap m_HotloadFiles;
+	template<typename T>
+	using HotloadFilesMap = std::unordered_map<
+		VfsPath,
+		std::set<std::weak_ptr<T>, std::owner_less<std::weak_ptr<T>>>>;
+	HotloadFilesMap<CShaderTechnique> m_HotloadTechniques;
+	HotloadFilesMap<CShaderProgram> m_HotloadPrograms;
 
-	bool NewProgram(const char* name, const CShaderDefines& defines, CShaderProgramPtr& program);
-	bool NewEffect(const char* name, const CShaderDefines& defines, CShaderTechniquePtr& tech);
+	/**
+	 * Load a shader program.
+	 * @param name name of shader XML specification (file is loaded from shaders/${name}.xml)
+	 * @param defines key/value set of preprocessor definitions
+	 * @return loaded program, or null pointer on error
+	 */
+	CShaderProgramPtr LoadProgram(const CStr& name, const CShaderDefines& defines);
+
+	bool LoadTechnique(CShaderTechniquePtr& tech);
 
 	static Status ReloadChangedFileCB(void* param, const VfsPath& path);
 	Status ReloadChangedFile(const VfsPath& path);
+
+	/**
+	 * Associates the file with the technique to be reloaded if the file has changed.
+	 */
+	void AddTechniqueFileDependency(const CShaderTechniquePtr& technique, const VfsPath& path);
 
 	/**
 	 * Associates the file with the program to be reloaded if the file has changed.

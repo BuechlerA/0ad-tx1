@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,14 +18,16 @@
 #ifndef INCLUDED_ACTORVIEWER
 #define INCLUDED_ACTORVIEWER
 
+#include "lib/code_annotation.h"
 #include "simulation2/helpers/Player.h"
 #include "simulation2/system/Entity.h"
 
-struct ActorViewerImpl;
-struct SColor4ub;
+#include <string>
+
 class CSimulation2;
 class CStr8;
 class CStrW;
+struct ActorViewerImpl;
 
 class ActorViewer
 {
@@ -39,11 +41,11 @@ public:
 	void SetActor(const CStrW& id, const CStr8& animation, player_id_t playerID);
 	void SetEnabled(bool enabled);
 	void UnloadObjects();
-	void SetBackgroundColor(const SColor4ub& color);
 	void SetWalkEnabled(bool enabled);
 	void SetGroundEnabled(bool enabled);
 	void SetWaterEnabled(bool enabled);
 	void SetShadowsEnabled(bool enabled);
+	void ToggleShadows();
 	void SetStatsEnabled(bool enabled);
 	void SetBoundingBoxesEnabled(bool enabled);
 	void SetAxesMarkerEnabled(bool enabled);

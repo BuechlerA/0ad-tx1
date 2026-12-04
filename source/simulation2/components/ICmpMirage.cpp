@@ -1,4 +1,4 @@
-/* Copyright (C) 2014 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,6 +22,8 @@
 #include "simulation2/scripting/ScriptComponent.h"
 #include "simulation2/system/InterfaceScripted.h"
 
+#include <string>
+
 BEGIN_INTERFACE_WRAPPER(Mirage)
 END_INTERFACE_WRAPPER(Mirage)
 
@@ -30,7 +32,7 @@ class CCmpMirageScripted : public ICmpMirage
 public:
 	DEFAULT_SCRIPT_WRAPPER(MirageScripted)
 
-	virtual player_id_t GetPlayer()
+	player_id_t GetPlayer() override
 	{
 		return m_Script.Call<player_id_t>("GetPlayer");
 	}

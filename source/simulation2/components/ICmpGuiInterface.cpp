@@ -1,4 +1,4 @@
-/* Copyright (C) 2017 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,8 +19,10 @@
 
 #include "ICmpGuiInterface.h"
 
-#include "simulation2/system/InterfaceScripted.h"
 #include "simulation2/scripting/ScriptComponent.h"
+#include "simulation2/system/InterfaceScripted.h"
+
+#include <js/RootingAPI.h>
 
 BEGIN_INTERFACE_WRAPPER(GuiInterface)
 END_INTERFACE_WRAPPER(GuiInterface)
@@ -30,7 +32,7 @@ class CCmpGuiInterfaceScripted : public ICmpGuiInterface
 public:
 	DEFAULT_SCRIPT_WRAPPER(GuiInterfaceScripted)
 
-	virtual void ScriptCall(int player, const std::wstring& cmd, JS::HandleValue data, JS::MutableHandleValue ret)
+	void ScriptCall(int player, const std::wstring& cmd, JS::HandleValue data, JS::MutableHandleValue ret) override
 	{
 		m_Script.CallRef("ScriptCall", ret, player, cmd, data);
 	}

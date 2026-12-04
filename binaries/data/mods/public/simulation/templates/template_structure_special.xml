@@ -18,7 +18,9 @@
   <Identity>
     <GenericName>Special Structure</GenericName>
     <VisibleClasses datatype="tokens">City</VisibleClasses>
-    <RequiredTechnology>phase_city</RequiredTechnology>
+    <Requirements>
+      <Techs datatype="tokens">phase_city</Techs>
+    </Requirements>
   </Identity>
   <Obstruction>
     <Static width="24.0" depth="24.0"/>
@@ -26,7 +28,7 @@
   <Resistance>
     <Entity>
       <Damage>
-        <Hack>20</Hack>
+        <Hack>24</Hack>
         <Pierce>30</Pierce>
         <Crush>3</Crush>
       </Damage>

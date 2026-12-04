@@ -28,17 +28,16 @@ SkirmishReplacer.prototype.OnOwnershipChanged = function(msg)
 
 SkirmishReplacer.prototype.ReplaceEntities = function()
 {
-	var cmpPlayer = QueryOwnerInterface(this.entity);
-	if (!cmpPlayer)
+	const civ = QueryOwnerInterface(this.entity, IID_Identity)?.GetCiv();
+	if (!civ)
 		return;
 
-	var civ = cmpPlayer.GetCiv();
 	var replacementEntities = getReplacementEntities(civ);
 
 	var cmpTemplateManager = Engine.QueryInterface(SYSTEM_ENTITY, IID_TemplateManager);
 	var templateName = cmpTemplateManager.GetCurrentTemplateName(this.entity);
 
-	let specialFilters = templateName.substr(0, templateName.lastIndexOf("|") + 1);
+	const specialFilters = templateName.substr(0, templateName.lastIndexOf("|") + 1);
 	templateName = removeFiltersFromTemplateName(templateName);
 
 	if (templateName in replacementEntities)
@@ -72,7 +71,7 @@ SkirmishReplacer.prototype.ReplaceEntities = function()
 	var cmpReplacementOwnership = Engine.QueryInterface(replacement, IID_Ownership);
 	cmpReplacementOwnership.SetOwner(cmpCurOwnership.GetOwner());
 
-	let msg = { "entity": this.entity, "newentity": replacement };
+	const msg = { "entity": this.entity, "newentity": replacement };
 	Engine.PostMessage(this.entity, MT_EntityRenamed, msg);
 	Engine.PostMessage(this.entity, MT_SkirmishReplacerReplaced, msg);
 	Engine.DestroyEntity(this.entity);

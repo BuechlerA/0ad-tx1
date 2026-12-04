@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,14 +19,24 @@
 
 #include "NetMessage.h"
 
-#include "lib/utf8.h"
-#include "scriptinterface/ScriptRequest.h"
+#include "lib/code_annotation.h"
+#include "lib/types.h"
+#include "network/NetMessage.h"
+#include "ps/CStr.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "simulation2/serialization/BinarySerializer.h"
 #include "simulation2/serialization/StdDeserializer.h"
-#include "simulation2/serialization/StdSerializer.h" // for DEBUG_SERIALIZER_ANNOTATE
+#include "simulation2/serialization/StdSerializer.h"
 
+#include <cstring>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
 #include <sstream>
+#include <string>
+
+class ScriptInterface;
 
 class CBufferBinarySerializerImpl
 {
@@ -36,7 +46,7 @@ public:
 	{
 	}
 
-	void Put(const char* name, const u8* data, size_t len)
+	void Put([[maybe_unused]] const char* name, const u8* data, size_t len)
 	{
 		#if DEBUG_SERIALIZER_ANNOTATE
 			std::string tag = "<";
@@ -44,8 +54,6 @@ public:
 			tag.append(">");
 			memcpy(m_Buffer, tag.c_str(), tag.length());
 			m_Buffer += tag.length();
-		#else
-			UNUSED2(name);
 		#endif
 		memcpy(m_Buffer, data, len);
 		m_Buffer += len;
@@ -79,13 +87,11 @@ public:
 	{
 	}
 
-	void Put(const char* name, const u8* UNUSED(data), size_t len)
+	void Put([[maybe_unused]] const char* name, const u8* /*data*/, size_t len)
 	{
 		#if DEBUG_SERIALIZER_ANNOTATE
 		m_Length += 2;	// '<' and '>'
 		m_Length += strlen(name);
-		#else
-			UNUSED2(name);
 		#endif
 		m_Length += len;
 	}

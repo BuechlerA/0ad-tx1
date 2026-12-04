@@ -7,8 +7,10 @@ class CivIcon
 	constructor(playerViewControl)
 	{
 		this.dialogSelection = {
-			"civ": "",
-			"page": "page_structree.xml"
+			"page": "page_structree.xml",
+			"args": {
+				"civ": undefined
+			}
 		};
 
 		this.civIcon = Engine.GetGUIObjectByName("civIcon");
@@ -27,45 +29,31 @@ class CivIcon
 		this.openPage(this.dialogSelection.page);
 	}
 
-	openPage(page)
+	async openPage(page)
 	{
 		closeOpenDialogs();
 		g_PauseControl.implicitPause();
 
-		Engine.PushGuiPage(
+		this.dialogSelection = await pageLoop(
 			page,
 			{
 				// If an Observer triggers `openPage()` via hotkey, g_ViewedPlayer could be -1 or 0
 				// (depending on whether they're "viewing" no-one or gaia respectively)
-				"civ": this.dialogSelection.civ || g_Players[Math.max(g_ViewedPlayer, 1)].civ,
+				"civ": this.dialogSelection.args.civ ?? g_Players[Math.max(g_ViewedPlayer, 1)].civ
 
 				// TODO add info about researched techs and unlocked entities
-			},
-			this.storePageSelection.bind(this));
-	}
-
-	storePageSelection(data)
-	{
-		if (data.nextPage)
-			Engine.PushGuiPage(
-				data.nextPage,
-				{ "civ": data.civ },
-				this.storePageSelection.bind(this));
-		else
-		{
-			this.dialogSelection = data;
-			resumeGame();
-		}
+			});
+		resumeGame();
 	}
 
 	rebuild()
 	{
-		let hidden = g_ViewedPlayer <= 0;
+		const hidden = g_ViewedPlayer <= 0;
 		this.civIcon.hidden = hidden;
 		if (hidden)
 			return;
 
-		let civData = g_CivData[g_Players[g_ViewedPlayer].civ];
+		const civData = g_CivData[g_Players[g_ViewedPlayer].civ];
 
 		this.civIcon.sprite = "stretched:" + civData.Emblem;
 		this.civIconOverlay.tooltip = sprintf(translate(this.Tooltip), {
@@ -77,6 +65,6 @@ class CivIcon
 }
 
 CivIcon.prototype.Tooltip =
-	markForTranslation("%(civ)s\n%(hotkey_civinfo)s / %(hotkey_structree)s: View Civilization Overview / Structure Tree\nLast opened will be reopened on click.");
+	markForTranslation("%(civ)s\n%(hotkey_civinfo)s: View Civilization Overview\n%(hotkey_structree)s: View Structure Tree\nLast opened view will be reopened on click.");
 
-CivIcon.prototype.CivTags = { "font": "sans-bold-stroke-14" };
+CivIcon.prototype.CivTags = { "font": "sans-bold-16" };

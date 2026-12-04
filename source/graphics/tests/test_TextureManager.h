@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,47 +17,59 @@
 
 #include "lib/self_test.h"
 
+#include "graphics/Texture.h"
 #include "graphics/TextureManager.h"
-#include "lib/external_libraries/libsdl.h"
+#include "lib/file/file_system.h"
 #include "lib/file/vfs/vfs.h"
-#include "lib/res/h_mgr.h"
-#include "lib/tex/tex.h"
-#include "lib/ogl.h"
+#include "lib/path.h"
+#include "ps/ConfigDB.h"
+#include "ps/XMB/XMBStorage.h"
 #include "ps/XML/Xeromyces.h"
+#include "renderer/backend/IDevice.h"
+#include "renderer/backend/dummy/Device.h"
+
+#include <SDL_timer.h>
+#include <cstddef>
+#include <memory>
+#include <optional>
 
 class TestTextureManager : public CxxTest::TestSuite
 {
 	PIVFS m_VFS;
+	std::unique_ptr<Renderer::Backend::IDevice> m_Device;
+	std::optional<CXeromycesEngine> m_XeromycesEngine;
 
 public:
 
 	void setUp()
 	{
+		CConfigDB::Initialise();
+
 		DeleteDirectory(DataDir()/"_testcache"); // clean up in case the last test run failed
 
 		m_VFS = CreateVfs();
 		TS_ASSERT_OK(m_VFS->Mount(L"", DataDir() / "mods" / "_test.tex" / "", VFS_MOUNT_MUST_EXIST));
 		TS_ASSERT_OK(m_VFS->Mount(L"cache/", DataDir() / "_testcache" / "", 0, VFS_MAX_PRIORITY));
 
-		h_mgr_init();
+		m_XeromycesEngine.emplace();
 
-		CXeromyces::Startup();
+		m_Device = std::make_unique<Renderer::Backend::Dummy::CDevice>();
 	}
 
 	void tearDown()
 	{
-		CXeromyces::Terminate();
-
-		h_mgr_shutdown();
+		m_XeromycesEngine.reset();
 
 		m_VFS.reset();
 		DeleteDirectory(DataDir()/"_testcache");
+
+		CConfigDB::Shutdown();
 	}
 
 	void test_load_basic()
 	{
 		{
-			CTextureManager texman(m_VFS, false, true);
+			CTextureManager texman(m_VFS, false, m_Device.get());
 
 			CTexturePtr t1 = texman.CreateTexture(CTextureProperties(L"art/textures/a/demo.png"));
 
@@ -88,7 +100,7 @@ public:
 
 		// New texture manager - should use the cached file
 		{
-			CTextureManager texman(m_VFS, false, true);
+			CTextureManager texman(m_VFS, false, m_Device.get());
 
 			CTexturePtr t1 = texman.CreateTexture(CTextureProperties(L"art/textures/a/demo.png"));
 
@@ -100,7 +112,7 @@ public:
 
 	void test_load_formats()
 	{
-		CTextureManager texman(m_VFS, false, true);
+		CTextureManager texman(m_VFS, false, m_Device.get());
 		CTexturePtr t1 = texman.CreateTexture(CTextureProperties(L"art/textures/a/demo.tga"));
 		CTexturePtr t2 = texman.CreateTexture(CTextureProperties(L"art/textures/a/demo-abgr.dds"));
 		CTexturePtr t3 = texman.CreateTexture(CTextureProperties(L"art/textures/a/demo-dxt1.dds"));

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,26 +20,14 @@
 
 #include "scriptinterface/ScriptForward.h"
 
-// Ignore warnings in SM headers.
-#if GCC_VERSION || CLANG_VERSION
-# pragma GCC diagnostic push
-# pragma GCC diagnostic ignored "-Wunused-parameter"
-# pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
-#elif MSC_VERSION
-# pragma warning(push, 1)
-#endif
-
-#include "js/RootingAPI.h"
-
-#if GCC_VERSION || CLANG_VERSION
-# pragma GCC diagnostic pop
-#elif MSC_VERSION
-# pragma warning(pop)
-#endif
-
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
 #include <memory>
 
 class ScriptInterface;
+namespace JS { class Realm; }
+namespace JS { class Value; }
+struct JSContext;
 
 /**
  * Spidermonkey maintains some 'local' state via the JSContext* object.

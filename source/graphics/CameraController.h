@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
 * This file is part of 0 A.D.
 *
 * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,6 +20,16 @@
 
 #include "graphics/ICameraController.h"
 #include "graphics/SmoothedValue.h"
+#include "lib/code_annotation.h"
+#include "lib/input.h"
+#include "simulation2/system/Entity.h"
+
+#include <memory>
+
+class CCamera;
+class CConfigDBHook;
+class CMatrix3D;
+class CVector3D;
 
 class CCameraController : public ICameraController
 {
@@ -59,6 +69,7 @@ public:
 private:
 	CVector3D GetSmoothPivot(CCamera &camera) const;
 	void ResetCameraAngleZoom();
+	void ToggleBirdsEyeView();
 	void SetupCameraMatrixSmooth(CMatrix3D* orientation);
 	void SetupCameraMatrixSmoothRot(CMatrix3D* orientation);
 	void SetupCameraMatrixNonSmooth(CMatrix3D* orientation);
@@ -85,9 +96,16 @@ private:
 	*/
 	bool m_FollowFirstPerson;
 
+	/**
+	* Whether the camera is in bird's eye view mode.
+	*/
+	bool m_BirdsEyeView;
+
 	// Settings
 	float m_ViewScrollSpeed;
 	float m_ViewScrollSpeedModifier;
+	// How close the mouse pointer should be to a view edge to move the camera.
+	int m_ViewScrollMouseDetectDistance;
 	float m_ViewRotateXSpeed;
 	float m_ViewRotateXMin;
 	float m_ViewRotateXMax;
@@ -97,6 +115,7 @@ private:
 	float m_ViewRotateYDefault;
 	float m_ViewRotateSpeedModifier;
 	float m_ViewDragSpeed;
+	bool m_ViewDragInverted;
 	float m_ViewZoomSpeed;
 	float m_ViewZoomSpeedWheel;
 	float m_ViewZoomMin;
@@ -116,6 +135,9 @@ private:
 	CSmoothedValue m_Zoom;
 	CSmoothedValue m_RotateX; // inclination around x axis (relative to camera)
 	CSmoothedValue m_RotateY; // rotation around y (vertical) axis
+
+	std::unique_ptr<CConfigDBHook> m_ViewDragInvertedConfigHook;
+	std::unique_ptr<CConfigDBHook> m_ViewDragSpeedConfigHook;
 };
 
 #endif // INCLUDED_CAMERACONTROLLER

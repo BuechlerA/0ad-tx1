@@ -1,5 +1,0 @@
-CELTIC WAR BARGE
-A medium trireme-class warship.
-Available to Britons, Gauls, and Iberians.
-Can transport up to 40 units.
-Increases firepower with garrisoned infantry.

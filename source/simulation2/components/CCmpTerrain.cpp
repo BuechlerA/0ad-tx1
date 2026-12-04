@@ -1,4 +1,4 @@
-/* Copyright (C) 2017 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,22 +17,30 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpTerrain.h"
 
-#include "ICmpObstructionManager.h"
-#include "ICmpRangeManager.h"
-#include "simulation2/MessageTypes.h"
-
 #include "graphics/Terrain.h"
-#include "renderer/Renderer.h"
-#include "renderer/WaterManager.h"
+#include "lib/debug.h"
+#include "lib/posix/posix_types.h"
+#include "lib/types.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector3D.h"
 #include "maths/Vector3D.h"
+#include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
+#include "renderer/WaterManager.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/components/ICmpObstructionManager.h"
+#include "simulation2/components/ICmpRangeManager.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/system/Component.h"
 
-class CCmpTerrain : public ICmpTerrain
+#include <string>
+
+class CCmpTerrain final : public ICmpTerrain
 {
 public:
-	static void ClassInit(CComponentManager& UNUSED(componentManager))
+	static void ClassInit(CComponentManager&)
 	{
 	}
 
@@ -45,54 +53,54 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 		m_Terrain = &GetSimContext().GetTerrain();
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
-	virtual void Serialize(ISerializer& UNUSED(serialize))
+	void Serialize(ISerializer&) override
 	{
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& UNUSED(deserialize))
+	void Deserialize(const CParamNode& paramNode, IDeserializer&) override
 	{
 		Init(paramNode);
 	}
 
-	virtual bool IsLoaded() const
+	bool IsLoaded() const override
 	{
 		return m_Terrain->GetVerticesPerSide() != 0;
 	}
 
-	virtual CFixedVector3D CalcNormal(entity_pos_t x, entity_pos_t z) const
+	CFixedVector3D CalcNormal(entity_pos_t x, entity_pos_t z) const override
 	{
 		CFixedVector3D normal;
 		m_Terrain->CalcNormalFixed((x / (int)TERRAIN_TILE_SIZE).ToInt_RoundToZero(), (z / (int)TERRAIN_TILE_SIZE).ToInt_RoundToZero(), normal);
 		return normal;
 	}
 
-	virtual CVector3D CalcExactNormal(float x, float z) const
+	CVector3D CalcExactNormal(float x, float z) const override
 	{
 		return m_Terrain->CalcExactNormal(x, z);
 	}
 
-	virtual entity_pos_t GetGroundLevel(entity_pos_t x, entity_pos_t z) const
+	entity_pos_t GetGroundLevel(entity_pos_t x, entity_pos_t z) const override
 	{
 		// TODO: this can crash if the terrain heightmap isn't initialised yet
 
 		return m_Terrain->GetExactGroundLevelFixed(x, z);
 	}
 
-	virtual float GetExactGroundLevel(float x, float z) const
+	float GetExactGroundLevel(float x, float z) const override
 	{
 		return m_Terrain->GetExactGroundLevel(x, z);
 	}
 
-	virtual u16 GetTilesPerSide() const
+	u16 GetTilesPerSide() const override
 	{
 		ssize_t tiles = m_Terrain->GetTilesPerSide();
 
@@ -102,24 +110,24 @@ public:
 		return (u16)tiles;
 	}
 
-	virtual u32 GetMapSize() const
+	u32 GetMapSize() const override
 	{
 		return GetTilesPerSide() * TERRAIN_TILE_SIZE;
 	}
 
-	virtual u16 GetVerticesPerSide() const
+	u16 GetVerticesPerSide() const override
 	{
 		ssize_t vertices = m_Terrain->GetVerticesPerSide();
 		ENSURE(1 <= vertices && vertices <= 65535);
 		return (u16)vertices;
 	}
 
-	virtual CTerrain* GetCTerrain()
+	CTerrain* GetCTerrain() override
 	{
 		return m_Terrain;
 	}
 
-	virtual void ReloadTerrain(bool ReloadWater)
+	void ReloadTerrain(bool ReloadWater) override
 	{
 		// TODO: should refactor this code to be nicer
 
@@ -144,13 +152,13 @@ public:
 
 		if (ReloadWater && CRenderer::IsInitialised())
 		{
-			g_Renderer.GetWaterManager()->SetMapSize(vertices);
-			g_Renderer.GetWaterManager()->RecomputeWaterData();
+			g_Renderer.GetSceneRenderer().GetWaterManager().SetMapSize(vertices);
+			g_Renderer.GetSceneRenderer().GetWaterManager().RecomputeWaterData();
 		}
 		MakeDirty(0, 0, tiles+1, tiles+1);
 	}
 
-	virtual void MakeDirty(i32 i0, i32 j0, i32 i1, i32 j1)
+	void MakeDirty(i32 i0, i32 j0, i32 i1, i32 j1) override
 	{
 		CMessageTerrainChanged msg(i0, j0, i1, j1);
 		GetSimContext().GetComponentManager().BroadcastMessage(msg);

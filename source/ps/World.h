@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -26,6 +26,16 @@
 
 #include "ps/Errors.h"
 
+#include <js/TypeDecls.h>
+#include <memory>
+
+class CGame;
+class CMapReader;
+class CStrW;
+class CTerrain;
+class CUnitManager;
+class ScriptContext;
+
 #ifndef ERROR_GROUP_GAME_DEFINED
 #define ERROR_GROUP_GAME_DEFINED
 ERROR_GROUP(Game);
@@ -33,39 +43,14 @@ ERROR_GROUP(Game);
 ERROR_SUBGROUP(Game, World);
 ERROR_TYPE(Game_World, MapLoadFailed);
 
-class CGame;
-class CUnitManager;
-class CTerrain;
-class CStrW;
-class CMapReader;
-class ScriptContext;
-
 /**
  * CWorld is a general data class containing whatever is needed to accurately represent the world.
  * This includes the map, entities, influence maps, tiles, heightmap, etc.
  **/
 class CWorld
 {
-	NONCOPYABLE(CWorld);
-	/**
-	 * pointer to the CGame object representing the game.
-	 **/
-	CGame *m_pGame;
-
-	/**
-	 * pointer to the CTerrain object representing the height map.
-	 **/
-	CTerrain *m_Terrain;
-
-	/**
-	 * pointer to the CUnitManager that holds all the units in the world.
-	 **/
-	CUnitManager *m_UnitManager;
-
-	CMapReader* m_MapReader;
-
 public:
-	CWorld(CGame *pGame);
+	CWorld(CGame& game);
 	~CWorld();
 
 	/*
@@ -84,20 +69,45 @@ public:
 	int DeleteMapReader();
 
 	/**
-	 * Get the pointer to the terrain object.
+	 * Get a reference to the terrain object.
 	 *
-	 * @return CTerrain * the value of m_Terrain.
+	 * @return CTerrain& dereferenced m_Terrain.
 	 **/
-	inline CTerrain *GetTerrain()
-	{	return m_Terrain; }
+	CTerrain& GetTerrain()
+	{
+		return *m_Terrain;
+	}
 
 	/**
 	 * Get a reference to the unit manager object.
 	 *
-	 * @return CUnitManager & dereferenced m_UnitManager.
+	 * @return CUnitManager& dereferenced m_UnitManager.
 	 **/
-	inline CUnitManager &GetUnitManager()
-	{	return *m_UnitManager; }
+	CUnitManager& GetUnitManager()
+	{
+		return *m_UnitManager;
+	}
+
+private:
+	/**
+	 * Reference to the CGame object representing the game.
+	 */
+	CGame& m_Game;
+
+	/**
+	 * The CTerrain object represents the height map.
+	 */
+	const std::unique_ptr<CTerrain> m_Terrain;
+
+	/**
+	 * The CUnitManager that holds all the units in the world.
+	 */
+	const std::unique_ptr<CUnitManager> m_UnitManager;
+
+	/**
+	 * The map reader gets deleted just after the map is read.
+	 */
+	std::unique_ptr<CMapReader> m_MapReader;
 };
 
 // rationale: see definition.

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Entity parent="template_unit_fauna_herd_domestic">
+  <Auras datatype="tokens">
+    structures/corral_garrison_small
+  </Auras>
   <Cost>
     <BuildTime>40</BuildTime>
     <Resources>
@@ -18,6 +21,9 @@
     <SpecificName>Ovis aries</SpecificName>
     <Icon>gaia/fauna_sheep.png</Icon>
   </Identity>
+  <Loot>
+    <xp>10</xp>
+  </Loot>
   <ResourceSupply>
     <Max>100</Max>
     <MaxGatherers>3</MaxGatherers>
@@ -35,6 +41,7 @@
   </StatusBars>
   <UnitMotion>
     <WalkSpeed op="mul">0.45</WalkSpeed>
+    <Acceleration op="mul">0.45</Acceleration>
   </UnitMotion>
   <VisualActor>
     <Actor>fauna/sheep3.xml</Actor>

@@ -5,17 +5,21 @@ class GameSettingWarning
 		if (!g_IsNetworked)
 			return;
 
+		this.bottomRightPanel = Engine.GetGUIObjectByName("bottomRightPanel");
 		this.gameSettingWarning = Engine.GetGUIObjectByName("gameSettingWarning");
-
-		cancelButton.registerCancelButtonResizeHandler(this.onCancelButtonResize.bind(this));
+		this.savedGameLabel = Engine.GetGUIObjectByName("savedGameLabel");
 
 		g_GameSettings.cheats.watch(() => this.onSettingsChange(), ["enabled"]);
 		g_GameSettings.rating.watch(() => this.onSettingsChange(), ["enabled"]);
+		this.onSettingsChange();
 	}
 
 	onSettingsChange()
 	{
-		let caption =
+		const maxWidth = this.savedGameLabel.hidden ? 260 : 180;
+		const marginRight = 8;
+
+		const caption =
 			g_GameSettings.cheats.enabled ?
 				this.CheatsEnabled :
 				g_GameSettings.rating.enabled ?
@@ -23,18 +27,23 @@ class GameSettingWarning
 					"";
 
 		this.gameSettingWarning.caption = caption;
+
+		const labelWidth = Math.min(this.gameSettingWarning.getPreferredTextSize().width + 10, maxWidth);
+
+		const neighborElement = !this.savedGameLabel.hidden ? this.savedGameLabel.parent : this.bottomRightPanel;
+		this.gameSettingWarning.parent.size = {
+			"left": neighborElement.size.left - labelWidth - marginRight,
+			"top": this.gameSettingWarning.parent.size.top,
+			"right": neighborElement.size.left - marginRight,
+			"bottom": this.gameSettingWarning.parent.size.bottom,
+			"rleft": neighborElement.size.rleft,
+			"rtop": this.gameSettingWarning.parent.size.rtop,
+			"rright": neighborElement.size.rright,
+			"rbottom": this.gameSettingWarning.parent.size.rbottom
+		};
 		this.gameSettingWarning.hidden = !caption;
 	}
-
-	onCancelButtonResize(cancelButton)
-	{
-		let size = this.gameSettingWarning.size;
-		size.right = cancelButton.size.left - this.Margin;
-		this.gameSettingWarning.size = size;
-	}
 }
-
-GameSettingWarning.prototype.Margin = 10;
 
 GameSettingWarning.prototype.CheatsEnabled =
 	translate("Cheats enabled.");

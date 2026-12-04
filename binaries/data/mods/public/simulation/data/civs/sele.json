@@ -1,9 +1,6 @@
 {
 	"Code": "sele",
 	"Culture": "sele",
-	"Name": "Seleucids",
-	"Emblem": "session/portraits/emblems/emblem_seleucids.png",
-	"History": "The Macedonian-Greek dynasty that ruled most of Alexander's former empire.",
 	"Music": [
 		{
 			"File": "Rise_of_Macedon.ogg",
@@ -15,6 +12,18 @@
 		},
 		{
 			"File": "The_Hellespont.ogg",
+			"Type": "peace"
+		},
+		{
+			"File": "Cradle_of_Civilization.ogg",
+			"Type": "peace"
+		},
+		{
+			"File": "Expedition.ogg",
+			"Type": "peace"
+		},
+		{
+			"File": "Land_Between_Rivers.ogg",
 			"Type": "peace"
 		}
 	],
@@ -28,7 +37,7 @@
 			"Template": "structures/sele/civil_centre"
 		},
 		{
-			"Template": "units/sele/support_female_citizen",
+			"Template": "units/sele/support_civilian",
 			"Count": 4
 		},
 		{
@@ -43,29 +52,12 @@
 			"Template": "units/sele/cavalry_javelineer_b"
 		}
 	],
-	"Formations": [
-		"special/formations/null",
-		"special/formations/box",
-		"special/formations/column_closed",
-		"special/formations/line_closed",
-		"special/formations/column_open",
-		"special/formations/line_open",
-		"special/formations/flank",
-		"special/formations/battle_line",
-		"special/formations/skirmish",
-		"special/formations/wedge",
-		"special/formations/phalanx",
-		"special/formations/syntagma"
-	],
 	"AINames": [
-		"Seleucus I Nicator",
 		"Antiochus I Soter",
 		"Antiochus II Theos",
 		"Seleucus II Callinicus",
 		"Seleucus III Ceraunus",
-		"Antiochus III Megas",
 		"Seleucus IV Philopator",
-		"Antiochus IV Epiphanes",
 		"Antiochus V Eupator",
 		"Demetrius I Soter",
 		"Alexander I Balas",

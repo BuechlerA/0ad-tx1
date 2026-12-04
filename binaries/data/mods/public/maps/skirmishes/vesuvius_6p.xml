@@ -50,7 +50,7 @@
     {},
     {}
   ],
-  "Preview": "Vesuvius_(6).png",
+  "Preview": "vesuvius_6p.png",
   "VictoryConditions": [
     "conquest"
   ]
@@ -3204,84 +3204,84 @@
 		</Entity>
 		<Entity uid="516">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="345.62305" z="640.0907"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="51774"/>
 		</Entity>
 		<Entity uid="517">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="367.17386" z="646.96692"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="34768"/>
 		</Entity>
 		<Entity uid="518">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="365.5991" z="638.62262"/>
 			<Orientation y="-0.71048"/>
 			<Actor seed="58156"/>
 		</Entity>
 		<Entity uid="519">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="363.44105" z="644.36457"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="43196"/>
 		</Entity>
 		<Entity uid="520">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="341.70066" z="666.99067"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="38268"/>
 		</Entity>
 		<Entity uid="521">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="343.73554" z="597.90333"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="18892"/>
 		</Entity>
 		<Entity uid="522">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="335.34794" z="596.80243"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="42120"/>
 		</Entity>
 		<Entity uid="523">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="304.62116" z="609.57087"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="63290"/>
 		</Entity>
 		<Entity uid="524">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="297.65851" z="608.29285"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="63698"/>
 		</Entity>
 		<Entity uid="525">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="301.90986" z="602.79072"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="8150"/>
 		</Entity>
 		<Entity uid="526">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="291.31934" z="603.67127"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="23748"/>
 		</Entity>
 		<Entity uid="527">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="285.7848" z="622.77753"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="28660"/>
@@ -3693,28 +3693,28 @@
 			<Actor seed="63034"/>
 		</Entity>
 		<Entity uid="603">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="284.83735" z="804.81647"/>
 			<Orientation y="-2.11854"/>
 			<Actor seed="8210"/>
 		</Entity>
 		<Entity uid="604">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="286.51041" z="801.92682"/>
 			<Orientation y="-2.24215"/>
 			<Actor seed="37098"/>
 		</Entity>
 		<Entity uid="605">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="288.55451" z="798.28815"/>
 			<Orientation y="-2.07131"/>
 			<Actor seed="44912"/>
 		</Entity>
 		<Entity uid="606">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="290.59342" z="795.99134"/>
 			<Orientation y="-2.1016"/>
@@ -3897,28 +3897,28 @@
 			<Actor seed="53022"/>
 		</Entity>
 		<Entity uid="634">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="544.98414" z="195.86484"/>
 			<Orientation y="-7.1876"/>
 			<Actor seed="37098"/>
 		</Entity>
 		<Entity uid="635">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="547.40925" z="198.16007"/>
 			<Orientation y="-7.06399"/>
 			<Actor seed="8210"/>
 		</Entity>
 		<Entity uid="636">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="541.91584" z="193.03571"/>
 			<Orientation y="-7.01674"/>
 			<Actor seed="44912"/>
 		</Entity>
 		<Entity uid="637">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="540.15198" z="190.52149"/>
 			<Orientation y="-7.04703"/>
@@ -3960,28 +3960,28 @@
 			<Actor seed="53022"/>
 		</Entity>
 		<Entity uid="643">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="834.6095" z="646.19135"/>
 			<Orientation y="-2.96392"/>
 			<Actor seed="37098"/>
 		</Entity>
 		<Entity uid="644">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="831.4444" z="647.25501"/>
 			<Orientation y="-2.84031"/>
 			<Actor seed="8210"/>
 		</Entity>
 		<Entity uid="645">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="838.54798" z="644.81055"/>
 			<Orientation y="-2.79307"/>
 			<Actor seed="44912"/>
 		</Entity>
 		<Entity uid="646">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="841.59601" z="644.4336"/>
 			<Orientation y="-2.82335"/>
@@ -4023,28 +4023,28 @@
 			<Actor seed="53022"/>
 		</Entity>
 		<Entity uid="652">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="230.27891" z="259.3465"/>
 			<Orientation y="-2.03173"/>
 			<Actor seed="37098"/>
 		</Entity>
 		<Entity uid="653">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="229.24637" z="262.52186"/>
 			<Orientation y="-1.90812"/>
 			<Actor seed="8210"/>
 		</Entity>
 		<Entity uid="654">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="231.51786" z="255.36133"/>
 			<Orientation y="-1.86088"/>
 			<Actor seed="44912"/>
 		</Entity>
 		<Entity uid="655">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="233.03202" z="252.68931"/>
 			<Orientation y="-1.89116"/>
@@ -4086,28 +4086,28 @@
 			<Actor seed="53022"/>
 		</Entity>
 		<Entity uid="661">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>5</Player>
 			<Position x="804.70057" z="319.75403"/>
 			<Orientation y="-0.51481"/>
 			<Actor seed="37098"/>
 		</Entity>
 		<Entity uid="662">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>5</Player>
 			<Position x="807.81574" z="320.95603"/>
 			<Orientation y="-0.3912"/>
 			<Actor seed="8210"/>
 		</Entity>
 		<Entity uid="663">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>5</Player>
 			<Position x="800.78766" z="318.30225"/>
 			<Orientation y="-0.34395"/>
 			<Actor seed="44912"/>
 		</Entity>
 		<Entity uid="664">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>5</Player>
 			<Position x="798.201" z="316.64643"/>
 			<Orientation y="-0.37424"/>
@@ -4149,28 +4149,28 @@
 			<Actor seed="53022"/>
 		</Entity>
 		<Entity uid="670">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>6</Player>
 			<Position x="161.29038" z="568.40845"/>
 			<Orientation y="0.20012"/>
 			<Actor seed="37098"/>
 		</Entity>
 		<Entity uid="671">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>6</Player>
 			<Position x="164.43082" z="567.27405"/>
 			<Orientation y="0.32374"/>
 			<Actor seed="8210"/>
 		</Entity>
 		<Entity uid="672">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>6</Player>
 			<Position x="157.38389" z="569.87726"/>
 			<Orientation y="0.37098"/>
 			<Actor seed="44912"/>
 		</Entity>
 		<Entity uid="673">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>6</Player>
 			<Position x="154.3451" z="570.32251"/>
 			<Orientation y="0.34069"/>
@@ -4437,21 +4437,21 @@
 		</Entity>
 		<Entity uid="711">
 			<Template>gaia/tree/date_palm_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="319.86591" z="785.95777"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="37760"/>
 		</Entity>
 		<Entity uid="712">
 			<Template>gaia/tree/date_palm_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="327.36075" z="796.5782"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="59116"/>
 		</Entity>
 		<Entity uid="713">
 			<Template>gaia/tree/date_palm_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="329.83964" z="802.01221"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="30918"/>
@@ -4542,112 +4542,112 @@
 		</Entity>
 		<Entity uid="726">
 			<Template>gaia/tree/oak_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="273.73182" z="705.06391"/>
 			<Orientation y="-0.55558"/>
 			<Actor seed="38648"/>
 		</Entity>
 		<Entity uid="727">
 			<Template>gaia/tree/oak_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="276.18506" z="689.64173"/>
 			<Orientation y="2.40667"/>
 			<Actor seed="56140"/>
 		</Entity>
 		<Entity uid="728">
 			<Template>gaia/tree/oak_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="270.63532" z="679.4369"/>
 			<Orientation y="-2.06054"/>
 			<Actor seed="57010"/>
 		</Entity>
 		<Entity uid="729">
 			<Template>gaia/tree/oak_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="311.6858" z="696.13386"/>
 			<Orientation y="1.19648"/>
 			<Actor seed="27450"/>
 		</Entity>
 		<Entity uid="730">
 			<Template>gaia/tree/oak_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="325.16016" z="701.18873"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="27080"/>
 		</Entity>
 		<Entity uid="731">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="302.24668" z="708.44861"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="18488"/>
 		</Entity>
 		<Entity uid="732">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="290.2685" z="710.04255"/>
 			<Orientation y="0.53376"/>
 			<Actor seed="29460"/>
 		</Entity>
 		<Entity uid="733">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="323.62311" z="763.49415"/>
 			<Orientation y="2.4703"/>
 			<Actor seed="64376"/>
 		</Entity>
 		<Entity uid="734">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="326.34903" z="758.51838"/>
 			<Orientation y="0.50043"/>
 			<Actor seed="46158"/>
 		</Entity>
 		<Entity uid="735">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="322.55948" z="784.43311"/>
 			<Orientation y="0.44928"/>
 			<Actor seed="52528"/>
 		</Entity>
 		<Entity uid="736">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="331.67231" z="799.90821"/>
 			<Orientation y="-0.54017"/>
 			<Actor seed="35902"/>
 		</Entity>
 		<Entity uid="737">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="326.76523" z="795.04853"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="13904"/>
 		</Entity>
 		<Entity uid="738">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="343.83701" z="767.05652"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="62784"/>
 		</Entity>
 		<Entity uid="739">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="317.2736" z="763.97895"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="43110"/>
 		</Entity>
 		<Entity uid="740">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="282.89368" z="765.32227"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="51434"/>
 		</Entity>
 		<Entity uid="741">
 			<Template>gaia/tree/pine_black_dead</Template>
-			<Player>6</Player>
+			<Player>0</Player>
 			<Position x="265.32972" z="714.136"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="7136"/>
@@ -5641,14 +5641,14 @@
 		</Entity>
 		<Entity uid="885">
 			<Template>gaia/tree/date_palm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="125.67518" z="630.29725"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="15766"/>
 		</Entity>
 		<Entity uid="886">
 			<Template>gaia/tree/date_palm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="128.66321" z="630.7555"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="14514"/>
@@ -5689,39 +5689,39 @@
 			<Actor seed="8534"/>
 		</Entity>
 		<Entity uid="893">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="371.89731" z="281.28626"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="894">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="274.79566" z="528.87806"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="895">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="394.22013" z="902.00568"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="30288"/>
 		</Entity>
 		<Entity uid="896">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="575.77613" z="356.102"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="897">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="797.73963" z="170.11802"/>
 			<Orientation y="2.62691"/>
 			<Actor seed="30340"/>
 		</Entity>
 		<Entity uid="898">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="759.2798" z="718.96723"/>
 			<Orientation y="2.35621"/>
@@ -5734,107 +5734,107 @@
 			<Actor seed="61808"/>
 		</Entity>
 		<Entity uid="900">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="961.70398" z="520.55707"/>
 			<Orientation y="0.65157"/>
 			<Actor seed="18960"/>
 		</Entity>
 		<Entity uid="901">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="965.00641" z="390.81025"/>
 			<Orientation y="-1.35468"/>
 			<Actor seed="24990"/>
 		</Entity>
 		<Entity uid="902">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="720.15534" z="170.13624"/>
 			<Orientation y="0.51963"/>
 			<Actor seed="27058"/>
 		</Entity>
 		<Entity uid="903">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="698.48511" z="87.57854"/>
 			<Orientation y="-1.87179"/>
 			<Actor seed="31254"/>
 		</Entity>
 		<Entity uid="904">
-			<Template>gaia/ore/alpine_small</Template>
-			<Player>1</Player>
+			<Template>gaia/ore/temperate_small_01</Template>
+			<Player>0</Player>
 			<Position x="411.40833" z="95.36735"/>
 			<Orientation y="0.25414"/>
 			<Actor seed="4200"/>
 		</Entity>
 		<Entity uid="905">
-			<Template>gaia/ore/alpine_small</Template>
-			<Player>1</Player>
+			<Template>gaia/ore/temperate_small_01</Template>
+			<Player>0</Player>
 			<Position x="259.14228" z="121.51311"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="45788"/>
 		</Entity>
 		<Entity uid="906">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="103.78728" z="324.64393"/>
 			<Orientation y="0.916"/>
 			<Actor seed="59306"/>
 		</Entity>
 		<Entity uid="908">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="204.6063" z="420.51966"/>
 			<Orientation y="1.78414"/>
 			<Actor seed="29670"/>
 		</Entity>
 		<Entity uid="909">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="106.01075" z="693.62012"/>
 			<Orientation y="-1.43693"/>
 			<Actor seed="26370"/>
 		</Entity>
 		<Entity uid="910">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="118.51041" z="782.50983"/>
 			<Orientation y="1.99181"/>
 			<Actor seed="45894"/>
 		</Entity>
 		<Entity uid="911">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="395.76655" z="974.62232"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="912">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="523.14612" z="928.19324"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="913">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="572.91755" z="980.69568"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="914">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="699.2256" z="897.91791"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="915">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="793.78736" z="899.09546"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="916">
-			<Template>gaia/ore/alpine_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="756.94837" z="807.7704"/>
 			<Orientation y="2.35621"/>
@@ -6969,70 +6969,70 @@
 		</Entity>
 		<Entity uid="1093">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="386.01496" z="865.0127"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="57994"/>
 		</Entity>
 		<Entity uid="1094">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="394.09974" z="853.20392"/>
 			<Orientation y="-0.31131"/>
 			<Actor seed="51378"/>
 		</Entity>
 		<Entity uid="1095">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="409.9449" z="845.18195"/>
 			<Orientation y="2.1306"/>
 			<Actor seed="59148"/>
 		</Entity>
 		<Entity uid="1096">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="377.32471" z="881.16736"/>
 			<Orientation y="1.7008"/>
 			<Actor seed="40414"/>
 		</Entity>
 		<Entity uid="1097">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="385.84864" z="889.80225"/>
 			<Orientation y="-1.16877"/>
 			<Actor seed="13994"/>
 		</Entity>
 		<Entity uid="1100">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="374.67469" z="898.47181"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="44946"/>
 		</Entity>
 		<Entity uid="1101">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="367.82743" z="880.67945"/>
 			<Orientation y="1.33764"/>
 			<Actor seed="906"/>
 		</Entity>
 		<Entity uid="1102">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="339.5413" z="899.9358"/>
 			<Orientation y="-1.56763"/>
 			<Actor seed="35206"/>
 		</Entity>
 		<Entity uid="1103">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="374.52512" z="857.72761"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="51212"/>
 		</Entity>
 		<Entity uid="1105">
 			<Template>gaia/tree/elm_dead</Template>
-			<Player>1</Player>
+			<Player>0</Player>
 			<Position x="358.47638" z="866.38636"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="45862"/>

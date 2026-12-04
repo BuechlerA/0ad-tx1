@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,10 +18,16 @@
 #ifndef INCLUDED_ICMPUNITMOTION
 #define INCLUDED_ICMPUNITMOTION
 
+#include "maths/Fixed.h"
+#include "maths/FixedVector2D.h"
+#include "simulation2/helpers/Pathfinding.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
 #include "simulation2/system/Interface.h"
 
-#include "simulation2/components/ICmpPathfinder.h" // for pass_class_t
-#include "simulation2/components/ICmpPosition.h" // for entity_pos_t
+#include <js/Value.h>
+#include <string>
 
 /**
  * Motion interface for entities with complex movement capabilities.
@@ -77,6 +83,13 @@ public:
 	virtual bool IsTargetRangeReachable(entity_id_t target, entity_pos_t minRange, entity_pos_t maxRange) = 0;
 
 	/**
+	 * Returns true if we are possibly at our destination.
+	 * Since the concept of being at destination is dependent on why the move was requested,
+	 * UnitMotion can only ever hint about this, hence the conditional tone.
+	 */
+	virtual bool PossiblyAtDestination() const = 0;
+
+	/**
 	 * Turn to look towards the given point.
 	 */
 	virtual void FaceTowardsPoint(entity_pos_t x, entity_pos_t z) = 0;
@@ -87,7 +100,7 @@ public:
 	virtual void StopMoving() = 0;
 
 	/**
-	 * Get the distance travelled over the last turn.
+	 * Get the speed at the end of the current turn.
 	 */
 	virtual fixed GetCurrentSpeed() const = 0;
 
@@ -130,6 +143,17 @@ public:
 	virtual CFixedVector2D EstimateFuturePosition(const fixed dt) const = 0;
 
 	/**
+	 * Get the current acceleration.
+	 */
+	virtual fixed GetAcceleration() const = 0;
+
+	/**
+	 * Set the current acceleration.
+	 * @param acceleration The acceleration.
+	 */
+	virtual void SetAcceleration(fixed acceleration) = 0;
+
+	/**
 	 * Set whether the unit will turn to face the target point after finishing moving.
 	 */
 	virtual void SetFacePointAfterMove(bool facePointAfterMove) = 0;
@@ -145,6 +169,11 @@ public:
 	 * Get the passability class name (as defined in pathfinder.xml)
 	 */
 	virtual std::string GetPassabilityClassName() const = 0;
+
+	/**
+	 * Sets the passability class name (as defined in pathfinder.xml)
+	 */
+	virtual void SetPassabilityClassName(const std::string& passClassName) = 0;
 
 	/**
 	 * Get the unit clearance (used by the Obstruction component)

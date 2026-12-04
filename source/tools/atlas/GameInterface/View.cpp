@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,29 +19,36 @@
 
 #include "View.h"
 
-#include "ActorViewer.h"
-#include "GameLoop.h"
-#include "Messages.h"
-#include "SimState.h"
-
+#include "graphics/Canvas2D.h"
 #include "graphics/CinemaManager.h"
+#include "graphics/Color.h"
 #include "graphics/GameView.h"
-#include "graphics/ParticleManager.h"
-#include "graphics/SColor.h"
-#include "graphics/UnitManager.h"
-#include "lib/timer.h"
+#include "lib/debug.h"
 #include "lib/utf8.h"
 #include "maths/MathUtil.h"
+#include "maths/Matrix3D.h"
+#include "maths/Vector2D.h"
+#include "ps/CStr.h"
+#include "ps/ConfigDB.h"
 #include "ps/Game.h"
-#include "ps/GameSetup/GameSetup.h"
-#include "ps/World.h"
+#include "ps/VideoMode.h"
 #include "renderer/DebugRenderer.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
+#include "renderer/backend/IDevice.h"
 #include "simulation2/Simulation2.h"
-#include "simulation2/components/ICmpObstructionManager.h"
 #include "simulation2/components/ICmpParticleManager.h"
 #include "simulation2/components/ICmpPathfinder.h"
+#include "simulation2/system/Component.h"
 #include "soundmanager/ISoundManager.h"
+#include "tools/atlas/GameInterface/ActorViewer.h"
+#include "tools/atlas/GameInterface/GameLoop.h"
+#include "tools/atlas/GameInterface/Messages.h"
+#include "tools/atlas/GameInterface/SimState.h"
+
+#include <sstream>
+#include <utility>
+#include <vector>
 
 extern void (*Atlas_GLSwapBuffers)(void* context);
 
@@ -49,19 +56,19 @@ extern int g_xres, g_yres;
 
 //////////////////////////////////////////////////////////////////////////
 
-void AtlasView::SetParam(const std::wstring& UNUSED(name), bool UNUSED(value))
+void AtlasView::SetParam(const std::wstring& /*name*/, bool /*value*/)
 {
 }
 
-void AtlasView::SetParam(const std::wstring& UNUSED(name), const AtlasMessage::Color& UNUSED(value))
+void AtlasView::SetParam(const std::wstring& /*name*/, const AtlasMessage::Color& /*value*/)
 {
 }
 
-void AtlasView::SetParam(const std::wstring& UNUSED(name), const std::wstring& UNUSED(value))
+void AtlasView::SetParam(const std::wstring& /*name*/, const std::wstring& /*value*/)
 {
 }
 
-void AtlasView::SetParam(const std::wstring& UNUSED(name), int UNUSED(value))
+void AtlasView::SetParam(const std::wstring& /*name*/, int /*value*/)
 {
 }
 
@@ -104,7 +111,7 @@ CSimulation2* AtlasViewActor::GetSimulation2()
 	return m_ActorViewer->GetSimulation2();
 }
 
-entity_id_t AtlasViewActor::GetEntityId(AtlasMessage::ObjectID UNUSED(obj))
+entity_id_t AtlasViewActor::GetEntityId(AtlasMessage::ObjectID)
 {
 	return m_ActorViewer->GetEntity();
 }
@@ -135,18 +142,18 @@ ActorViewer& AtlasViewActor::GetActorViewer()
 void AtlasViewActor::SetParam(const std::wstring& name, bool value)
 {
 	if (name == L"wireframe")
-		g_Renderer.SetModelRenderMode(value ? WIREFRAME : SOLID);
+		g_Renderer.GetSceneRenderer().SetModelRenderMode(value ? WIREFRAME : SOLID);
 	else if (name == L"walk")
 		m_ActorViewer->SetWalkEnabled(value);
 	else if (name == L"ground")
 		m_ActorViewer->SetGroundEnabled(value);
 	// TODO: this causes corruption of WaterManager's global state
 	//	which should be asociated with terrain or simulation instead
-	//	see http://trac.wildfiregames.com/ticket/2692
+	//	see https://gitea.wildfiregames.com/0ad/0ad/issues/2692
 	//else if (name == L"water")
 		//m_ActorViewer->SetWaterEnabled(value);
 	else if (name == L"shadows")
-		m_ActorViewer->SetShadowsEnabled(value);
+		m_ActorViewer->ToggleShadows();
 	else if (name == L"stats")
 		m_ActorViewer->SetStatsEnabled(value);
 	else if (name == L"bounding_box")
@@ -161,12 +168,8 @@ void AtlasViewActor::SetParam(const std::wstring& name, int value)
 		m_ActorViewer->SetPropPointsMode(value);
 }
 
-void AtlasViewActor::SetParam(const std::wstring& name, const AtlasMessage::Color& value)
+void AtlasViewActor::SetParam(const std::wstring& /*name*/, const AtlasMessage::Color& /*value*/)
 {
-	if (name == L"background")
-	{
-		m_ActorViewer->SetBackgroundColor(SColor4ub(value.r, value.g, value.b, 255));
-	}
 }
 
 
@@ -224,15 +227,20 @@ void AtlasViewGame::Update(float realFrameLength)
 
 void AtlasViewGame::Render()
 {
+	if (!g_VideoMode.GetBackendDevice()->AcquireNextBackbuffer())
+		return;
+
 	SViewPort vp = { 0, 0, g_xres, g_yres };
 	CCamera& camera = GetCamera();
 	camera.SetViewPort(vp);
 	camera.SetProjectionFromCamera(*g_Game->GetView()->GetCamera());
 	camera.UpdateFrustum();
 
-	::Render();
+	g_Renderer.RenderFrame(false);
 	Atlas_GLSwapBuffers((void*)g_AtlasGameLoop->glCanvas);
-	g_Renderer.OnSwapBuffers();
+	// In case of atlas the device's present will do only internal stuff
+	// without calling a real backbuffer swap.
+	g_VideoMode.GetBackendDevice()->Present();
 }
 
 void AtlasViewGame::DrawCinemaPathTool()
@@ -246,64 +254,47 @@ void AtlasViewGame::DrawCinemaPathTool()
 	const float axisLength = scale / 10.0f;
 	const float lineWidth = scale / 1e3f;
 
-	glDisable(GL_DEPTH_TEST);
-	g_Renderer.GetDebugRenderer().DrawLine(focus, focus + CVector3D(axisLength, 0, 0), CColor(1.0f, 0.0f, 0.0f, 1.0f), lineWidth);
-	g_Renderer.GetDebugRenderer().DrawLine(focus, focus + CVector3D(0, axisLength, 0), CColor(0.0f, 1.0f, 0.0f, 1.0f), lineWidth);
-	g_Renderer.GetDebugRenderer().DrawLine(focus, focus + CVector3D(0, 0, axisLength), CColor(0.0f, 0.0f, 1.0f, 1.0f), lineWidth);
-	glEnable(GL_DEPTH_TEST);
+	g_Renderer.GetDebugRenderer().DrawLine(
+		focus, focus + CVector3D(axisLength, 0, 0),
+		CColor(1.0f, 0.0f, 0.0f, 1.0f), lineWidth, false);
+	g_Renderer.GetDebugRenderer().DrawLine(
+		focus, focus + CVector3D(0, axisLength, 0),
+		CColor(0.0f, 1.0f, 0.0f, 1.0f), lineWidth, false);
+	g_Renderer.GetDebugRenderer().DrawLine(
+		focus, focus + CVector3D(0, 0, axisLength),
+		CColor(0.0f, 0.0f, 1.0f, 1.0f), lineWidth, false);
 }
 
-void AtlasViewGame::DrawOverlays()
+void AtlasViewGame::DrawOverlays(CCanvas2D& canvas)
 {
-#if CONFIG2_GLES
-#warning TODO: implement Atlas game overlays for GLES
-#else
-	if (m_BandboxArray.empty())
+	if (m_Bandbox.left >= m_Bandbox.right || m_Bandbox.top >= m_Bandbox.bottom)
 		return;
 
-	// Set up transform for overlays
-	glMatrixMode(GL_PROJECTION);
-	glPushMatrix();
-	glLoadIdentity();
-	glMatrixMode(GL_MODELVIEW);
-	glPushMatrix();
-	glLoadIdentity();
-	CMatrix3D transform;
-	transform.SetIdentity();
-	transform.Scale(1.0f, -1.f, 1.0f);
-	transform.Translate(0.0f, (float)g_yres, -1000.0f);
-	CMatrix3D proj;
-	proj.SetOrtho(0.f, (float)g_xres, 0.f, (float)g_yres, -1.f, 1000.f);
-	transform = proj * transform;
-	glLoadMatrixf(&transform._11);
+	const std::vector<CVector2D> outerPoints = {
+		m_Bandbox.TopLeft() + CVector2D(-1.0f, -1.0f),
+		m_Bandbox.TopRight() + CVector2D(1.0f, -1.0f),
+		m_Bandbox.BottomRight() + CVector2D(1.0f, 1.0f),
+		m_Bandbox.BottomLeft() + CVector2D(-1.0f, 1.0f),
+		m_Bandbox.TopLeft() + CVector2D(-1.0f, -1.0f)
+	};
+	canvas.DrawLine(outerPoints, 1.5f, CColor(0.0f, 0.0f, 0.0f, 1.0f));
 
-	glEnableClientState(GL_COLOR_ARRAY);
-	glEnableClientState(GL_VERTEX_ARRAY);
-
-	// Render bandbox as array of lines
-	glVertexPointer(2, GL_FLOAT, sizeof(SBandboxVertex), &m_BandboxArray[0].x);
-	glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(SBandboxVertex), &m_BandboxArray[0].r);
-
-	glDrawArrays(GL_LINES, 0, m_BandboxArray.size());
-
-	glDisableClientState(GL_VERTEX_ARRAY);
-	glDisableClientState(GL_COLOR_ARRAY);
-
-	glMatrixMode(GL_PROJECTION);
-	glPopMatrix();
-	glMatrixMode(GL_MODELVIEW);
-	glPopMatrix();
-#endif
+	const std::vector<CVector2D> innerPoints = {
+		m_Bandbox.TopLeft(),
+		m_Bandbox.TopRight(),
+		m_Bandbox.BottomRight(),
+		m_Bandbox.BottomLeft(),
+		m_Bandbox.TopLeft()
+	};
+	canvas.DrawLine(innerPoints, 1.5f, CColor(1.0f, 1.0f, 1.0f, 1.0f));
 }
 
 void AtlasViewGame::SetParam(const std::wstring& name, bool value)
 {
 	if (name == L"priorities")
-		g_Renderer.SetDisplayTerrainPriorities(value);
+		g_Renderer.GetSceneRenderer().SetDisplayTerrainPriorities(value);
 	else if (name == L"movetool")
 		m_DrawMoveTool = value;
-	else if (name == L"preferGLSL")
-		g_RenderingOptions.SetPreferGLSL(value);
 }
 
 void AtlasViewGame::SetParam(const std::wstring& name, float value)
@@ -330,10 +321,6 @@ void AtlasViewGame::SetParam(const std::wstring& name, const std::wstring& value
 			else
 				cmpPathfinder->SetAtlasOverlay(false);
 		}
-	}
-	else if (name == L"renderpath")
-	{
-		g_RenderingOptions.SetRenderPath(RenderPathEnum::FromString(CStrW(value).ToUTF8()));
 	}
 }
 
@@ -413,8 +400,6 @@ std::wstring AtlasViewGame::DumpState(bool binary)
 
 void AtlasViewGame::SetBandbox(bool visible, float x0, float y0, float x1, float y1)
 {
-	m_BandboxArray.clear();
-
 	if (visible)
 	{
 		// Make sure corners are arranged in correct order
@@ -423,24 +408,12 @@ void AtlasViewGame::SetBandbox(bool visible, float x0, float y0, float x1, float
 		if (y0 > y1)
 			std::swap(y0, y1);
 
-		// Bandbox is draw as lines comprising two rectangles
-		SBandboxVertex vert[] = {
-			// Black - outer rectangle
-			SBandboxVertex(x0, y0, 0, 0, 0, 255), SBandboxVertex(x1, y0, 0, 0, 0, 255), SBandboxVertex(x1, y1, 0, 0, 0, 255), SBandboxVertex(x0, y1, 0, 0, 0, 255),
-			// White - inner rectangle
-			SBandboxVertex(x0+1.0f, y0+1.0f, 255, 255, 255, 255), SBandboxVertex(x1-1.0f, y0+1.0f, 255, 255, 255, 255), SBandboxVertex(x1-1.0f, y1-1.0f, 255, 255, 255, 255), SBandboxVertex(x0+1.0f, y1-1.0f, 255, 255, 255, 255)
-		};
-
-		for (size_t i = 0; i < 4; ++i)
-		{
-			m_BandboxArray.push_back(vert[i]);
-			m_BandboxArray.push_back(vert[(i+1)%4]);
-		}
-		for (size_t i = 0; i < 4; ++i)
-		{
-			m_BandboxArray.push_back(vert[i+4]);
-			m_BandboxArray.push_back(vert[(i+1)%4+4]);
-		}
+		const float scale{g_ConfigDB.Get("gui.scale", 0.0f)};
+		m_Bandbox = CRect(x0 / scale, y0 / scale, x1 / scale, y1 / scale);
+	}
+	else
+	{
+		m_Bandbox = CRect{};
 	}
 }
 

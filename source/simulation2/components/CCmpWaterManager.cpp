@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,18 +17,21 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpWaterManager.h"
 
 #include "graphics/RenderableObject.h"
 #include "graphics/Terrain.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/WaterManager.h"
 #include "simulation2/MessageTypes.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Message.h"
 
-#include "tools/atlas/GameInterface/GameLoop.h"
+#include <string>
 
-class CCmpWaterManager : public ICmpWaterManager
+class CCmpWaterManager final : public ICmpWaterManager
 {
 public:
 	static void ClassInit(CComponentManager& componentManager)
@@ -49,35 +52,35 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 		// Clear the map size & data.
 		if (CRenderer::IsInitialised())
-			g_Renderer.GetWaterManager()->SetMapSize(0);
+			g_Renderer.GetSceneRenderer().GetWaterManager().SetMapSize(0);
 	}
 
-	virtual void Serialize(ISerializer& serialize)
+	void Serialize(ISerializer& serialize) override
 	{
 		serialize.NumberFixed_Unbounded("height", m_WaterHeight);
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize)
+	void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize) override
 	{
 		Init(paramNode);
 
 		deserialize.NumberFixed_Unbounded("height", m_WaterHeight);
 
 		if (CRenderer::IsInitialised())
-			g_Renderer.GetWaterManager()->SetMapSize(GetSimContext().GetTerrain().GetVerticesPerSide());
+			g_Renderer.GetSceneRenderer().GetWaterManager().SetMapSize(GetSimContext().GetTerrain().GetVerticesPerSide());
 
 		RecomputeWaterData();
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{
@@ -85,7 +88,7 @@ public:
 			{
 				const CMessageInterpolate& msgData = static_cast<const CMessageInterpolate&> (msg);
 				if (CRenderer::IsInitialised())
-					g_Renderer.GetWaterManager()->m_WaterTexTimer += msgData.deltaSimTime;
+					g_Renderer.GetSceneRenderer().GetWaterManager().m_WaterTexTimer += msgData.deltaSimTime;
 				break;
 			}
 			case MT_TerrainChanged:
@@ -101,19 +104,19 @@ public:
 		}
 	}
 
-	virtual void RecomputeWaterData()
+	void RecomputeWaterData() override
 	{
 		if (CRenderer::IsInitialised())
 		{
-			g_Renderer.GetWaterManager()->RecomputeWaterData();
-			g_Renderer.GetWaterManager()->m_WaterHeight = m_WaterHeight.ToFloat();
+			g_Renderer.GetSceneRenderer().GetWaterManager().RecomputeWaterData();
+			g_Renderer.GetSceneRenderer().GetWaterManager().m_WaterHeight = m_WaterHeight.ToFloat();
 		}
 
 		// Tell the terrain it'll need to recompute its cached render data
 		GetSimContext().GetTerrain().MakeDirty(RENDERDATA_UPDATE_VERTICES);
 	}
 
-	virtual void SetWaterLevel(entity_pos_t h)
+	void SetWaterLevel(entity_pos_t h) override
 	{
 		if (m_WaterHeight == h)
 			return;
@@ -126,12 +129,12 @@ public:
 		GetSimContext().GetComponentManager().BroadcastMessage(msg);
 	}
 
-	virtual entity_pos_t GetWaterLevel(entity_pos_t UNUSED(x), entity_pos_t UNUSED(z)) const
+	entity_pos_t GetWaterLevel(entity_pos_t /*x*/, entity_pos_t /*z*/) const override
 	{
 		return m_WaterHeight;
 	}
 
-	virtual float GetExactWaterLevel(float UNUSED(x), float UNUSED(z)) const
+	float GetExactWaterLevel(float /*x*/, float /*z*/) const override
 	{
 		return m_WaterHeight.ToFloat();
 	}

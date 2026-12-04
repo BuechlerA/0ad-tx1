@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,13 +18,21 @@
 #ifndef INCLUDED_LOSTEXTURE
 #define INCLUDED_LOSTEXTURE
 
-#include "lib/ogl.h"
-
 #include "graphics/ShaderTechniquePtr.h"
+#include "lib/code_annotation.h"
+#include "lib/types.h"
 #include "maths/Matrix3D.h"
+#include "renderer/backend/Format.h"
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 
 class CLosQuerier;
 class CSimulation2;
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class IFramebuffer; }
+namespace Renderer::Backend { class ITexture; }
+namespace Renderer::Backend { class IVertexInputLayout; }
 
 /**
  * Maintains the LOS (fog-of-war / shroud-of-darkness) texture, used for
@@ -46,62 +54,65 @@ public:
 	void MakeDirty();
 
 	/**
-	 * Recomputes the LOS texture if necessary, and binds it to the requested
-	 * texture unit.
-	 * Also switches the current active texture unit, and enables texturing on it.
-	 * The texture is in 8-bit ALPHA format.
-	 */
-	void BindTexture(int unit);
-
-	/**
 	 * Recomputes the LOS texture if necessary, and returns the texture handle.
 	 * Also potentially switches the current active texture unit, and enables texturing on it.
 	 * The texture is in 8-bit ALPHA format.
 	 */
-	GLuint GetTexture();
+	Renderer::Backend::ITexture* GetTexture();
+	Renderer::Backend::ITexture* GetTextureSmooth();
 
-	void InterpolateLOS();
-	GLuint GetTextureSmooth();
+	void InterpolateLOS(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
 	 * Returns a matrix to map (x,y,z) world coordinates onto (u,v) LOS texture
-	 * coordinates, in the form expected by glLoadMatrixf.
-	 * This must only be called after BindTexture.
+	 * coordinates, in the form expected by a matrix uniform.
+	 * This must only be called after InterpolateLOS.
 	 */
 	const CMatrix3D& GetTextureMatrix();
 
 	/**
 	 * Returns a matrix to map (0,0)-(1,1) texture coordinates onto LOS texture
-	 * coordinates, in the form expected by glLoadMatrixf.
-	 * This must only be called after BindTexture.
+	 * coordinates, in the form expected by a matrix uniform.
+	 * This must only be called after InterpolateLOS.
 	 */
-	const CMatrix3D* GetMinimapTextureMatrix();
+	const CMatrix3D& GetMinimapTextureMatrix();
 
 private:
 	void DeleteTexture();
 	bool CreateShader();
-	void ConstructTexture(int unit);
-	void RecomputeTexture(int unit);
+	void ConstructTexture(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
+	void RecomputeTexture(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	size_t GetBitmapSize(size_t w, size_t h, size_t* pitch);
 	void GenerateBitmap(const CLosQuerier& los, u8* losData, size_t w, size_t h, size_t pitch);
 
 	CSimulation2& m_Simulation;
 
-	bool m_Dirty;
+	bool m_Dirty = true;
 
-	bool m_ShaderInitialized;
+	bool m_ShaderInitialized = false;
 
-	GLuint m_Texture;
-	GLuint m_TextureSmooth1, m_TextureSmooth2;
+	// We need to choose the smallest format. We always use the red channel but
+	// R8_UNORM might be unavailable on some platforms. So we fallback to
+	// R8G8B8A8_UNORM.
+	Renderer::Backend::Format m_TextureFormat =
+		Renderer::Backend::Format::UNDEFINED;
+	size_t m_TextureFormatStride = 0;
+	std::unique_ptr<Renderer::Backend::ITexture>
+		m_Texture, m_SmoothTextures[2];
+	Renderer::Backend::IVertexInputLayout* m_VertexInputLayout = nullptr;
 
-	bool whichTex;
+	uint32_t m_WhichTexture = 0;
+	double m_LastTextureRecomputeTime = 0.0;
 
-	GLuint m_smoothFbo;
-	CShaderTechniquePtr m_smoothShader;
+	// We update textures once a frame, so we change a Framebuffer once a frame.
+	// That allows us to use two ping-pong FBOs instead of checking completeness
+	// of Framebuffer each frame.
+	std::unique_ptr<Renderer::Backend::IFramebuffer>
+		m_SmoothFramebuffers[2];
+	CShaderTechniquePtr m_SmoothTech;
 
-	size_t m_MapSize; // vertexes per side
-	GLsizei m_TextureSize; // texels per side
+	size_t m_MapSize = 0; // vertexes per side
 
 	CMatrix3D m_TextureMatrix;
 	CMatrix3D m_MinimapTextureMatrix;

@@ -3,13 +3,10 @@
   <Auras datatype="tokens">
     structures/kush_pyramids_economic
   </Auras>
-  <BuildRestrictions>
-    <Category>PyramidSmall</Category>
-  </BuildRestrictions>
   <Cost>
-    <BuildTime>200</BuildTime>
+    <BuildTime>100</BuildTime>
     <Resources>
-      <stone>300</stone>
+      <stone>100</stone>
       <metal>100</metal>
     </Resources>
   </Cost>
@@ -26,18 +23,21 @@
     <GenericName>Small Pyramid</GenericName>
     <SpecificName>mr</SpecificName>
     <Classes datatype="tokens">-ConquestCritical CivSpecific</Classes>
-    <VisibleClasses datatype="tokens">Town Pyramid</VisibleClasses>
-    <RequiredTechnology>phase_town</RequiredTechnology>
+    <VisibleClasses datatype="tokens">Village Pyramid</VisibleClasses>
     <Icon>structures/kush_pyramid_small.png</Icon>
+    <Requirements>
+      <Techs datatype="tokens">phase_village</Techs>
+    </Requirements>
   </Identity>
   <Loot>
-    <stone>60</stone>
+    <stone>20</stone>
     <metal>20</metal>
   </Loot>
   <Obstruction>
     <Static width="16.0" depth="16.0"/>
   </Obstruction>
   <ProductionQueue disable=""/>
+  <Researcher disable=""/>
   <Sound>
     <SoundGroups>
       <select>interface/select/building/sel_temple_10.xml</select>
@@ -49,6 +49,7 @@
     <Radius>30</Radius>
     <Weight>30000</Weight>
   </TerritoryInfluence>
+  <Trainer disable=""/>
   <Vision>
     <Range>30</Range>
   </Vision>

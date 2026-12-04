@@ -30,7 +30,7 @@ class GameSettingsPanel
 
 	triggerResizeHandlers()
 	{
-		for (let handler of this.gameSettingsPanelResizeHandlers)
+		for (const handler of this.gameSettingsPanelResizeHandlers)
 			handler(this.settingsPanelFrame);
 	}
 
@@ -51,19 +51,19 @@ class GameSettingsPanel
 
 	onTick()
 	{
-		let now = Date.now();
-		let tickLength = now - this.lastTickTime;
-		let previousTime = this.lastTickTime;
+		const now = Date.now();
+		const tickLength = now - this.lastTickTime;
+		const previousTime = this.lastTickTime;
 		this.lastTickTime = now;
 		if (previousTime === undefined)
 			return;
 
-		let distance = this.slideSpeed * tickLength;
-		let rightBorder = this.settingTabButtonsFrame.size.left;
+		const distance = this.slideSpeed * (tickLength || 1);
+		const rightBorder = this.settingTabButtonsFrame.size.left;
 		let offset = 0;
 		if (g_TabCategorySelected === undefined)
 		{
-			let maxOffset = rightBorder - this.settingsPanelFrame.size.left;
+			const maxOffset = rightBorder - this.settingsPanelFrame.size.left;
 			if (maxOffset > 0)
 				offset = Math.min(distance, maxOffset);
 		}
@@ -73,7 +73,7 @@ class GameSettingsPanel
 		}
 		else
 		{
-			let maxOffset = this.settingsPanelFrame.size.left - rightBorder + (this.settingsPanelFrame.size.right - this.settingsPanelFrame.size.left);
+			const maxOffset = this.settingsPanelFrame.size.left - rightBorder + (this.settingsPanelFrame.size.right - this.settingsPanelFrame.size.left);
 			if (maxOffset > 0)
 				offset = -Math.min(distance, maxOffset);
 		}
@@ -92,10 +92,8 @@ class GameSettingsPanel
 		if (!offset)
 			return;
 
-		let size = this.settingsPanelFrame.size;
-		size.left += offset;
-		size.right += offset;
-		this.settingsPanelFrame.size = size;
+		this.settingsPanelFrame.size.left += offset;
+		this.settingsPanelFrame.size.right += offset;
 
 		this.triggerResizeHandlers();
 	}
@@ -106,17 +104,17 @@ class GameSettingsPanel
 	 */
 	positionSettings()
 	{
-		let gameSetupPageSize = this.gameSetupPage.getComputedSize();
+		const gameSetupPageSize = this.gameSetupPage.getComputedSize();
 
-		let columnWidth = Math.min(
+		const columnWidth = Math.min(
 			this.MaxColumnWidth,
 			(gameSetupPageSize.right - gameSetupPageSize.left + this.centerRightPanel.size.left) / 2);
 
 		let settingsPerColumn;
 		{
-			let settingPanelSize = this.settingsPanel.getComputedSize();
-			let maxSettingsPerColumn = Math.floor((settingPanelSize.bottom - settingPanelSize.top) / this.SettingHeight);
-			let settingCount = this.settingsPanel.children.filter(child => !child.children[0].hidden).length;
+			const settingPanelSize = this.settingsPanel.getComputedSize();
+			const maxSettingsPerColumn = Math.floor((settingPanelSize.bottom - settingPanelSize.top) / this.SettingHeight);
+			const settingCount = this.settingsPanel.children.filter(child => !child.children[0].hidden).length;
 			settingsPerColumn = settingCount / Math.ceil(settingCount / maxSettingsPerColumn);
 		}
 
@@ -124,13 +122,13 @@ class GameSettingsPanel
 		let column = 0;
 		let settingsThisColumn = 0;
 
-		let selectedTab = g_GameSettingsLayout[g_TabCategorySelected];
+		const selectedTab = g_GameSettingsLayout[g_TabCategorySelected];
 		if (!selectedTab)
 			return;
 
-		for (let name of selectedTab.settings)
+		for (const name of selectedTab.settings)
 		{
-			let settingFrame = this.gameSettingControlManager.gameSettingControls[name].frame;
+			const settingFrame = this.gameSettingControlManager.gameSettingControls[name].frame;
 			if (settingFrame.hidden)
 				continue;
 
@@ -141,21 +139,18 @@ class GameSettingsPanel
 				settingsThisColumn = 0;
 			}
 
-			settingFrame.size = new GUISize(
-				columnWidth * column,
-				yPos,
-				columnWidth * (column + 1) - this.SettingMarginRight,
-				yPos + this.SettingHeight - this.SettingMarginBottom);
+			settingFrame.size = {
+				"left": columnWidth * column,
+				"top": yPos,
+				"right": columnWidth * (column + 1) - this.SettingMarginRight,
+				"bottom": yPos + this.SettingHeight - this.SettingMarginBottom
+			};
 
 			yPos += this.SettingHeight;
 			++settingsThisColumn;
 		}
 
-		{
-			let size = this.settingsPanelFrame.size;
-			size.right = size.left + (column + 1) * columnWidth;
-			this.settingsPanelFrame.size = size;
-		}
+		this.settingsPanelFrame.size.right = this.settingsPanelFrame.size.left + (column + 1) * columnWidth;
 	}
 }
 

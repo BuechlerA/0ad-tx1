@@ -366,7 +366,7 @@
 			<Orientation y="-0.92164"/>
 		</Entity>
 		<Entity uid="82">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="69.48177" z="179.14817"/>
 			<Orientation y="2.35621"/>
@@ -450,37 +450,37 @@
 			<Orientation y="-2.44976"/>
 		</Entity>
 		<Entity uid="155">
-			<Template>units/athen/support_female_citizen</Template>
+			<Template>units/athen/support_civilian</Template>
 			<Player>2</Player>
 			<Position x="601.60114" z="162.34867"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="156">
-			<Template>units/athen/support_female_citizen</Template>
+			<Template>units/athen/support_civilian</Template>
 			<Player>2</Player>
 			<Position x="603.5572" z="164.38813"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="157">
-			<Template>units/athen/support_female_citizen</Template>
+			<Template>units/athen/support_civilian</Template>
 			<Player>2</Player>
 			<Position x="605.93897" z="166.92742"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="158">
-			<Template>units/athen/support_female_citizen</Template>
+			<Template>units/athen/support_civilian</Template>
 			<Player>2</Player>
 			<Position x="604.29004" z="169.89509"/>
 			<Orientation y="2.56067"/>
 		</Entity>
 		<Entity uid="159">
-			<Template>units/athen/support_female_citizen</Template>
+			<Template>units/athen/support_civilian</Template>
 			<Player>2</Player>
 			<Position x="600.9419" z="167.07442"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="160">
-			<Template>units/athen/support_female_citizen</Template>
+			<Template>units/athen/support_civilian</Template>
 			<Player>2</Player>
 			<Position x="598.79767" z="165.3744"/>
 			<Orientation y="2.47223"/>
@@ -565,13 +565,13 @@
 			<Orientation y="-2.79188"/>
 		</Entity>
 		<Entity uid="210">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="93.66419" z="634.21424"/>
 			<Orientation y="1.13511"/>
 		</Entity>
 		<Entity uid="211">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="227.53753" z="541.4651"/>
 			<Orientation y="2.35621"/>
@@ -1657,7 +1657,7 @@
 			<Orientation y="-2.3814"/>
 		</Entity>
 		<Entity uid="408">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="687.62635" z="659.89673"/>
 			<Orientation y="0.77125"/>
@@ -2441,13 +2441,13 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="583">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="550.55121" z="299.87449"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="584">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="570.1739" z="124.54274"/>
 			<Orientation y="-1.92011"/>
@@ -15662,31 +15662,31 @@
 			<Orientation y="-2.3202"/>
 		</Entity>
 		<Entity uid="3167">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="262.70337" z="229.44755"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3168">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="119.7806" z="359.28"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3169">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="415.03391" z="716.17878"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3170">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="609.41474" z="510.2349"/>
 			<Orientation y="-2.8214"/>
 		</Entity>
 		<Entity uid="3171">
-			<Template>gaia/ore/mediterranean_large</Template>
+			<Template>gaia/ore/aegean_anatolian_01</Template>
 			<Player>0</Player>
 			<Position x="355.87592" z="19.95636"/>
 			<Orientation y="-2.24468"/>
@@ -16409,61 +16409,61 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3367">
-			<Template>units/thebes_sacred_band_hoplitai</Template>
+			<Template>units/theb_sacred_band</Template>
 			<Player>2</Player>
 			<Position x="615.11805" z="190.2262"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3368">
-			<Template>units/thebes_sacred_band_hoplitai</Template>
+			<Template>units/theb_sacred_band</Template>
 			<Player>2</Player>
 			<Position x="617.12696" z="191.81344"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3369">
-			<Template>units/thebes_sacred_band_hoplitai</Template>
+			<Template>units/theb_sacred_band</Template>
 			<Player>2</Player>
 			<Position x="618.92011" z="193.3494"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3370">
-			<Template>units/thebes_sacred_band_hoplitai</Template>
+			<Template>units/theb_sacred_band</Template>
 			<Player>2</Player>
 			<Position x="620.64271" z="195.01633"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3371">
-			<Template>units/thebes_sacred_band_hoplitai</Template>
+			<Template>units/theb_sacred_band</Template>
 			<Player>2</Player>
 			<Position x="622.34308" z="197.11274"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3372">
-			<Template>units/thebes_sacred_band_hoplitai</Template>
+			<Template>units/theb_sacred_band</Template>
 			<Player>2</Player>
 			<Position x="620.32172" z="198.58079"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3373">
-			<Template>units/thebes_sacred_band_hoplitai</Template>
+			<Template>units/theb_sacred_band</Template>
 			<Player>2</Player>
 			<Position x="618.44001" z="196.91938"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3374">
-			<Template>units/thebes_sacred_band_hoplitai</Template>
+			<Template>units/theb_sacred_band</Template>
 			<Player>2</Player>
 			<Position x="616.99915" z="195.96103"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3375">
-			<Template>units/thebes_sacred_band_hoplitai</Template>
+			<Template>units/theb_sacred_band</Template>
 			<Player>2</Player>
 			<Position x="615.5788" z="195.01633"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3376">
-			<Template>units/thebes_sacred_band_hoplitai</Template>
+			<Template>units/theb_sacred_band</Template>
 			<Player>2</Player>
 			<Position x="613.55781" z="193.16681"/>
 			<Orientation y="2.35621"/>
@@ -16907,37 +16907,37 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3465">
-			<Template>units/gaul/support_female_citizen</Template>
+			<Template>units/gaul/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="148.63266" z="576.19251"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3466">
-			<Template>units/gaul/support_female_citizen</Template>
+			<Template>units/gaul/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="150.46001" z="577.73145"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3467">
-			<Template>units/gaul/support_female_citizen</Template>
+			<Template>units/gaul/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="152.84366" z="580.99872"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3468">
-			<Template>units/gaul/support_female_citizen</Template>
+			<Template>units/gaul/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="150.58306" z="573.59852"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3469">
-			<Template>units/gaul/support_female_citizen</Template>
+			<Template>units/gaul/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="152.97706" z="576.02515"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3470">
-			<Template>units/gaul/support_female_citizen</Template>
+			<Template>units/gaul/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="154.21827" z="577.73145"/>
 			<Orientation y="2.35621"/>

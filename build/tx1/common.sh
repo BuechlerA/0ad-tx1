@@ -6,8 +6,12 @@ REPO="$(cd "$TX1_DIR/../.." && pwd)"
 [[ -f "$TX1_DIR/board.env" ]] && . "$TX1_DIR/board.env"
 TX1_HOST="${TX1_HOST:-}"
 TX1_SSH_OPTS="${TX1_SSH_OPTS:-}"
-VOLUME="${TX1_VOLUME:-0ad-tx1-build}"
-OUT="$REPO/out"
+# 0.28's build has its own volume and output, apart from the A25b branch's (0ad-tx1-build, out/).
+VOLUME="${TX1_VOLUME:-0ad-tx1-build-0.28}"
+OUT="$REPO/out/0.28"
+# Where the board keeps 0.28: binaries/data from the release's data, binaries/system-<tag> from deploy.sh, and a
+# home of its own (XDG_*), apart from the installed A25b package's ~/.config/0ad and ~/.cache/0ad.
+BOARD_ROOT="${TX1_BOARD_ROOT:-/data/0ad-0.28}"
 
 log() { printf '\n== %s\n' "$*"; }
 die() { echo "error: $*" >&2; exit 1; }

@@ -19,88 +19,88 @@
 				selected_column="date"
 				selected_column_order="-1"
 				sortable="true"
-				size="24 4 100%-24 100%-72"
+				size="20 4 100%-20 100%-72"
 				type="olist"
 				auto_scroll="true"
 			>
-				<column id="date" color="255 255 255" width="25%">
+				<column id="date" textcolor="255 255 255" width="24%">
 					<translatableAttribute id="heading" context="replay">Date / Time</translatableAttribute>
 				</column>
 
-				<column id="mapType" color="255 255 255" width="15%">
+				<column id="mapType" textcolor="255 255 255" width="21%">
 					<translatableAttribute id="heading" context="replay">Map Type</translatableAttribute>
 				</column>
 
-				<column id="mapName" color="255 255 255" width="35%">
+				<column id="mapName" textcolor="255 255 255" width="33%">
 					<translatableAttribute id="heading" context="replay">Map Name</translatableAttribute>
 				</column>
 
-				<column id="description" color="255 255 255" width="25%">
+				<column id="description" textcolor="255 255 255" width="22%">
 					<translatableAttribute id="heading" context="replay">Description</translatableAttribute>
 				</column>
 			</object>
 
-			<object name="gameSelectionFeedback" size="24 12 100%-24 100" type="text" style="ModernLabelText" hidden="true">
+			<object name="gameSelectionFeedback" size="20 12 100%-20 100" type="text" style="ModernLabelText" hidden="true">
 				<translatableAttribute id="caption">No saved games found.</translatableAttribute>
 			</object>
 
-			<object name="saveGameDesc" size="24 100%-96 100%-24 100%-72" type="input" style="ModernInput" hidden="true"/>
+			<object name="saveGameDesc" size="20 100%-96 100%-20 100%-72" type="input" style="ModernInput" hidden="true"/>
 
-			<object name="cancel" type="button" size="0%+25 100%-60 33%+10 100%-32" style="StoneButton" hotkey="cancel">
+			<object name="cancel" type="button" size="0%+20 100%-62 33%+10 100%-30" style="StoneButton" hotkey="cancel">
 				<translatableAttribute id="caption">Cancel</translatableAttribute>
 			</object>
 
-			<object name="deleteGameButton" type="button" size="33%+20 100%-60 66%-15 100%-32" style="StoneButton" enabled="false" hotkey="session.savedgames.delete">
+			<object name="deleteGameButton" type="button" size="33%+20 100%-62 66%-20 100%-30" style="StoneButton" enabled="false" hotkey="session.savedgames.delete">
 				<translatableAttribute id="caption">Delete</translatableAttribute>
 			</object>
 
-			<object name="confirmButton" type="button" style="StoneButton" size="66%-5 100%-60 100%-25 100%-32"/>
+			<object name="confirmButton" type="button" style="StoneButton" size="66%-10 100%-62 100%-20 100%-30"/>
 		</object>
 
-		<object name="filterPanel" size="630 25 100%-20 60">
+		<object name="filterPanel" size="625 25 100%-20 70">
 			<object name="compatibilityFilter" type="checkbox" checked="true" style="ModernTickBox" size="0 0 20 20"/>
 
-			<object type="text" size="25 0 100% 100%" text_align="left" textcolor="white">
+			<object type="text" size="20 0 100% 100%" text_align="left" textcolor="white">
 				<translatableAttribute id="caption">Filter compatible saved games</translatableAttribute>
 			</object>
 		</object>
 
-		<object name="validGame" type="image" size="630 60 100%-20 100%">
-			<object size="0 0 100%-15 1" type="image" sprite="ModernWhiteLine" z="25" />
-			<object name="savedMapName" size="0 0 100% 20" type="text" style="ModernLabelText" />
-			<object name="savedInfoPreview" size="0 30 260 218" type="image" />
+		<object name="validGame" type="image" size="625 75 100%-20 100%">
+			<object size="0 0 100% 1" type="image" sprite="ModernWhiteLine" z="25" />
+			<object name="savedMapName" size="0 2 100% 22" type="text" style="ModernLabelText" />
+			<object name="savedInfoPreview" size="0 30 100% 218" type="image" />
 
-			<object size="0 250 50% 270" type="text" style="ModernLeftLabelText">
+			<object size="0 218 50% 246" type="text" style="ModernLeftLabelText">
 				<translatableAttribute id="caption">Players:</translatableAttribute>
 			</object>
-			<object name="savedPlayers" size="50% 250 100%-15 270" type="text" style="ModernLeftLabelText" />
-			<object size="0 270 50% 290" type="text" style="ModernLeftLabelText">
+			<object name="savedPlayers" size="51% 218 100% 246" type="text" style="ModernLeftLabelText" />
+			<object size="0 246 50% 274" type="text" style="ModernLeftLabelText">
 				<translatableAttribute id="caption">Played time:</translatableAttribute>
 			</object>
-			<object name="savedPlayedTime" size="50% 270 100%-15 290" type="text" style="ModernLeftLabelText" />
-			<object size="0 290 50% 310" type="text" style="ModernLeftLabelText">
+			<object name="savedPlayedTime" size="51% 246 100% 274" type="text" style="ModernLeftLabelText" />
+			<object size="0 274 50% 302" type="text" style="ModernLeftLabelText">
 				<translatableAttribute id="caption">Map Type:</translatableAttribute>
 			</object>
-			<object name="savedMapType" size="50% 290 100%-15 310" type="text" style="ModernLeftLabelText" />
-			<object size="0 310 50% 330" type="text" style="ModernLeftLabelText">
+			<object name="savedMapType" size="51% 274 100% 302" type="text" style="ModernLeftLabelText" />
+			<object size="0 302 50% 330" type="text" style="ModernLeftLabelText">
 				<translatableAttribute id="caption">Map Size:</translatableAttribute>
 			</object>
-			<object name="savedMapSize" size="50% 310 100%-15 330" type="text" style="ModernLeftLabelText" />
-			<object size="0 330 50% 370" type="text" style="ModernLeftLabelText">
+			<object name="savedMapSize" size="51% 302 100% 330" type="text" style="ModernLeftLabelText" />
+			<object size="0 330 50% 358" type="text" style="ModernLeftLabelText">
 				<translatableAttribute id="caption">Victory:</translatableAttribute>
 			</object>
-			<object name="savedVictory" size="50% 330 100%-15 370" type="text" style="ModernText" font="sans-bold-stroke-14" />
+			<object name="savedVictory" size="51% 330 100% 358" type="text" style="ModernLeftLabelText" />
 
-			<object size="0 372 100%-15 373" type="image" sprite="ModernWhiteLine" z="25" />
+			<object size="0 360 100% 361" type="image" sprite="ModernWhiteLine" z="25" />
 
-			<object name="savedMods" size="0 375 100%-15 415" type="text" style="ModernLeftLabelText" />
+			<object name="savedMods" size="0 363 100% 419" type="text" style="ModernLeftLabelText" />
 
-			<object size="0 417 100%-15 418" type="image" sprite="ModernWhiteLine" z="25" />
-			<object name="savedPlayersNames" size="0 420 100%-10 100%-32" type="text" style="MapPlayerList" />
-			<object size="0 100%-32 100%-15 100%-31" type="image" sprite="ModernWhiteLine" z="25" />
+			<object size="0 421 100% 422" type="image" sprite="ModernWhiteLine" z="25" />
+			<object name="savedPlayersNames" size="0 424 100% 100%-34" type="text" style="MapPlayerList" />
+			<object size="0 100%-32 100% 100%-31" type="image" sprite="ModernWhiteLine" z="25" />
 		</object>
 
-		<object name="invalidGame" size="650 105 870 205" type="image" sprite="logo" />
+		<object name="invalidGame" size="650 105 870 205" type="image" sprite="0ADLogo" />
 	</object>
 
 </objects>

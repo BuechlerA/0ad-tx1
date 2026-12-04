@@ -14,15 +14,14 @@ class OverlayCounterManager
 		this.lastTick = undefined;
 		this.resizeHandlers = [];
 		this.lastHeight = undefined;
-		this.initSize = this.dataCounter.size;
 
-		for (let name of this.availableCounterNames())
+		for (const name of this.availableCounterNames())
 		{
-			let counterType = OverlayCounterTypes.prototype[name];
+			const counterType = OverlayCounterTypes.prototype[name];
 			if (counterType.IsAvailable && !counterType.IsAvailable())
 				continue;
 
-			let counter = new counterType(this);
+			const counter = new counterType(this);
 			this.counters.push(counter);
 			counter.updateEnabled();
 		}
@@ -40,7 +39,7 @@ class OverlayCounterManager
 
 	deleteCounter(counter)
 	{
-		let filter = count => count != counter;
+		const filter = count => count != counter;
 		this.counters = this.counters.filter(filter);
 		this.enabledCounters = this.enabledCounters.filter(filter);
 	}
@@ -72,50 +71,38 @@ class OverlayCounterManager
 
 	onTick()
 	{
-		// Don't rebuild the caption every frame
-		let now = Date.now();
+		// Don't rebuild the caption every frame.
+		const now = Date.now();
 		if (now < this.lastTick + this.Delay)
 			return;
 
 		this.lastTick = now;
 
-		let lineCount = 0;
 		let txt = "";
 
-		for (let counter of this.enabledCounters)
+		for (const counter of this.enabledCounters)
 		{
-			let newTxt = counter.get();
-			if (!newTxt)
-				continue;
-
-			++lineCount;
-			txt += newTxt + "\n";
+			const newTxt = counter.get();
+			if (newTxt)
+				txt += newTxt + "\n";
 		}
 
 		let height;
-		if (lineCount)
+		if (txt)
 		{
 			this.dataCounter.caption = txt;
-			// Just using the previous size for getting the size of the new text
-			// could lead to unneeded linebreaks.
-			// Therefore we set the overlay to the maximum size before reading the text size.
-			this.dataCounter.size = this.initSize;
-			let textSize = this.dataCounter.getTextSize();
-			let size = this.dataCounter.size;
-			size.bottom = size.top + textSize.height;
-			size.left = size.right - textSize.width;
-			this.dataCounter.size = size;
-			height = textSize.height;
+			const size = resizeGUIObjectToCaption(this.dataCounter, this.Alignment, this.Margins);
+			height = size.bottom - size.top;
 		}
 		else
 			height = 0;
 
-		this.dataCounter.hidden = !lineCount;
+		this.dataCounter.hidden = !txt;
 
 		if (this.lastHeight != height)
 		{
 			this.lastHeight = height;
-			for (let handler of this.resizeHandlers)
+			for (const handler of this.resizeHandlers)
 				handler(height);
 		}
 	}
@@ -126,3 +113,15 @@ class OverlayCounterManager
  * in milliseconds determines how often the caption is rebuilt.
  */
 OverlayCounterManager.prototype.Delay = 250;
+
+/**
+ * The parameters to resize the data counter to.
+ */
+OverlayCounterManager.prototype.Alignment = {
+	"horizontal": "left",
+	"vertical": "bottom"
+};
+
+OverlayCounterManager.prototype.Margins = {
+	"vertical": -2
+};

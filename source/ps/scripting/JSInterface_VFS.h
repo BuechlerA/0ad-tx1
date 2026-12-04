@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,13 +18,20 @@
 #ifndef INCLUDED_JSI_VFS
 #define INCLUDED_JSI_VFS
 
+#include "lib/types.h"
+
+#include <js/PropertyDescriptor.h>
+
 class ScriptRequest;
 
 namespace JSI_VFS
 {
-	void RegisterScriptFunctions_GUI(const ScriptRequest& rq);
-	void RegisterScriptFunctions_Simulation(const ScriptRequest& rq);
-	void RegisterScriptFunctions_Maps(const ScriptRequest& rq);
+	void RegisterScriptFunctions_ReadWriteAnywhere(const ScriptRequest& rq,
+		const u16 flags = JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT);
+	void RegisterScriptFunctions_ReadOnlySimulation(const ScriptRequest& rq,
+		const u16 flags = JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT);
+	void RegisterScriptFunctions_ReadOnlySimulationMaps(const ScriptRequest& rq,
+		const u16 flags = JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT);
 }
 
 #endif // INCLUDED_JSI_VFS

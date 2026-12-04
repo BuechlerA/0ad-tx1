@@ -70,14 +70,14 @@
         "tree4": "gaia/tree/fir_sapling",
         "tree5": "gaia/tree/elm",
 		"fruitBush": "gaia/fruit/berry_01",
-		"chicken": "gaia/fauna_chicken",
+		"startingAnimal": "gaia/fauna_chicken",
 		"mainHuntableAnimal": "gaia/fauna_goat",
 		"fish": "gaia/fish/tuna",
 		"secondaryHuntableAnimal": "gaia/fauna_deer",
 		"stoneLarge": "gaia/rock/temperate_large_02",
 		"stoneSmall": "gaia/rock/temperate_small",
 		"metalLarge": "gaia/ore/temperate_02",
-		"metalSmall": "gaia/ore/temperate_small"
+		"metalSmall": "gaia/ore/temperate_small_01"
 	},
 	"Decoratives": {
 		"grass": "actor|props/flora/grass_soft_small_tall.xml",
@@ -86,7 +86,7 @@
 		"lillies": "actor|geology/stone_granite_large.xml",
 		"rockLarge": "actor|geology/stone_granite_large.xml",
 		"rockMedium": "actor|geology/stone_granite_med.xml",
-		"bushMedium": "gaia/tree/bush_temperate",
+		"bushMedium": "actor|props/flora/bush_medit_sm.xml",
 		"bushSmall": "actor|flora/trees/lavender_bush_01.xml",
 		"tree": "actor|flora/trees/pine.xml"
 	},

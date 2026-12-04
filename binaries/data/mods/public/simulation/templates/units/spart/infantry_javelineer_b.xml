@@ -2,6 +2,7 @@
 <Entity parent="template_unit_infantry_ranged_javelineer">
   <Builder>
     <Entities datatype="tokens">
+      structures/spart/gerousia
       structures/spart/syssiton
       -structures/{civ}/wallset_stone
     </Entities>
@@ -12,7 +13,7 @@
     <SelectionGroupName>units/spart/infantry_javelineer_b</SelectionGroupName>
     <GenericName>Helot Skirmisher</GenericName>
     <SpecificName>Akontistḗs Heílōs</SpecificName>
-    <Icon>units/spart_infantry_javelinist.png</Icon>
+    <Icon>units/spart/infantry_javelinist.png</Icon>
   </Identity>
   <Promotion>
     <Entity>units/spart/infantry_javelineer_a</Entity>

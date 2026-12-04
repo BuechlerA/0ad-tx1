@@ -19,7 +19,7 @@
     </variant>
     <variant frequency="3" name="Helmet-Headband">
       <props>
-        <prop actor="props/units/helmets/headband_color.xml" attachpoint="helmet"/>
+        <prop actor="props/units/helmets/headband_generic.xml" attachpoint="helmet"/>
       </props>
     </variant>
     <variant frequency="1" name="Helmet-Coolus">
@@ -72,15 +72,17 @@
         <prop actor="props/units/heads/head_kush_meroitic.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_gladiator_1_african.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/gladiator_01_african.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-gladiator-1-caucasian">
       <mesh>skeletal/new/m_naked.dae</mesh>
       <textures>
-        <texture file="skeletal/rome_gladiator_1_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/gladiator_01_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-gladiator-1-celtic">
@@ -89,8 +91,9 @@
         <prop actor="props/units/heads/new/head_celt.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_gladiator_1_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/gladiator_01_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-gladiator-1-eastern">
@@ -99,8 +102,9 @@
         <prop actor="props/units/heads/new/head_pers_b.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_gladiator_1_eastern.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/gladiator_01_eastern.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-tunic-1-african">
@@ -108,14 +112,16 @@
         <prop actor="props/units/heads/head_kush_meroitic.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_tunic_servus_1_african.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/tunic_servus_01_african.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-tunic-1-caucasian">
       <textures>
-        <texture file="skeletal/rome_tunic_servus_1_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/tunic_servus_01_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-tunic-1-celtic">
@@ -123,8 +129,9 @@
         <prop actor="props/units/heads/new/head_celt.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_tunic_servus_1_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/tunic_servus_01_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-tunic-1-eastern">
@@ -132,8 +139,9 @@
         <prop actor="props/units/heads/new/head_pers_b.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_tunic_servus_1_eastern.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/tunic_servus_01_eastern.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-tunic-2-african">
@@ -141,14 +149,16 @@
         <prop actor="props/units/heads/head_kush_meroitic.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_tunic_servus_2_african.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/tunic_servus_02_african.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-tunic-2-caucasian">
       <textures>
-        <texture file="skeletal/rome_tunic_servus_2_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/tunic_servus_02_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-tunic-2-celtic">
@@ -156,8 +166,9 @@
         <prop actor="props/units/heads/new/head_celt.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_tunic_servus_2_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/tunic_servus_02_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-tunic-2-eastern">
@@ -165,8 +176,9 @@
         <prop actor="props/units/heads/new/head_pers_b.xml" attachpoint="head"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_tunic_servus_2_eastern.png" name="baseTex"/>
-        <texture file="skeletal/rome_tunic_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/tunic_servus_02_eastern.png" name="baseTex"/>
+        <texture file="skeletal/rome/tunic_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="3" name="rome-servus-cardiopylax-1-african">
@@ -175,8 +187,9 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_cardiopylax_servus_1_african.png" name="baseTex"/>
-        <texture file="skeletal/rome_cardiopylax_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/cardiopylax_servus_01_african.png" name="baseTex"/>
+        <texture file="skeletal/rome/cardiopylax_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="3" name="rome-servus-cardiopylax-1-caucasian">
@@ -184,8 +197,9 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_cardiopylax_servus_1_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/rome_cardiopylax_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/cardiopylax_servus_01_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/cardiopylax_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="3" name="rome-servus-cardiopylax-1-celtic">
@@ -194,8 +208,9 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_cardiopylax_servus_1_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/rome_cardiopylax_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/cardiopylax_servus_01_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/cardiopylax_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="3" name="rome-servus-cardiopylax-1-eastern">
@@ -204,8 +219,9 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_cardiopylax_servus_1_eastern.png" name="baseTex"/>
-        <texture file="skeletal/rome_cardiopylax_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/cardiopylax_servus_01_eastern.png" name="baseTex"/>
+        <texture file="skeletal/rome/cardiopylax_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-chainmail-1-african">
@@ -215,8 +231,9 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_chainmail_servus_1_african.png" name="baseTex"/>
-        <texture file="skeletal/rome_chainmail_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/chainmail_servus_01_african.png" name="baseTex"/>
+        <texture file="skeletal/rome/chainmail_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-chainmail-1-caucasian">
@@ -225,8 +242,9 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_chainmail_servus_1_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/rome_chainmail_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/chainmail_servus_01_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/chainmail_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-chainmail-1-celtic">
@@ -236,8 +254,9 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_chainmail_servus_1_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/rome_chainmail_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/chainmail_servus_01_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/rome/chainmail_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-chainmail-1-eastern">
@@ -247,8 +266,9 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_chainmail_servus_1_eastern.png" name="baseTex"/>
-        <texture file="skeletal/rome_chainmail_1_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/chainmail_servus_01_eastern.png" name="baseTex"/>
+        <texture file="skeletal/rome/chainmail_01_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-scale-1-african">
@@ -258,15 +278,17 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_scale_servus_1_african.png" name="baseTex"/>
-        <texture file="skeletal/hele_scale_5_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/scale_servus_01_african.png" name="baseTex"/>
+        <texture file="skeletal/hele/scale_05_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-scale-1-caucasian">
       <mesh>skeletal/new/m_armor_tunic_short.dae</mesh>
       <textures>
-        <texture file="skeletal/rome_scale_servus_1_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/hele_scale_5_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/scale_servus_01_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/hele/scale_05_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-scale-1-celtic">
@@ -276,8 +298,9 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_scale_servus_1_caucasian.png" name="baseTex"/>
-        <texture file="skeletal/hele_scale_5_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/scale_servus_01_caucasian.png" name="baseTex"/>
+        <texture file="skeletal/hele/scale_05_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="rome-servus-scale-1-eastern">
@@ -287,8 +310,9 @@
         <prop actor="props/units/armor/greave_06_bronze_l.xml" attachpoint="leg_L"/>
       </props>
       <textures>
-        <texture file="skeletal/rome_scale_servus_1_eastern.png" name="baseTex"/>
-        <texture file="skeletal/hele_scale_5_spec.png" name="specTex"/>
+        <texture file="skeletal/rome/scale_servus_01_eastern.png" name="baseTex"/>
+        <texture file="skeletal/hele/scale_05_spec.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
   </group>
@@ -300,6 +324,22 @@
     <variant file="biped/formations/testudo_front_right.xml"/>
     <variant file="biped/formations/testudo_left.xml"/>
     <variant file="biped/formations/testudo_right.xml"/>
+    <variant file="biped/carry_food.xml"/>
+    <variant file="biped/carry_meat.xml"/>
+    <variant file="biped/carry_wood.xml"/>
+    <variant file="biped/carry_stone.xml"/>
+    <variant file="biped/carry_metal.xml"/>
+    <variant file="biped/approach_tree.xml"/>
+    <variant file="biped/approach_grain.xml"/>
+    <variant file="biped/approach_fruit.xml"/>
+    <variant file="biped/approach_meat.xml"/>
+    <variant file="biped/approach_rock.xml"/>
+    <variant file="biped/approach_ore.xml"/>
+    <variant file="biped/approach_ruins.xml"/>
+    <variant file="biped/approach_praise.xml"/>
+  </group>
+  <group>
+    <variant frequency="1" name="Idle"/>
     <variant file="biped/attack_capture.xml"/>
     <variant file="biped/attack_slaughter.xml"/>
     <variant file="biped/death_infantry.xml"/>
@@ -313,14 +353,6 @@
     <variant file="biped/gather_praise.xml"/>
     <variant file="biped/build.xml"/>
     <variant file="biped/build_farm.xml"/>
-    <variant file="biped/carry_food.xml"/>
-    <variant file="biped/carry_meat.xml"/>
-    <variant file="biped/carry_wood.xml"/>
-    <variant file="biped/carry_stone.xml"/>
-    <variant file="biped/carry_metal.xml"/>
   </group>
-  <group>
-    <variant name="Idle"/>
-  </group>
-  <material>player_trans_spec.xml</material>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

@@ -20,8 +20,10 @@
     <GenericName>Gladiator Swordsman</GenericName>
     <SpecificName>Murmillo</SpecificName>
     <Rank>Elite</Rank>
-    <Icon>units/rome_champion_infantry_gladiator_sword.png</Icon>
-    <RequiredTechnology>phase_town</RequiredTechnology>
+    <Icon>units/rome/champion_infantry_gladiator_sword.png</Icon>
+    <Requirements>
+      <Techs datatype="tokens">phase_town</Techs>
+    </Requirements>
   </Identity>
   <Promotion disable=""/>
   <Resistance>
@@ -37,6 +39,7 @@
   </TrainingRestrictions>
   <UnitMotion>
     <WalkSpeed op="mul">1.4</WalkSpeed>
+    <Acceleration op="mul">1.4</Acceleration>
   </UnitMotion>
   <Vision>
     <Range op="mul">0.5</Range>

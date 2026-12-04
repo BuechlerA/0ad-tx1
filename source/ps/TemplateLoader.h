@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,10 +18,12 @@
 #ifndef INCLUDED_TEMPLATELOADER
 #define INCLUDED_TEMPLATELOADER
 
-#include "simulation2/system/ParamNode.h"
+#include "simulation2/system/Component.h"
 
+#include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 enum ETemplatesType
 {
@@ -66,6 +68,12 @@ public:
 	 * (This includes "actor|foo" etc names).
 	 */
 	std::vector<std::string> FindTemplates(const std::string& path, bool includeSubdirectories, ETemplatesType templatesType) const;
+
+	/**
+	 * Returns a list of strings that could validly be passed as @c templateName to LoadTemplateFile.
+	 * Not ignoring any special directories.
+	 */
+	std::vector<std::string> FindTemplatesUnrestricted(const std::string& path, bool includeSubdirectories) const;
 
 private:
 	/**

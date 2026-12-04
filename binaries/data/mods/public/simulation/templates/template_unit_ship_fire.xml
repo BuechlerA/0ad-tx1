@@ -2,53 +2,90 @@
 <Entity parent="template_unit_ship">
   <Attack>
     <Melee>
-      <AttackName>Fire</AttackName>
+      <ApplyStatus>
+        <Burning>
+          <Interval>2000</Interval>
+          <Damage>
+            <Fire>2</Fire>
+          </Damage>
+          <Stackability>Stack</Stackability>
+          <Duration>10000</Duration>
+        </Burning>
+      </ApplyStatus>
+      <AttackName>Flames</AttackName>
+      <Bonuses>
+        <BonusShip>
+          <Classes>Ship Building</Classes>
+          <Multiplier>3.0</Multiplier>
+        </BonusShip>
+      </Bonuses>
       <Damage>
-        <Fire>20</Fire>
+        <Fire>15</Fire>
       </Damage>
-      <MaxRange>12</MaxRange>
-      <PrepareTime>50</PrepareTime>
-      <RepeatTime>100</RepeatTime>
-      <RestrictedClasses datatype="tokens">!Ship</RestrictedClasses>
+      <MaxRange>15</MaxRange>
+      <PrepareTime>100</PrepareTime>
+      <RepeatTime>800</RepeatTime>
+      <PreferredClasses datatype="tokens">Ship</PreferredClasses>
     </Melee>
   </Attack>
   <Cost>
-    <BuildTime>30</BuildTime>
+    <BuildTime>18</BuildTime>
     <Resources>
-      <wood>300</wood>
+      <wood>100</wood>
+      <food>0</food>
+      <metal>50</metal>
     </Resources>
   </Cost>
-  <DeathDamage>
-    <Shape>Circular</Shape>
-    <Range>30</Range>
-    <FriendlyFire>true</FriendlyFire>
-    <Damage>
-      <Fire>600</Fire>
-    </Damage>
-  </DeathDamage>
+  <Footprint>
+    <Square width="8.0" depth="16.0"/>
+    <Height>8.0</Height>
+  </Footprint>
   <GarrisonHolder disable=""/>
   <Health>
-    <Max>500</Max>
-    <RegenRate>-6</RegenRate>
+    <Max>800</Max>
     <DamageVariants>
-      <lightdamage>0.85</lightdamage>
-      <mediumdamage>0.65</mediumdamage>
-      <heavydamage>0.35</heavydamage>
+      <lightdamage>1.0</lightdamage>
     </DamageVariants>
   </Health>
   <Identity>
     <GenericName>Fire Ship</GenericName>
-    <Tooltip>Unrepairable. Gradually loses health. Can only attack Ships.</Tooltip>
-    <VisibleClasses datatype="tokens">Melee Warship Fireship</VisibleClasses>
-    <RequiredTechnology>phase_town</RequiredTechnology>
+    <Tooltip>Counters: 3× vs Ships and Buildings. Cannot be garrisoned, and, after ignition, cannot be repaired. Strong against Ram Ships.</Tooltip>
+    <VisibleClasses datatype="tokens">Warship Fireship Melee</VisibleClasses>
+    <Requirements>
+      <Techs datatype="tokens">
+        phase_town
+      </Techs>
+    </Requirements>
   </Identity>
-  <Loot disable=""/>
-  <Repairable disable=""/>
+  <Resistance>
+    <Entity>
+      <Damage>
+        <Pierce>1</Pierce>
+      </Damage>
+    </Entity>
+  </Resistance>
+  <StatusBars>
+    <BarWidth>6.0</BarWidth>
+    <BarHeight>0.5</BarHeight>
+    <HeightOffset>6.0</HeightOffset>
+  </StatusBars>
+  <Loot>
+    <wood>17</wood>
+    <food>5</food>
+    <metal>5</metal>
+  </Loot>
   <UnitMotion>
     <PassabilityClass>ship-small</PassabilityClass>
-    <WalkSpeed op="mul">1.6</WalkSpeed>
+    <WalkSpeed>16</WalkSpeed>
   </UnitMotion>
+  <Upgrade>
+    <Ignition>
+      <Entity>units/{civ}/ship_fire_fire</Entity>
+      <Tooltip>Add fuel to send the Fire Ship into a massive blaze, causing area damage.</Tooltip>
+      <Time>0</Time>
+    </Ignition>
+  </Upgrade>
   <Vision>
-    <Range>60</Range>
+    <Range>80</Range>
   </Vision>
 </Entity>

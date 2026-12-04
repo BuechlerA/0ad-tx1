@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,14 +19,31 @@
 
 #include "ScriptContext.h"
 
+#include "js/Modules.h"
+#include "js/friend/PerformanceHint.h"
 #include "lib/alignment.h"
-#include "ps/GameSetup/Config.h"
+#include "lib/debug.h"
 #include "ps/Profile.h"
-#include "scriptinterface/ScriptExtraHeaders.h"
+#include "ps/Profiler2.h"
+#include "ps/ThreadUtil.h"
+#include "scriptinterface/ModuleLoader.h"
+#include "scriptinterface/Promises.h"
 #include "scriptinterface/ScriptEngine.h"
-#include "scriptinterface/ScriptInterface.h"
 
-void GCSliceCallbackHook(JSContext* UNUSED(cx), JS::GCProgress progress, const JS::GCDescription& UNUSED(desc))
+#include <js/Context.h>
+#include <js/GCAPI.h>
+#include <js/Initialization.h>
+#include <js/Promise.h>
+#include <js/SliceBudget.h>
+#include <js/Stack.h>
+#include <jsapi.h>
+#include <jsfriendapi.h>
+
+namespace JS { class Realm; }
+struct JSContext;
+struct JSRuntime;
+
+void GCSliceCallbackHook(JSContext*, JS::GCProgress progress, const JS::GCDescription&)
 {
 	/**
 	 * From the GCAPI.h file:
@@ -56,7 +73,8 @@ void GCSliceCallbackHook(JSContext* UNUSED(cx), JS::GCProgress progress, const J
 	if (progress == JS::GCProgress::GC_CYCLE_BEGIN)
 		printf("starting cycle ===========================================\n");
 
-	const char16_t* str = desc.formatMessage(cx);
+	//const char16_t* str = desc.formatMessage(cx);
+	const char16_t* str = desc.formatSliceMessage(cx);
 	int len = 0;
 
 	for(int i = 0; i < 10000; i++)
@@ -74,19 +92,25 @@ void GCSliceCallbackHook(JSContext* UNUSED(cx), JS::GCProgress progress, const J
 	}
 
 	printf("---------------------------------------\n: %ls \n---------------------------------------\n", outstring);
+
+	const uint32_t gcBytes = JS_GetGCParameter(cx, JSGC_BYTES);
+
+	printf("gcBytes: %i KB\n", gcBytes / 1024);
+
+	if (progress == JS::GCProgress::GC_SLICE_END)
+		printf("ending cycle ===========================================\n");
 	#endif
 }
 
-std::shared_ptr<ScriptContext> ScriptContext::CreateContext(int contextSize, int heapGrowthBytesGCTrigger)
+std::shared_ptr<ScriptContext> ScriptContext::CreateContext(int contextSize, uint32_t heapGrowthBytesGCTrigger)
 {
 	return std::make_shared<ScriptContext>(contextSize, heapGrowthBytesGCTrigger);
 }
 
-ScriptContext::ScriptContext(int contextSize, int heapGrowthBytesGCTrigger):
-	m_LastGCBytes(0),
-	m_LastGCCheck(0.0f),
-	m_HeapGrowthBytesGCTrigger(heapGrowthBytesGCTrigger),
-	m_ContextSize(contextSize)
+ScriptContext::ScriptContext(int contextSize, uint32_t heapGrowthBytesGCTrigger):
+	m_JobQueue{std::make_unique<Script::JobQueue>()},
+	m_ContextSize{contextSize},
+	m_HeapGrowthBytesGCTrigger{heapGrowthBytesGCTrigger}
 {
 	ENSURE(ScriptEngine::IsInitialised() && "The ScriptEngine must be initialized before constructing any ScriptContexts!");
 
@@ -107,7 +131,14 @@ ScriptContext::ScriptContext(int contextSize, int heapGrowthBytesGCTrigger):
 	JS::SetGCSliceCallback(m_cx, GCSliceCallbackHook);
 
 	JS_SetGCParameter(m_cx, JSGC_MAX_BYTES, m_ContextSize);
-	JS_SetGCParameter(m_cx, JSGC_MODE, JSGC_MODE_INCREMENTAL);
+	JS_SetGCParameter(m_cx, JSGC_INCREMENTAL_GC_ENABLED, true);
+	JS_SetGCParameter(m_cx, JSGC_PER_ZONE_GC_ENABLED, false);
+
+	// Set a low time budget to avoid lag spikes, but allow any number of last ditch GCs
+	// to avoid OOM errors.
+	JS_SetGCParameter(m_cx, JSGC_SLICE_TIME_BUDGET_MS, 6);
+	JS_SetGCParameter(m_cx, JSGC_MIN_LAST_DITCH_GC_PERIOD, 0);
+
 
 	JS_SetOffthreadIonCompilationEnabled(m_cx, true);
 
@@ -119,14 +150,39 @@ ScriptContext::ScriptContext(int contextSize, int heapGrowthBytesGCTrigger):
 	JS_SetGlobalJitCompilerOption(m_cx, JSJITCOMPILER_ION_ENABLE, 1);
 	JS_SetGlobalJitCompilerOption(m_cx, JSJITCOMPILER_BASELINE_ENABLE, 1);
 
-	JS::ContextOptionsRef(m_cx).setStrictMode(true);
+	// Turn off Spectre mitigations - this is a huge speedup on JS code, particularly JS -> C++ calls.
+	JS_SetGlobalJitCompilerOption(m_cx, JSJITCOMPILER_SPECTRE_JIT_TO_CXX_CALLS, 0);
+	JS_SetGlobalJitCompilerOption(m_cx, JSJITCOMPILER_SPECTRE_INDEX_MASKING, 0);
+	JS_SetGlobalJitCompilerOption(m_cx, JSJITCOMPILER_SPECTRE_VALUE_MASKING, 0);
+	JS_SetGlobalJitCompilerOption(m_cx, JSJITCOMPILER_SPECTRE_STRING_MITIGATIONS, 0);
+	JS_SetGlobalJitCompilerOption(m_cx, JSJITCOMPILER_SPECTRE_OBJECT_MITIGATIONS, 0);
+
+	// Workaround to turn off nursery size heuristic.
+	// See https://gitea.wildfiregames.com/0ad/0ad/issues/7714 for details.
+	js::gc::SetPerformanceHint(m_cx, js::gc::PerformanceHint::InPageLoad);
 
 	ScriptEngine::GetSingleton().RegisterContext(m_cx);
+
+	JS::SetJobQueue(m_cx, m_JobQueue.get());
+	JS::SetPromiseRejectionTrackerCallback(m_cx, &Script::UnhandledRejectedPromise);
+
+	JSRuntime* runtime{JS_GetRuntime(m_cx)};
+	JS::SetModuleMetadataHook(runtime, &Script::ModuleLoader::MetadataHook);
+	JS::SetModuleResolveHook(runtime, &Script::ModuleLoader::ResolveHook);
+	JS::SetModuleDynamicImportHook(runtime, &Script::ModuleLoader::DynamicImportHook);
 }
 
 ScriptContext::~ScriptContext()
 {
 	ENSURE(ScriptEngine::IsInitialised() && "The ScriptEngine must be active (initialized and not yet shut down) when destroying a ScriptContext!");
+
+	JSRuntime* runtime{JS_GetRuntime(m_cx)};
+	JS::SetModuleDynamicImportHook(runtime, nullptr);
+	JS::SetModuleResolveHook(runtime, nullptr);
+	JS::SetModuleMetadataHook(runtime, nullptr);
+
+	// Switch back to normal performance mode to avoid assertion in debug mode.
+	js::gc::SetPerformanceHint(m_cx, js::gc::PerformanceHint::Normal);
 
 	JS_DestroyContext(m_cx);
 	ScriptEngine::GetSingleton().UnRegisterContext(m_cx);
@@ -143,123 +199,96 @@ void ScriptContext::UnRegisterRealm(JS::Realm* realm)
 	// Schedule the zone for GC, which will destroy the realm.
 	if (JS::IsIncrementalGCInProgress(m_cx))
 		JS::FinishIncrementalGC(m_cx, JS::GCReason::API);
-	JS::PrepareZoneForGC(js::GetRealmZone(realm));
+	JS::PrepareZoneForGC(m_cx, js::GetRealmZone(realm));
 	m_Realms.remove(realm);
 }
 
 #define GC_DEBUG_PRINT 0
-void ScriptContext::MaybeIncrementalGC(double delay)
+void ScriptContext::MaybeIncrementalGC()
 {
 	PROFILE2("MaybeIncrementalGC");
 
-	if (JS::IsIncrementalGCEnabled(m_cx))
+	if (!JS::IsIncrementalGCEnabled(m_cx))
+		return;
+
+	// The idea is to get the heap size after a completed GC and trigger the next GC
+	// when the heap size has reached m_LastGCBytes + X.
+	// Spidermonkey allocates memory arenas of 4KB for JS heap data.
+	// At the end of a GC, any such arena that became empty is freed.
+	// On shrinking GCs, spidermonkey further defragments the arenas, which effectively frees more memory but costs time.
+	// In practice, shrinking GCs also dump JITted code and the defragmentation is not worth it for 0 A.D.
+	// The regular GCs also free quite a bit of memory anyways, and non-full arenas get used for new objects.
+
+	const uint32_t gcBytes = JS_GetGCParameter(m_cx, JSGC_BYTES);
+
+#if GC_DEBUG_PRINT
+	printf("gcBytes: %i KB, last of %i KB\n", gcBytes / 1024, m_LastGCBytes / 1024);
+#endif
+
+	// The memory freeing happens mostly in the background, so we can't rely on the value on the last incremental slice.
+	// To fix that, just remember a 'minimum' value.
+	if (m_LastGCBytes > gcBytes || m_LastGCBytes == 0)
 	{
-		// The idea is to get the heap size after a completed GC and trigger the next GC when the heap size has
-		// reached m_LastGCBytes + X.
-		// In practice it doesn't quite work like that. When the incremental marking is completed, the sweeping kicks in.
-		// The sweeping actually frees memory and it does this in a background thread (if JS_USE_HELPER_THREADS is set).
-		// While the sweeping is happening we already run scripts again and produce new garbage.
-
-		const int GCSliceTimeBudget = 30; // Milliseconds an incremental slice is allowed to run
-
-		// Have a minimum time in seconds to wait between GC slices and before starting a new GC to distribute the GC
-		// load and to hopefully make it unnoticeable for the player. This value should be high enough to distribute
-		// the load well enough and low enough to make sure we don't run out of memory before we can start with the
-		// sweeping.
-		if (timer_Time() - m_LastGCCheck < delay)
-			return;
-
-		m_LastGCCheck = timer_Time();
-
-		int gcBytes = JS_GetGCParameter(m_cx, JSGC_BYTES);
-
 #if GC_DEBUG_PRINT
-			std::cout << "gcBytes: " << gcBytes / 1024 << " KB" << std::endl;
+		printf("Setting m_LastGCBytes: %d KB \n", gcBytes / 1024);
+#endif
+		m_LastGCBytes = gcBytes;
+	}
+
+	// Run an additional incremental GC slice if the currently running incremental GC isn't over yet
+	// ... or
+	// start a new incremental GC if the JS heap size has grown enough for a GC to make sense
+	if (JS::IsIncrementalGCInProgress(m_cx) || (gcBytes - m_LastGCBytes > m_HeapGrowthBytesGCTrigger))
+	{
+#if GC_DEBUG_PRINT
+		if (JS::IsIncrementalGCInProgress(m_cx))
+			printf("An incremental GC cycle is in progress. \n");
+		else
+			printf("GC needed because JSGC_BYTES - m_LastGCBytes > m_HeapGrowthBytesGCTrigger \n"
+				"    JSGC_BYTES: %d KB \n    m_LastGCBytes: %d KB \n    m_HeapGrowthBytesGCTrigger: %d KB \n",
+				gcBytes / 1024,
+				m_LastGCBytes / 1024,
+				m_HeapGrowthBytesGCTrigger / 1024);
 #endif
 
-		if (m_LastGCBytes > gcBytes || m_LastGCBytes == 0)
-		{
 #if GC_DEBUG_PRINT
-			printf("Setting m_LastGCBytes: %d KB \n", gcBytes / 1024);
-#endif
-			m_LastGCBytes = gcBytes;
-		}
-
-		// Run an additional incremental GC slice if the currently running incremental GC isn't over yet
-		// ... or
-		// start a new incremental GC if the JS heap size has grown enough for a GC to make sense
-		if (JS::IsIncrementalGCInProgress(m_cx) || (gcBytes - m_LastGCBytes > m_HeapGrowthBytesGCTrigger))
-		{
-#if GC_DEBUG_PRINT
-			if (JS::IsIncrementalGCInProgress(m_cx))
-				printf("An incremental GC cycle is in progress. \n");
-			else
-				printf("GC needed because JSGC_BYTES - m_LastGCBytes > m_HeapGrowthBytesGCTrigger \n"
-					"    JSGC_BYTES: %d KB \n    m_LastGCBytes: %d KB \n    m_HeapGrowthBytesGCTrigger: %d KB \n",
-					gcBytes / 1024,
-					m_LastGCBytes / 1024,
-					m_HeapGrowthBytesGCTrigger / 1024);
+		if (!JS::IsIncrementalGCInProgress(m_cx))
+			printf("Starting incremental GC \n");
+		else
+			printf("Running incremental GC slice \n");
 #endif
 
-			// A hack to make sure we never exceed the context size because we can't collect the memory
-			// fast enough.
-			if (gcBytes > m_ContextSize / 2)
-			{
-				if (JS::IsIncrementalGCInProgress(m_cx))
-				{
-#if GC_DEBUG_PRINT
-					printf("Finishing incremental GC because gcBytes > m_ContextSize / 2. \n");
-#endif
-					PrepareZonesForIncrementalGC();
-					JS::FinishIncrementalGC(m_cx, JS::GCReason::API);
-				}
-				else
-				{
-					if (gcBytes > m_ContextSize * 0.75)
-					{
-						ShrinkingGC();
-#if GC_DEBUG_PRINT
-						printf("Running shrinking GC because gcBytes > m_ContextSize * 0.75. \n");
-#endif
-					}
-					else
-					{
-#if GC_DEBUG_PRINT
-						printf("Running full GC because gcBytes > m_ContextSize / 2. \n");
-#endif
-						JS_GC(m_cx);
-					}
-				}
-			}
-			else
-			{
-#if GC_DEBUG_PRINT
-				if (!JS::IsIncrementalGCInProgress(m_cx))
-					printf("Starting incremental GC \n");
-				else
-					printf("Running incremental GC slice \n");
-#endif
-				PrepareZonesForIncrementalGC();
-				if (!JS::IsIncrementalGCInProgress(m_cx))
-					JS::StartIncrementalGC(m_cx, GC_NORMAL, JS::GCReason::API, GCSliceTimeBudget);
-				else
-					JS::IncrementalGCSlice(m_cx, JS::GCReason::API, GCSliceTimeBudget);
-			}
-			m_LastGCBytes = gcBytes;
-		}
+		// There is a tradeoff between this time and the number of frames we must run GCs on, but overall we should prioritize smooth framerates.
+		const js::SliceBudget GCSliceTimeBudget = js::SliceBudget(js::TimeBudget(6)); // Milliseconds an incremental slice is allowed to run. SM respects this fairly well.
+
+		PrepareZonesForIncrementalGC();
+		if (!JS::IsIncrementalGCInProgress(m_cx))
+			JS::StartIncrementalGC(m_cx, JS::GCOptions::Normal, JS::GCReason::API, GCSliceTimeBudget);
+		else
+			JS::IncrementalGCSlice(m_cx, JS::GCReason::API, GCSliceTimeBudget);
+
+		// Reset this here so that the minimum gets cleared.
+		m_LastGCBytes = gcBytes;
 	}
 }
 
 void ScriptContext::ShrinkingGC()
 {
-	JS_SetGCParameter(m_cx, JSGC_MODE, JSGC_MODE_ZONE);
+	JS_SetGCParameter(m_cx, JSGC_INCREMENTAL_GC_ENABLED, false);
+	JS_SetGCParameter(m_cx, JSGC_PER_ZONE_GC_ENABLED, true);
 	JS::PrepareForFullGC(m_cx);
-	JS::NonIncrementalGC(m_cx, GC_SHRINK, JS::GCReason::API);
-	JS_SetGCParameter(m_cx, JSGC_MODE, JSGC_MODE_INCREMENTAL);
+	JS::NonIncrementalGC(m_cx, JS::GCOptions::Shrink, JS::GCReason::API);
+	JS_SetGCParameter(m_cx, JSGC_INCREMENTAL_GC_ENABLED, true);
+	JS_SetGCParameter(m_cx, JSGC_PER_ZONE_GC_ENABLED, false);
+}
+
+void ScriptContext::RunJobs()
+{
+	m_JobQueue->runJobs(m_cx);
 }
 
 void ScriptContext::PrepareZonesForIncrementalGC() const
 {
 	for (JS::Realm* const& realm : m_Realms)
-		JS::PrepareZoneForGC(js::GetRealmZone(realm));
+		JS::PrepareZoneForGC(m_cx, js::GetRealmZone(realm));
 }

@@ -3,7 +3,7 @@
   <castshadow/>
   <group>
     <variant frequency="1" name="Base">
-      <mesh>skeletal/new/m_armor_tunic_short.dae</mesh>
+      <mesh>skeletal/new/m_armor_tunic_long.dae</mesh>
       <props>
         <prop actor="props/units/helmets/hele_thracian_cap_leather.xml" attachpoint="helmet"/>
         <prop actor="props/units/heads/new/head_thrace.xml" attachpoint="head"/>
@@ -15,69 +15,19 @@
     </variant>
   </group>
   <group>
-    <variant frequency="1" name="tunic-thracian-1d">
+    <variant frequency="1" name="tunic_elite_01_01">
       <textures>
-        <texture file="skeletal/thrac_tunic_advanced_1_d.png" name="baseTex"/>
+        <texture file="skeletal/thrac/tunic_elite_01_01.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="tunic-thracian-1e">
+    <variant frequency="1" name="tunic_elite_01_02">
       <textures>
-        <texture file="skeletal/thrac_tunic_advanced_1_e.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="tunic-thracian-1f">
-      <textures>
-        <texture file="skeletal/thrac_tunic_advanced_1_f.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="tunic-thracian-2d">
-      <textures>
-        <texture file="skeletal/thrac_tunic_advanced_2_d.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="tunic-thracian-2e">
-      <textures>
-        <texture file="skeletal/thrac_tunic_advanced_2_e.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="tunic-thracian-2f">
-      <textures>
-        <texture file="skeletal/thrac_tunic_advanced_2_f.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="tunic-thracian-3d">
-      <textures>
-        <texture file="skeletal/thrac_tunic_advanced_3_d.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="tunic-thracian-3e">
-      <textures>
-        <texture file="skeletal/thrac_tunic_advanced_3_e.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="tunic-thracian-3f">
-      <textures>
-        <texture file="skeletal/thrac_tunic_advanced_3_f.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="tunic-thracian-4d">
-      <textures>
-        <texture file="skeletal/thrac_tunic_advanced_4_d.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="tunic-thracian-4e">
-      <textures>
-        <texture file="skeletal/thrac_tunic_advanced_4_e.png" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="tunic-thracian-4f">
-      <textures>
-        <texture file="skeletal/thrac_tunic_advanced_4_f.png" name="baseTex"/>
+        <texture file="skeletal/thrac/tunic_elite_01_02.png" name="baseTex"/>
       </textures>
     </variant>
   </group>
   <group>
-   <variant file="biped/base_skirmisher_fast.xml" name="Skirmisher-Shield-Fast" frequency="1"/>
+    <variant file="biped/base_skirmisher_fast.xml" name="Skirmisher-Shield-Fast" frequency="1"/>
     <variant file="biped/carry_food.xml"/>
     <variant file="biped/carry_meat.xml"/>
     <variant file="biped/carry_wood.xml"/>
@@ -109,5 +59,13 @@
     <variant file="biped/build_farm.xml"/>
     <variant file="biped/death_cape_thracian.xml"/>
   </group>
-  <material>player_trans.xml</material>
+  <group>
+    <variant>
+      <textures>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
+    </variant>
+  </group>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

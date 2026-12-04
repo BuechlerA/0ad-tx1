@@ -2,6 +2,7 @@
 	"genericName": "Sentries",
 	"specificName": {
 		"athen": "Nyktophylakes",
+		"han": "Shàobīng",
 		"mace": "Nyktophylakes",
 		"ptol": "Nyktophylakes",
 		"rome": "Vigiles",
@@ -16,10 +17,10 @@
 	"requirementsTooltip": "Unlocked in Village Phase.",
 	"icon": "helmet_corinthian_bronze.png",
 	"researchTime": 40,
-	"tooltip": "Sentry and Stone Towers +1 default arrow count.",
+	"tooltip": "Sentry and Stone Towers +50% default arrow count.",
 	"modifications": [
-		{ "value": "BuildingAI/DefaultArrowCount", "add": 1 }
+		{ "value": "BuildingAI/DefaultArrowCount", "multiply": 1.5 }
 	],
-	"affects": ["SentryTower", "StoneTower"],
+	"affects": ["SentryTower", "StoneTower", "GreatTower"],
 	"soundComplete": "interface/alarm/alarm_upgradearmory.xml"
 }

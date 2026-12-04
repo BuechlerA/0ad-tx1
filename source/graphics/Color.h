@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,8 +19,14 @@
 #define INCLUDED_COLOR
 
 #include "graphics/SColor.h"
+#include "lib/types.h"
 #include "maths/Vector3D.h"
 #include "maths/Vector4D.h"
+
+#include <span>
+#include <cstddef>
+
+class CStr8;
 
 // Simple defines for 3 and 4 component floating point colors - just map to
 // corresponding vector types.
@@ -36,8 +42,6 @@ extern SColor4ub (*ConvertRGBColorTo4ub)(const RGBColor& src);
  * Detects CPU caps and activates the best possible codepath.
  */
 extern void ColorActivateFastImpl();
-
-class CStr8;
 
 struct CColor
 {
@@ -66,8 +70,20 @@ struct CColor
 		return !(*this == color);
 	}
 
-	// For passing to glColor[34]fv:
-	const float* FloatArray() const { return &r; }
+	// For passing to uniform as vec3/vec4.
+	std::span<const float, 4> AsFloatArray() const
+	{
+		// Additional check to prevent a weird compiler has a different
+		// alignement for an array and a class members.
+		static_assert(
+			sizeof(CColor) == sizeof(float) * 4u &&
+			offsetof(CColor, r) == 0 &&
+			offsetof(CColor, g) == sizeof(float) &&
+			offsetof(CColor, b) == sizeof(float) * 2u &&
+			offsetof(CColor, a) == sizeof(float) * 3u,
+			"CColor should be properly layouted to use AsFloatArray");
+		return std::span<const float, 4>(&r, 4);
+	}
 
 	// For passing to CRenderer:
 	SColor4ub AsSColor4ub() const

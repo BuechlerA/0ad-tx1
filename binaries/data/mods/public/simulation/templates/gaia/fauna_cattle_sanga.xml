@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Entity parent="template_unit_fauna_herd_domestic_cattle">
+  <Auras datatype="tokens">
+    structures/corral_garrison_large
+  </Auras>
   <Cost>
     <BuildTime>60</BuildTime>
     <Resources>
@@ -18,6 +21,9 @@
     <SpecificName>Bos taurus africanus</SpecificName>
     <Icon>gaia/fauna_sanga.png</Icon>
   </Identity>
+  <Loot>
+    <xp>30</xp>
+  </Loot>
   <ResourceSupply>
     <Max>300</Max>
     <MaxGatherers>5</MaxGatherers>

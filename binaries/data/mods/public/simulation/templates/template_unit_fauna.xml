@@ -11,7 +11,6 @@
   <Identity>
     <Classes datatype="tokens">-ConquestCritical Animal</Classes>
     <Icon>gaia/fauna_generic.png</Icon>
-    <Formations disable=""/>
   </Identity>
   <Loot disable=""/>
   <Minimap>
@@ -43,14 +42,16 @@
     <RoamTimeMax>8000</RoamTimeMax>
     <FeedTimeMin>15000</FeedTimeMin>
     <FeedTimeMax>60000</FeedTimeMax>
+    <Formations disable=""/>
   </UnitAI>
   <UnitMotion>
     <WalkSpeed op="mul">0.7</WalkSpeed>
+    <Acceleration op="mul">0.7</Acceleration>
   </UnitMotion>
   <Visibility>
     <RetainInFog>true</RetainInFog>
   </Visibility>
   <Vision>
-    <Range>60</Range>
+    <Range>90</Range>
   </Vision>
 </Entity>

@@ -27,7 +27,9 @@
     <SelectionGroupName>template_structure_civic_house</SelectionGroupName>
     <VisibleClasses datatype="tokens">Village House</VisibleClasses>
     <Icon>structures/house.png</Icon>
-    <RequiredTechnology>phase_village</RequiredTechnology>
+    <Requirements>
+      <Techs datatype="tokens">phase_village</Techs>
+    </Requirements>
   </Identity>
   <Loot>
     <wood>15</wood>
@@ -38,17 +40,16 @@
   <Population>
     <Bonus>5</Bonus>
   </Population>
-  <ProductionQueue>
-    <Entities datatype="tokens">
-      units/{civ}/support_female_citizen_house
-    </Entities>
+  <ProductionQueue/>
+  <Researcher>
     <Technologies datatype="tokens">
-      health_females_01
+      health_civilians_01
       pop_house_01
       pop_house_02
-      unlock_females_house
+      unlock_civilians_house_generic
+      unlock_civilians_house_kush
     </Technologies>
-  </ProductionQueue>
+  </Researcher>
   <Sound>
     <SoundGroups>
       <select>interface/select/building/sel_house.xml</select>
@@ -63,6 +64,11 @@
     <Radius>16</Radius>
     <Weight>65535</Weight>
   </TerritoryInfluence>
+  <Trainer>
+    <Entities datatype="tokens">
+      units/{civ}/support_civilian_house
+    </Entities>
+  </Trainer>
   <Vision>
     <Range>20</Range>
   </Vision>

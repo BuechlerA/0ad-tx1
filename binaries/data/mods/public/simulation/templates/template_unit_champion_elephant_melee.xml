@@ -6,12 +6,20 @@
       <AttackName>Trunk</AttackName>
       <Damage>
         <Hack>30</Hack>
-        <Crush>120</Crush>
+        <Crush>45</Crush>
       </Damage>
+      <Splash>
+        <Shape>Circular</Shape>
+        <Range>2.5</Range>
+        <FriendlyFire>false</FriendlyFire>
+        <Damage>
+          <Hack>30</Hack>
+        </Damage>
+      </Splash>
       <MaxRange>5</MaxRange>
       <PrepareTime>750</PrepareTime>
       <RepeatTime>1500</RepeatTime>
-      <PreferredClasses datatype="tokens">!Ship</PreferredClasses>
+      <PreferredClasses datatype="tokens">Unit+!Ship</PreferredClasses>
     </Melee>
   </Attack>
   <Identity>

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,43 +19,52 @@
 
 #include "Game.h"
 
+#include "graphics/Color.h"
 #include "graphics/GameView.h"
 #include "graphics/LOSTexture.h"
-#include "graphics/ParticleManager.h"
 #include "graphics/UnitManager.h"
-#include "gui/GUIManager.h"
 #include "gui/CGUI.h"
-#include "lib/config2.h"
-#include "lib/timer.h"
+#include "gui/GUIManager.h"
+#include "lib/code_generation.h"
+#include "lib/debug.h"
 #include "network/NetClient.h"
-#include "network/NetServer.h"
-#include "ps/CConsole.h"
 #include "ps/CLogger.h"
 #include "ps/CStr.h"
+#include "ps/GameSetup/GameSetup.h"
 #include "ps/Loader.h"
-#include "ps/LoaderThunks.h"
 #include "ps/Profile.h"
 #include "ps/Replay.h"
+#include "ps/VideoMode.h"
 #include "ps/World.h"
-#include "ps/GameSetup/GameSetup.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/TimeManager.h"
 #include "renderer/WaterManager.h"
 #include "scriptinterface/FunctionWrapper.h"
-#include "scriptinterface/ScriptInterface.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptContext.h"
+#include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "simulation2/Simulation2.h"
 #include "simulation2/components/ICmpAIManager.h"
 #include "simulation2/components/ICmpPlayer.h"
 #include "simulation2/components/ICmpPlayerManager.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
+#include "simulation2/system/LocalTurnManager.h"
 #include "simulation2/system/ReplayTurnManager.h"
-#include "soundmanager/ISoundManager.h"
-
+#include "simulation2/system/TurnManager.h"
 #include "tools/atlas/GameInterface/GameLoop.h"
 
+#include <cstddef>
 #include <fstream>
+#include <js/RootingAPI.h>
+#include <js/Value.h>
+#include <memory>
+#include <sstream>
+#include <utility>
 
-extern bool g_GameRestarted;
 extern GameLoopState* g_AtlasGameLoop;
 
 /**
@@ -70,10 +79,13 @@ const CStr CGame::EventNameSimulationUpdate = "SimulationUpdate";
  *
  **/
 CGame::CGame(bool replayLog):
-	m_World(new CWorld(this)),
-	m_Simulation2(new CSimulation2(&m_World->GetUnitManager(), g_ScriptContext, m_World->GetTerrain())),
-	m_GameView(CRenderer::IsInitialised() ? new CGameView(this) : nullptr),
+	m_World(new CWorld(*this)),
+	m_Simulation2{new CSimulation2{&m_World->GetUnitManager(), *g_ScriptContext, &m_World->GetTerrain()}},
+	// TODO: we need to remove that global dependency. Maybe the game view
+	// should be created outside only if needed.
+	m_GameView(CRenderer::IsInitialised() ? new CGameView(g_VideoMode.GetBackendDevice(), this) : nullptr),
 	m_GameStarted(false),
+	m_CheatsEnabled(false),
 	m_Paused(false),
 	m_SimRate(1.0f),
 	m_PlayerID(-1),
@@ -190,7 +202,7 @@ bool CGame::StartVisualReplay(const OsPath& replayPath)
 	SetTurnManager(new CReplayTurnManager(*m_Simulation2, GetReplayLogger()));
 
 	m_ReplayPath = replayPath;
-	m_ReplayStream = new std::ifstream(OsString(replayPath).c_str());
+	m_ReplayStream = new std::ifstream(OsString(replayPath));
 
 	std::string type;
 	ENSURE((*m_ReplayStream >> type).good() && type == "start");
@@ -218,13 +230,21 @@ void CGame::RegisterInit(const JS::HandleValue attribs, const std::string& saved
 	const ScriptInterface& scriptInterface = m_Simulation2->GetScriptInterface();
 	ScriptRequest rq(scriptInterface);
 
-	m_InitialSavedState = savedState;
 	m_IsSavedGame = !savedState.empty();
 
 	m_Simulation2->SetInitAttributes(attribs);
 
 	std::string mapType;
 	Script::GetProperty(rq, attribs, "mapType", mapType);
+
+	JS::RootedValue settings(rq.cx);
+	Script::GetProperty(rq, attribs, "settings", &settings);
+
+	if (Script::HasProperty(rq, attribs, "settings") &&
+	    Script::HasProperty(rq, settings, "CheatsEnabled"))
+	{
+		Script::GetProperty(rq, settings, "CheatsEnabled", m_CheatsEnabled);
+	}
 
 	float speed;
 	if (Script::HasProperty(rq, attribs, "gameSpeed"))
@@ -237,7 +257,10 @@ void CGame::RegisterInit(const JS::HandleValue attribs, const std::string& saved
 
 	LDR_BeginRegistering();
 
-	RegMemFun(m_Simulation2, &CSimulation2::ProgressiveLoad, L"Simulation init", 1000);
+	LDR_Register([this](const double)
+	{
+		return m_Simulation2->ProgressiveLoad();
+	}, L"Simulation init", 1000);
 
 	// RC, 040804 - GameView needs to be initialized before World, otherwise GameView initialization
 	// overwrites anything stored in the map file that gets loaded by CWorld::Initialize with default
@@ -251,43 +274,43 @@ void CGame::RegisterInit(const JS::HandleValue attribs, const std::string& saved
 	{
 		// Load random map attributes
 		std::wstring scriptFile;
-		JS::RootedValue settings(rq.cx);
-
 		Script::GetProperty(rq, attribs, "script", scriptFile);
-		Script::GetProperty(rq, attribs, "settings", &settings);
 
-		m_World->RegisterInitRMS(scriptFile, *scriptInterface.GetContext(), settings, m_PlayerID);
+		m_World->RegisterInitRMS(scriptFile, scriptInterface.GetContext(), settings, m_PlayerID);
 	}
 	else
 	{
 		std::wstring mapFile;
-		JS::RootedValue settings(rq.cx);
 		Script::GetProperty(rq, attribs, "map", mapFile);
-		Script::GetProperty(rq, attribs, "settings", &settings);
 
-		m_World->RegisterInit(mapFile, *scriptInterface.GetContext(), settings, m_PlayerID);
+		m_World->RegisterInit(mapFile, scriptInterface.GetContext(), settings, m_PlayerID);
 	}
 	if (m_GameView)
-		RegMemFun(g_Renderer.GetSingletonPtr()->GetWaterManager(), &WaterManager::LoadWaterTextures, L"LoadWaterTextures", 80);
+		LDR_Register([&waterManager = g_Renderer.GetSceneRenderer().GetWaterManager()](const double)
+		{
+			return waterManager.LoadWaterTextures();
+		}, L"LoadWaterTextures", 80);
 
 	if (m_IsSavedGame)
-		RegMemFun(this, &CGame::LoadInitialState, L"Loading game", 1000);
+		LDR_Register([this, savedState](const double)
+		{
+			return LoadInitialState(savedState);
+		}, L"Loading game", 1000);
 
 	if (m_IsVisualReplay)
-		RegMemFun(this, &CGame::LoadVisualReplayData, L"Loading visual replay data", 1000);
+		LDR_Register([this](const double)
+		{
+			return LoadVisualReplayData();
+		}, L"Loading visual replay data", 1000);
 
 	LDR_EndRegistering();
 }
 
-int CGame::LoadInitialState()
+int CGame::LoadInitialState(const std::string& savedState)
 {
 	ENSURE(m_IsSavedGame);
-	ENSURE(!m_InitialSavedState.empty());
 
-	std::string state;
-	m_InitialSavedState.swap(state); // deletes the original to save a bit of memory
-
-	std::stringstream stream(state);
+	std::stringstream stream(savedState);
 
 	bool ok = m_Simulation2->DeserializeState(stream);
 	if (!ok)
@@ -323,11 +346,16 @@ PSRETURN CGame::ReallyStartGame()
 	// all be invisible)
 	Interpolate(0, 0);
 
-	m_GameStarted=true;
+	// Run a shrinking GC to reset the memory before starting the game proper.
+	// This also clears JIT code, which seems like a good idea as the game init
+	// might have different patterns to the game itself.
+	m_Simulation2->GetScriptInterface().GetContext().ShrinkingGC();
 
-	// Render a frame to begin loading assets
+	m_GameStarted = true;
+
+	// Preload resources to avoid blinking on a first game frame.
 	if (CRenderer::IsInitialised())
-		Render();
+		g_Renderer.PreloadResourcesBeforeNextFrame();
 
 	if (g_NetClient)
 		g_NetClient->LoadFinished();
@@ -348,8 +376,6 @@ PSRETURN CGame::ReallyStartGame()
 	// The call tree we've built for pregame probably isn't useful in-game.
 	if (CProfileManager::IsInitialised())
 		g_Profiler.StructuralReset();
-
-	g_GameRestarted = true;
 
 	return 0;
 }
@@ -378,6 +404,11 @@ void CGame::SetViewedPlayerID(player_id_t playerID)
 	m_ViewedPlayerID = playerID;
 }
 
+bool CGame::CheatsEnabled() const
+{
+	return m_CheatsEnabled;
+}
+
 void CGame::StartGame(JS::MutableHandleValue attribs, const std::string& savedState)
 {
 	if (m_ReplayLogger)
@@ -403,8 +434,17 @@ void CGame::Update(const double deltaRealTime, bool doInterpolate)
 		m_DeferredTurnWork = 2;
 		m_FrameWork |= 16;
 	}
-	// The GUI hears about it in the frame after that, then the script engine's garbage collection runs.
+	// Then its tail: the AI reads the state the turn left (as upstream does at the turn's end), the pathfinder
+	// updates its grid.
 	else if (m_DeferredTurnWork == 2)
+	{
+		PROFILE3("sim turn tail");
+		m_Simulation2->FinishDeferredTurnTail();
+		m_DeferredTurnWork = 3;
+		m_FrameWork |= 32;
+	}
+	// The GUI hears about it in the frame after that, then the script engine's garbage collection runs.
+	else if (m_DeferredTurnWork == 3)
 	{
 		{
 			PROFILE3("gui sim update");
@@ -412,19 +452,20 @@ void CGame::Update(const double deltaRealTime, bool doInterpolate)
 		}
 		PROFILE3("deferred GC");
 		m_Simulation2->RunDeferredGC();
-		m_DeferredTurnWork = 3;
+		m_DeferredTurnWork = 4;
 		m_FrameWork |= 2 | 8;
 	}
-	else if (m_DeferredTurnWork == 3 && !m_Paused && m_TurnManager)
+	else if (m_DeferredTurnWork == 4 && !m_Paused && m_TurnManager)
 	{
-		// tx1-mainline: and the AI reads the state the turn left and computes its commands for the next turn
-		// one frame after that: the same state, so the same commands as when the next turn asks for them.
-		// One AI player per frame.
+		// Then the AI computes its commands for the next turn from the state it read, one AI player per frame,
+		// and queues them: the same commands as upstream's, queued before the next turn reads the queue.
 		PROFILE3("AI compute ahead");
-		m_Simulation2->StartDeferredAI();
 		CmpPtr<ICmpAIManager> cmpAIManager(*m_Simulation2, SYSTEM_ENTITY);
-		if (!cmpAIManager || cmpAIManager->ComputeAhead())
+		if (!m_Simulation2->HasDeferredAICommands() || !cmpAIManager || cmpAIManager->ComputeAhead())
+		{
+			m_Simulation2->PushDeferredAICommands();
 			m_DeferredTurnWork = 0;
+		}
 		m_FrameWork |= 4;
 	}
 
@@ -491,8 +532,7 @@ void CGame::CachePlayerColors()
 	}
 }
 
-
-CColor CGame::GetPlayerColor(player_id_t player) const
+const CColor& CGame::GetPlayerColor(player_id_t player) const
 {
 	if (player < 0 || player >= (int)m_PlayerColors.size())
 		return BrokenColor;
@@ -510,4 +550,15 @@ bool CGame::IsGameFinished() const
 	}
 
 	return false;
+}
+
+// This function is implemented so that mods can't change it's result. See ICmpPlayer.cpp
+bool CGame::PlayerFinished(player_id_t playerID) const
+{
+	CmpPtr<ICmpPlayerManager> cmpPlayerManager(*m_Simulation2, SYSTEM_ENTITY);
+	if (!cmpPlayerManager)
+		return false;
+
+	CmpPtr<ICmpPlayer> cmpPlayer(*m_Simulation2, cmpPlayerManager->GetPlayerByID(playerID));
+	return cmpPlayer && !cmpPlayer->IsActive();
 }

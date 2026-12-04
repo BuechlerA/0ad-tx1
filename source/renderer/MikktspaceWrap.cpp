@@ -1,4 +1,4 @@
-/* Copyright (C) 2019 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,7 +17,14 @@
 
 #include "precompiled.h"
 
-#include "renderer/MikktspaceWrap.h"
+#include "MikktspaceWrap.h"
+
+#include "graphics/ModelDef.h"
+#include "lib/types.h"
+#include "maths/Vector2D.h"
+#include "maths/Vector3D.h"
+
+#include <cstddef>
 
 MikkTSpace::MikkTSpace(const CModelDefPtr& m, std::vector<float>& v, bool gpuSkinning) : m_Model(m),
 			m_NewVertices(v), m_GpuSkinning(gpuSkinning)
@@ -49,7 +56,7 @@ int MikkTSpace::GetNumFaces(const SMikkTSpaceContext* pContext)
 	return GetUserDataFromContext(pContext)->m_Model->GetNumFaces();
 }
 
-int MikkTSpace::GetNumVerticesOfFace(const SMikkTSpaceContext* UNUSED(pContext), const int UNUSED(iFace))
+int MikkTSpace::GetNumVerticesOfFace(const SMikkTSpaceContext*, const int /*iFace*/)
 {
 	return 3;
 }
@@ -81,16 +88,17 @@ void MikkTSpace::GetTexCoord(const SMikkTSpaceContext* pContext,
 {
 	const MikkTSpace* userData = GetUserDataFromContext(pContext);
 	const SModelFace& face = userData->m_Model->GetFaces()[iFace];
-	const SModelVertex& v = userData->m_Model->GetVertices()[face.m_Verts[iVert]];
+	const size_t numberOfUVPerVertex = userData->m_Model->GetNumUVsPerVertex();
 
 	// The tangents are calculated according to the 'default' UV set
-	fvTexcOut[0] = v.m_UVs[0];
-	fvTexcOut[1] = 1.0 - v.m_UVs[1];
+	const CVector2D& uv = userData->m_Model->GetUVCoordinates()[face.m_Verts[iVert] * numberOfUVPerVertex];
+	fvTexcOut[0] = uv.X;
+	fvTexcOut[1] = 1.0 - uv.Y;
 }
 
 
 void MikkTSpace::SetTSpace(const SMikkTSpaceContext* pContext, const float* fvTangent,
-	const float* UNUSED(fvBiTangent), const float UNUSED(fMagS), const float UNUSED(fMagT),
+	const float* /*fvBiTangent*/, const float /*fMagS*/, const float /*fMagT*/,
 	const tbool bIsOrientationPreserving, const int iFace, const int iVert)
 {
 	const MikkTSpace* userData = GetUserDataFromContext(pContext);
@@ -121,11 +129,12 @@ void MikkTSpace::SetTSpace(const SMikkTSpaceContext* pContext, const float* fvTa
 		}
 	}
 
-	size_t numUVsPerVertex = userData->m_Model->GetNumUVsPerVertex();
-	for (size_t UVset = 0; UVset < numUVsPerVertex; ++UVset)
+	const size_t numberOfUVPerVertex = userData->m_Model->GetNumUVsPerVertex();
+	for (size_t UVset = 0; UVset < numberOfUVPerVertex; ++UVset)
 	{
-		userData->m_NewVertices.push_back(vertex.m_UVs[UVset * 2]);
-		userData->m_NewVertices.push_back(1.f - vertex.m_UVs[UVset * 2 + 1]);
+		const CVector2D& uv = userData->m_Model->GetUVCoordinates()[face.m_Verts[iVert] * numberOfUVPerVertex + UVset];
+		userData->m_NewVertices.push_back(uv.X);
+		userData->m_NewVertices.push_back(1.f - uv.Y);
 	}
 }
 

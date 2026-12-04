@@ -502,307 +502,307 @@
 		</Entity>
 		<Entity uid="3012">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="465.08616" z="607.16633"/>
 			<Orientation y="-3.06835"/>
 		</Entity>
 		<Entity uid="3013">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="463.94266" z="594.67444"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3014">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="462.76407" z="587.85328"/>
 			<Orientation y="-2.7725"/>
 		</Entity>
 		<Entity uid="3015">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="458.66636" z="575.21406"/>
 			<Orientation y="-2.61023"/>
 		</Entity>
 		<Entity uid="3016">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="452.71863" z="567.54126"/>
 			<Orientation y="-2.26322"/>
 		</Entity>
 		<Entity uid="3017">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="450.69861" z="566.14771"/>
 			<Orientation y="-1.53521"/>
 		</Entity>
 		<Entity uid="3018">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="444.6695" z="567.59681"/>
 			<Orientation y="0.18866"/>
 		</Entity>
 		<Entity uid="3019">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="450.60221" z="583.15174"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3020">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="453.57035" z="585.95716"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3021">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="453.56272" z="591.71808"/>
 			<Orientation y="0.40676"/>
 		</Entity>
 		<Entity uid="3022">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="457.72065" z="605.27747"/>
 			<Orientation y="0.05967"/>
 		</Entity>
 		<Entity uid="3023">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="458.11408" z="613.14441"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3024">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="460.35532" z="597.84662"/>
 			<Orientation y="-2.72785"/>
 		</Entity>
 		<Entity uid="3025">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="457.39435" z="589.15918"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3026">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="446.21952" z="605.31891"/>
 			<Orientation y="-3.09318"/>
 		</Entity>
 		<Entity uid="3027">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="445.974" z="583.50965"/>
 			<Orientation y="-2.91065"/>
 		</Entity>
 		<Entity uid="3028">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="444.5347" z="578.14234"/>
 			<Orientation y="-2.48438"/>
 		</Entity>
 		<Entity uid="3029">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="439.2522" z="573.18934"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3030">
 			<Template>gaia/tree/cretan_date_palm_tall</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="437.7327" z="569.13202"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3031">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="436.30961" z="604.21833"/>
 			<Orientation y="-3.04949"/>
 		</Entity>
 		<Entity uid="3032">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="434.6703" z="586.28125"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3033">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="434.2161" z="585.08228"/>
 			<Orientation y="-2.9136"/>
 		</Entity>
 		<Entity uid="3034">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="432.52912" z="578.8824"/>
 			<Orientation y="-2.83123"/>
 		</Entity>
 		<Entity uid="3035">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="431.12888" z="574.27076"/>
 			<Orientation y="2.87809"/>
 		</Entity>
 		<Entity uid="3036">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="427.28522" z="551.7027"/>
 			<Orientation y="2.37058"/>
 		</Entity>
 		<Entity uid="3037">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="443.48981" z="560.10474"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3038">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="446.10904" z="560.24378"/>
 			<Orientation y="1.63814"/>
 		</Entity>
 		<Entity uid="3039">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="452.62989" z="560.74305"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3040">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="456.08106" z="563.73798"/>
 			<Orientation y="0.64849"/>
 		</Entity>
 		<Entity uid="3041">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="458.6572" z="568.57825"/>
 			<Orientation y="0.14492"/>
 		</Entity>
 		<Entity uid="3042">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="459.9108" z="574.73469"/>
 			<Orientation y="0.4207"/>
 		</Entity>
 		<Entity uid="3043">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="461.53763" z="577.81623"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3044">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="462.84037" z="581.1709"/>
 			<Orientation y="0.48694"/>
 		</Entity>
 		<Entity uid="3045">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="465.27396" z="587.4828"/>
 			<Orientation y="0.63523"/>
 		</Entity>
 		<Entity uid="3046">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="469.41306" z="595.58582"/>
 			<Orientation y="0.08928"/>
 		</Entity>
 		<Entity uid="3047">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="470.0522" z="606.09461"/>
 			<Orientation y="-0.57094"/>
 		</Entity>
 		<Entity uid="3048">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="464.14731" z="612.84766"/>
 			<Orientation y="-0.80404"/>
 		</Entity>
 		<Entity uid="3049">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="456.91648" z="618.77918"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3050">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="454.17347" z="619.10102"/>
 			<Orientation y="-1.73295"/>
 		</Entity>
 		<Entity uid="3051">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="447.102" z="618.45386"/>
 			<Orientation y="-2.8671"/>
 		</Entity>
 		<Entity uid="3052">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="443.65122" z="606.43409"/>
 			<Orientation y="-2.91152"/>
 		</Entity>
 		<Entity uid="3053">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="448.59427" z="571.74341"/>
 			<Orientation y="-2.44655"/>
 		</Entity>
 		<Entity uid="3054">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="448.38563" z="564.84778"/>
 			<Orientation y="0.41985"/>
 		</Entity>
 		<Entity uid="3055">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="453.79395" z="574.08436"/>
 			<Orientation y="-2.1376"/>
 		</Entity>
 		<Entity uid="3056">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="446.7093" z="580.40644"/>
 			<Orientation y="0.77941"/>
 		</Entity>
 		<Entity uid="3057">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="451.6587" z="578.99445"/>
 			<Orientation y="-1.86133"/>
 		</Entity>
 		<Entity uid="3058">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="444.43708" z="593.07428"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3059">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="435.57273" z="600.35615"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3060">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="437.62241" z="587.9574"/>
 			<Orientation y="-2.76156"/>
 		</Entity>
 		<Entity uid="3061">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="434.97306" z="583.10499"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3062">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="432.45252" z="577.31012"/>
 			<Orientation y="2.35621"/>
 		</Entity>
@@ -2500,134 +2500,134 @@
 		</Entity>
 		<Entity uid="3345">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="433.90848" z="622.40351"/>
 			<Orientation y="-2.6555"/>
 		</Entity>
 		<Entity uid="3346">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="423.14014" z="600.10212"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3347">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="422.19074" z="595.5323"/>
 			<Orientation y="-3.1345"/>
 		</Entity>
 		<Entity uid="3348">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="422.43659" z="588.40113"/>
 			<Orientation y="3.00193"/>
 		</Entity>
 		<Entity uid="3349">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="426.06669" z="575.84418"/>
 			<Orientation y="-0.14116"/>
 			<Obstruction group="4517"/>
 		</Entity>
 		<Entity uid="3350">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="419.51307" z="560.53669"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3351">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="428.61698" z="582.4145"/>
 			<Orientation y="-1.95492"/>
 		</Entity>
 		<Entity uid="3352">
 			<Template>gaia/tree/cretan_date_palm_short</Template>
-			<Player>3</Player>
+			<Player>0</Player>
 			<Position x="433.31955" z="608.62171"/>
 			<Orientation y="-1.21288"/>
 		</Entity>
 		<Entity uid="3393">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="987.01252" z="742.7118"/>
 			<Orientation y="0.45545"/>
 		</Entity>
 		<Entity uid="3394">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="687.74378" z="282.16474"/>
 			<Orientation y="-1.73121"/>
 		</Entity>
 		<Entity uid="3395">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="296.20069" z="608.37208"/>
 			<Orientation y="-1.7163"/>
 			<Obstruction group="4522"/>
 		</Entity>
 		<Entity uid="3396">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="594.40772" z="999.17585"/>
 			<Orientation y="-2.41532"/>
 		</Entity>
 		<Entity uid="3397">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="1182.25965" z="626.10944"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3398">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="1084.45508" z="506.30793"/>
 			<Orientation y="1.44561"/>
 		</Entity>
 		<Entity uid="3399">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="1039.84266" z="313.5636"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3400">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="951.52222" z="167.31838"/>
 			<Orientation y="0.82441"/>
 		</Entity>
 		<Entity uid="3401">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="864.4408" z="102.9993"/>
 			<Orientation y="1.01847"/>
 		</Entity>
 		<Entity uid="3402">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="192.53635" z="278.46299"/>
 			<Orientation y="0.25008"/>
 		</Entity>
 		<Entity uid="3403">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="122.19309" z="432.69886"/>
 			<Orientation y="-0.1703"/>
 		</Entity>
 		<Entity uid="3404">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="121.72101" z="837.6258"/>
 			<Orientation y="0.56127"/>
 		</Entity>
 		<Entity uid="3405">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="254.61632" z="975.04163"/>
 			<Orientation y="0.38054"/>
 		</Entity>
 		<Entity uid="3406">
-			<Template>gaia/ore/desert_large</Template>
+			<Template>gaia/ore/sahara_01</Template>
 			<Player>0</Player>
 			<Position x="488.4303" z="1174.75684"/>
 			<Orientation y="-0.55776"/>
@@ -8042,28 +8042,28 @@
 			<Actor seed="42778"/>
 		</Entity>
 		<Entity uid="4358">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="622.98047" z="317.5832"/>
 			<Orientation y="-2.49296"/>
 			<Actor seed="33602"/>
 		</Entity>
 		<Entity uid="4359">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="627.53992" z="311.52857"/>
 			<Orientation y="-1.99538"/>
 			<Actor seed="48002"/>
 		</Entity>
 		<Entity uid="4360">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="631.73835" z="306.93485"/>
 			<Orientation y="-2.08257"/>
 			<Actor seed="9932"/>
 		</Entity>
 		<Entity uid="4361">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="634.83112" z="303.63141"/>
 			<Orientation y="-2.04357"/>
@@ -8126,28 +8126,28 @@
 			<Actor seed="53872"/>
 		</Entity>
 		<Entity uid="4370">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="611.90815" z="949.70337"/>
 			<Orientation y="-2.49622"/>
 			<Actor seed="52238"/>
 		</Entity>
 		<Entity uid="4371">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="615.81702" z="945.39631"/>
 			<Orientation y="-2.21647"/>
 			<Actor seed="12680"/>
 		</Entity>
 		<Entity uid="4372">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="619.58057" z="940.977"/>
 			<Orientation y="-1.76317"/>
 			<Actor seed="52372"/>
 		</Entity>
 		<Entity uid="4373">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="622.80158" z="937.85834"/>
 			<Orientation y="-1.8937"/>
@@ -8210,28 +8210,28 @@
 			<Actor seed="56326"/>
 		</Entity>
 		<Entity uid="4382">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="317.46515" z="550.18714"/>
 			<Orientation y="-2.32068"/>
 			<Actor seed="53398"/>
 		</Entity>
 		<Entity uid="4383">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="321.8954" z="545.33667"/>
 			<Orientation y="-2.54381"/>
 			<Actor seed="4062"/>
 		</Entity>
 		<Entity uid="4384">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="324.9466" z="542.3603"/>
 			<Orientation y="-2.45627"/>
 			<Actor seed="35646"/>
 		</Entity>
 		<Entity uid="4385">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>3</Player>
 			<Position x="327.80802" z="540.30365"/>
 			<Orientation y="-1.91976"/>
@@ -8294,28 +8294,28 @@
 			<Actor seed="43922"/>
 		</Entity>
 		<Entity uid="4394">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="919.27338" z="756.1598"/>
 			<Orientation y="-2.03331"/>
 			<Actor seed="40644"/>
 		</Entity>
 		<Entity uid="4395">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="923.24616" z="751.47156"/>
 			<Orientation y="-2.28817"/>
 			<Actor seed="56000"/>
 		</Entity>
 		<Entity uid="4396">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="926.34754" z="748.54322"/>
 			<Orientation y="-2.01284"/>
 			<Actor seed="39054"/>
 		</Entity>
 		<Entity uid="4397">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>4</Player>
 			<Position x="929.4748" z="745.88538"/>
 			<Orientation y="-1.72088"/>

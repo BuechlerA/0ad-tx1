@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,12 +18,20 @@
 #ifndef INCLUDED_VIDEOMODE
 #define INCLUDED_VIDEOMODE
 
+#include "renderer/backend/Backend.h"
+
+#include <memory>
+
+class CStrW;
+namespace Renderer::Backend { class IDevice; }
+
 typedef struct SDL_Window SDL_Window;
 
 class CVideoMode
 {
 public:
 	CVideoMode();
+	~CVideoMode();
 
 	/**
 	 * Initialise the video mode, for use in an SDL-using application.
@@ -42,9 +50,20 @@ public:
 	void Shutdown();
 
 	/**
+	 * Creates a backend device. Also we use wxWidgets in Atlas so we don't need
+	 * to create one for that case.
+	 */
+	bool CreateBackendDevice(const bool createSDLContext);
+
+	/**
 	 * Resize the SDL window and associated graphics stuff to the new size.
 	 */
 	bool ResizeWindow(int w, int h);
+
+	/**
+	 * Set scale and tell dependent compoenent to recompute sizes.
+	 */
+	void Rescale(float scale);
 
 	/**
 	 * Switch to fullscreen or windowed mode.
@@ -84,14 +103,24 @@ public:
 	int GetDesktopBPP() const;
 	int GetDesktopFreq() const;
 
+	float GetScale() const;
+
 	SDL_Window* GetWindow();
 
 	void SetWindowIcon();
+
+	void SetCursor(const CStrW& name);
+	void ResetCursor();
+
+	Renderer::Backend::IDevice* GetBackendDevice() { return m_BackendDevice.get(); }
 
 private:
 	void ReadConfig();
 	int GetBestBPP();
 	bool SetVideoMode(int w, int h, int bpp, bool fullscreen);
+
+	bool TryCreateBackendDevice(SDL_Window* window);
+	void DowngradeBackendSettingAfterCreationFailure();
 
 	/**
 	 * Remember whether Init has been called. (This isn't used for anything
@@ -108,6 +137,8 @@ private:
 	int m_PreferredH = 0;
 	int m_PreferredBPP = 0;
 	int m_PreferredFreq = 0;
+
+	float m_Scale = 1.0f;
 
 	// Config file settings (0 if unspecified)
 	int m_ConfigW = 0;
@@ -135,6 +166,12 @@ private:
 	int m_CurrentW;
 	int m_CurrentH;
 	int m_CurrentBPP;
+
+	class CCursor;
+	std::unique_ptr<CCursor> m_Cursor;
+
+	Renderer::Backend::Backend m_Backend = Renderer::Backend::Backend::GL;
+	std::unique_ptr<Renderer::Backend::IDevice> m_BackendDevice;
 };
 
 extern CVideoMode g_VideoMode;

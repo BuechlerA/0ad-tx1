@@ -8,11 +8,6 @@
 	<object type="image" sprite="ModernFade"/>
 
 	<object name="modio" type="image" style="ModernDialog" size="10% 10% 90% 90%">
-
-		<action on="Tick">
-			onTick();
-		</action>
-
 		<!-- Page Title -->
 		<object style="ModernLabelText" type="text" size="50%-128 -18 50%+128 14">
 			<translatableAttribute id="caption">mod.io Mods</translatableAttribute>
@@ -50,19 +45,19 @@
 
 				<!-- List headers -->
 				<!-- Keep in sync with mod property names -->
-				<column id="name_id" color="255 255 255" width="20%">
+				<column id="name_id" textcolor="255 255 255" width="20%">
 					<translatableAttribute id="heading">Name</translatableAttribute>
 				</column>
-				<column id="version" color="255 255 255" width="15%">
+				<column id="version" textcolor="255 255 255" width="15%">
 					<translatableAttribute id="heading">Version</translatableAttribute>
 				</column>
-				<column id="name" color="255 255 255" width="20%">
+				<column id="name" textcolor="255 255 255" width="20%">
 					<translatableAttribute id="heading">Mod Label</translatableAttribute>
 				</column>
-				<column id="filesize" color="255 255 255" width="20%">
+				<column id="filesize" textcolor="255 255 255" width="20%">
 					<translatableAttribute id="heading">File Size</translatableAttribute>
 				</column>
-				<column id="dependencies" color="255 255 255" width="25%">
+				<column id="dependencies" textcolor="255 255 255" width="25%">
 					<translatableAttribute id="heading">Dependencies</translatableAttribute>
 				</column>
 			</object>
@@ -84,9 +79,8 @@
 		</object>
 
 		<!-- Buttons -->
-		<object type="button" style="ModernButtonRed" size="100%-552 100%-44 100%-372 100%-16">
+		<object name="backButton" type="button" style="ModernButtonRed" size="100%-552 100%-44 100%-372 100%-16">
 			<translatableAttribute id="caption">Back</translatableAttribute>
-			<action on="Press">closePage();</action>
 		</object>
 
 		<object name="refreshButton" type="button" style="ModernButtonRed" size="100%-368 100%-44 100%-188 100%-16" enabled="false">

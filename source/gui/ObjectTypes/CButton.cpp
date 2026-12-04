@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,6 +22,12 @@
 #include "gui/CGUI.h"
 #include "gui/CGUIText.h"
 #include "gui/SettingTypes/CGUIColor.h"
+#include "lib/debug.h"
+#include "maths/Rect.h"
+#include "maths/Size2D.h"
+
+#include <limits>
+#include <vector>
 
 CButton::CButton(CGUI& pGUI)
 	: IGUIObject(pGUI),
@@ -41,10 +47,6 @@ CButton::CButton(CGUI& pGUI)
 	  m_MouseEventMask(this)
 {
 	AddText();
-}
-
-CButton::~CButton()
-{
 }
 
 void CButton::SetupText()
@@ -73,6 +75,11 @@ CSize2D CButton::GetTextSize()
 	return m_GeneratedTexts[0].GetSize();
 }
 
+CSize2D CButton::GetPreferredTextSize()
+{
+	return CGUIText{m_pGUI, m_Caption, m_Font, std::numeric_limits<float>::max(), m_BufferZone, m_TextAlign, this}.GetSize();
+}
+
 void CButton::HandleMessage(SGUIMessage& Message)
 {
 	IGUIObject::HandleMessage(Message);
@@ -85,9 +92,10 @@ void CButton::Draw(CCanvas2D& canvas)
 	m_pGUI.DrawSprite(
 		GetButtonSprite(m_Sprite, m_SpriteOver, m_SpritePressed, m_SpriteDisabled),
 		canvas,
-		m_CachedActualSize);
+		m_CachedActualSize,
+		m_VisibleArea);
 
-	DrawText(canvas, 0, ChooseColor(), m_TextPos);
+	DrawText(canvas, 0, ChooseColor(), m_TextPos, m_VisibleArea);
 }
 
 bool CButton::IsMouseOver() const

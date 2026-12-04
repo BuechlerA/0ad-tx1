@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,16 +18,17 @@
 #ifndef INCLUDED_OVERLAYRENDERER
 #define INCLUDED_OVERLAYRENDERER
 
-#include "graphics/ShaderProgramPtr.h"
+#include "lib/code_annotation.h"
 
+class CCamera;
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class IShaderProgram; }
+struct OverlayRendererInternals;
 struct SOverlayLine;
-struct SOverlayTexturedLine;
-struct SOverlaySprite;
 struct SOverlayQuad;
 struct SOverlaySphere;
-class CCamera;
-
-struct OverlayRendererInternals;
+struct SOverlaySprite;
+struct SOverlayTexturedLine;
 
 /**
  * Class OverlayRenderer: Render various bits of data that overlay the
@@ -43,7 +44,7 @@ public:
 
 	/**
 	 * Performs one-time initialization. Called by CRenderer::Open after graphics
-	 * capabilities and the shader path have been determined (notably VBO support).
+	 * capabilities and the shader path have been determined.
 	 */
 	void Initialize();
 
@@ -85,9 +86,16 @@ public:
 	/**
 	 * Prepare internal data structures for rendering.
 	 * Must be called after all Submit calls for a frame, and before
-	 * any rendering calls.
+	 * uploading data.
 	 */
 	void PrepareForRendering();
+
+	/**
+	 * Upload prepared data to backend.
+	 * Must be called after preparing, and before any rendering calls.
+	 */
+	void Upload(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
 	 * Reset the list of submitted overlays.
@@ -99,21 +107,25 @@ public:
 	 * (i.e. rendered behind other objects in the normal 3D way)
 	 * and should be drawn before water (i.e. may be visible under the water)
 	 */
-	void RenderOverlaysBeforeWater();
+	void RenderOverlaysBeforeWater(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
 	 * Render all the submitted overlays that are embedded in the world
 	 * (i.e. rendered behind other objects in the normal 3D way)
 	 * and should be drawn after water (i.e. may be visible on top of the water)
 	 */
-	void RenderOverlaysAfterWater();
+	void RenderOverlaysAfterWater(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
 	 * Render all the submitted overlays that should appear on top of everything
 	 * in the world.
 	 * @param viewCamera camera to be used for billboard computations
 	 */
-	void RenderForegroundOverlays(const CCamera& viewCamera);
+	void RenderForegroundOverlays(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CCamera& viewCamera);
 
 	/// Small vertical offset of overlays from terrain to prevent visual glitches
 	static const float OVERLAY_VOFFSET;
@@ -123,9 +135,9 @@ private:
 	/**
 	 * Helper method; renders all overlay lines currently registered in the internals. Batch-
 	 * renders textured overlay lines batched according to their visibility status by delegating
-	 * to RenderTexturedOverlayLines(CShaderProgramPtr, bool).
+	 * to RenderTexturedOverlayLines(IShaderProgram, bool).
 	 */
-	void RenderTexturedOverlayLines();
+	void RenderTexturedOverlayLines(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
 	 * Helper method; renders those overlay lines currently registered in the internals (i.e.
@@ -133,17 +145,19 @@ private:
 	 * batch rendering the overlay lines according to their alwaysVisible status, as this
 	 * requires a separate shader to be used.
 	 */
-	void RenderTexturedOverlayLines(CShaderProgramPtr shader, bool alwaysVisible);
+	void RenderTexturedOverlayLines(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IShaderProgram* shader, bool alwaysVisible);
 
 	/**
 	 * Helper method; batch-renders all registered quad overlays, batched by their texture for effiency.
 	 */
-	void RenderQuadOverlays();
+	void RenderQuadOverlays(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
 	 * Helper method; batch-renders all sphere quad overlays.
 	 */
-	 void RenderSphereOverlays();
+	 void RenderSphereOverlays(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 private:
 	OverlayRendererInternals* m;

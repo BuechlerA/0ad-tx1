@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,9 +19,15 @@
 
 #include "DllLoader.h"
 
-#include "lib/timer.h"
+#include "lib/code_annotation.h"
+#include "lib/debug.h"
 #include "lib/posix/posix_dlfcn.h"
-#include "ps/CStr.h"
+#include "lib/sysdep/os.h"
+#include "ps/Profiler2.h"
+
+#include <cstddef>
+#include <sstream>
+#include <string>
 
 #if OS_MACOSX
 # include "lib/sysdep/os/osx/osx_bundle.h"
@@ -69,7 +75,7 @@ static CStr extensions[] = {
 // the naming/location convention above - it'll need to be changed if we want
 // to support other DLLs.)
 
-static CStr GenerateFilename(const CStr& name, const CStr& suffix, const CStr& extension)
+CStr DllLoader::GenerateFilename(const CStr& name, const CStr& suffix, const CStr& extension)
 {
 	CStr n;
 
@@ -114,7 +120,7 @@ static void* LoadAnyVariant(const CStr& name, std::stringstream& errors)
 	{
 		for (size_t idxExtension = 0; idxExtension < ARRAY_SIZE(extensions); idxExtension++)
 		{
-			CStr filename = GenerateFilename(name, suffixes[idxSuffix], extensions[idxExtension]);
+			CStr filename = DllLoader::GenerateFilename(name, suffixes[idxSuffix], extensions[idxExtension]);
 
 			// we don't really care when relocations take place, but one of
 			// {RTLD_NOW, RTLD_LAZY} must be specified. go with the former because
@@ -154,7 +160,7 @@ bool DllLoader::LoadDLL()
 	// postcondition: m_Handle valid or == HANDLE_UNAVAILABLE.
 	if (m_Handle == 0)
 	{
-		TIMER(L"LoadDLL");
+		PROFILE2("LoadDLL");
 
 		std::stringstream errors;
 		m_Handle = LoadAnyVariant(m_Name, errors);

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -15,28 +15,21 @@
  * along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-/*
- * Describes ground via heightmap and array of CPatch.
- */
-
 #include "precompiled.h"
 
-#include "lib/res/graphics/ogl_tex.h"
-#include "lib/sysdep/cpu.h"
-
-#include "renderer/Renderer.h"
-
-#include "TerrainProperties.h"
-#include "TerrainTextureEntry.h"
-#include "TerrainTextureManager.h"
-
-#include <string.h>
 #include "Terrain.h"
-#include "Patch.h"
+
+#include "graphics/MiniPatch.h"
+#include "graphics/Patch.h"
+#include "graphics/RenderableObject.h"
+#include "maths/BoundingBoxAligned.h"
 #include "maths/FixedVector3D.h"
 #include "maths/MathUtil.h"
-#include "ps/CLogger.h"
-#include "simulation2/helpers/Pathfinding.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <iterator>
 
 ///////////////////////////////////////////////////////////////////////////////
 // CTerrain constructor
@@ -99,17 +92,6 @@ bool CTerrain::Initialize(ssize_t patchesPerSide, const u16* data)
 	m_HeightMipmap.Initialize(m_MapSize, m_Heightmap);
 
 	return true;
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-CStr8 CTerrain::GetMovementClass(ssize_t i, ssize_t j) const
-{
-	CMiniPatch* tile = GetTile(i, j);
-	if (tile && tile->GetTextureEntry())
-		return tile->GetTextureEntry()->GetProperties().GetMovementClass();
-
-	return "default";
 }
 
 ///////////////////////////////////////////////////////////////////////////////

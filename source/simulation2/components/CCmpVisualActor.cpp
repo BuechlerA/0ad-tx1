@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,41 +17,59 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpVisual.h"
 
-#include "simulation2/MessageTypes.h"
-#include "simulation2/serialization/SerializedTypes.h"
-
-#include "ICmpFootprint.h"
-#include "ICmpIdentity.h"
-#include "ICmpMirage.h"
-#include "ICmpOwnership.h"
-#include "ICmpPosition.h"
-#include "ICmpTemplateManager.h"
-#include "ICmpTerrain.h"
-#include "ICmpUnitMotion.h"
-#include "ICmpUnitRenderer.h"
-#include "ICmpValueModificationManager.h"
-#include "ICmpVisibility.h"
-#include "ICmpSound.h"
-
+#include "graphics/Color.h"
 #include "graphics/Decal.h"
 #include "graphics/Model.h"
+#include "graphics/ModelAbstract.h"
 #include "graphics/ObjectBase.h"
 #include "graphics/ObjectEntry.h"
 #include "graphics/Unit.h"
 #include "graphics/UnitAnimation.h"
 #include "graphics/UnitManager.h"
+#include "lib/debug.h"
+#include "lib/path.h"
+#include "lib/types.h"
+#include "lib/utf8.h"
+#include "maths/BoundingBoxAligned.h"
+#include "maths/BoundingBoxOriented.h"
 #include "maths/BoundingSphere.h"
-#include "maths/Frustum.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector3D.h"
 #include "maths/Matrix3D.h"
 #include "maths/Vector3D.h"
 #include "ps/CLogger.h"
-#include "ps/GameSetup/Config.h"
-#include "renderer/Scene.h"
+#include "ps/CStr.h"
+#include "ps/algorithm.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/components/ICmpFootprint.h"
+#include "simulation2/components/ICmpIdentity.h"
+#include "simulation2/components/ICmpMirage.h"
+#include "simulation2/components/ICmpOwnership.h"
+#include "simulation2/components/ICmpPosition.h"
+#include "simulation2/components/ICmpSound.h"
+#include "simulation2/components/ICmpTemplateManager.h"
+#include "simulation2/components/ICmpUnitRenderer.h"
+#include "simulation2/components/ICmpValueModificationManager.h"
+#include "simulation2/components/ICmpVisibility.h"
+#include "simulation2/helpers/Player.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/serialization/SerializeTemplates.h"
+#include "simulation2/serialization/SerializedTypes.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Interface.h"
+#include "simulation2/system/Message.h"
 
-class CCmpVisualActor : public ICmpVisual
+#include <cstddef>
+#include <js/Value.h>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+
+class CCmpVisualActor final : public ICmpVisual
 {
 public:
 	static void ClassInit(CComponentManager& componentManager)
@@ -59,7 +77,6 @@ public:
 		componentManager.SubscribeToMessageType(MT_InterpolatedPositionChanged);
 		componentManager.SubscribeToMessageType(MT_OwnershipChanged);
 		componentManager.SubscribeToMessageType(MT_ValueModification);
-		componentManager.SubscribeToMessageType(MT_TerrainChanged);
 		componentManager.SubscribeToMessageType(MT_Create);
 		componentManager.SubscribeToMessageType(MT_Destroy);
 	}
@@ -96,7 +113,8 @@ private:
 
 	bool m_SilhouetteDisplay;
 	bool m_SilhouetteOccluder;
-	bool m_DisableShadows;
+	bool m_ShadowsCast;
+	bool m_ShadowsReceive;
 
 	ICmpUnitRenderer::tag_t m_ModelTag;
 
@@ -127,11 +145,6 @@ public:
 			"</optional>"
 			"<optional>"
 				"<element name='ConstructionPreview' a:help='If present, the unit should have a construction preview'>"
-					"<empty/>"
-				"</element>"
-			"</optional>"
-			"<optional>"
-				"<element name='DisableShadows' a:help='Used internally; if present, shadows will be disabled'>"
 					"<empty/>"
 				"</element>"
 			"</optional>"
@@ -189,10 +202,26 @@ public:
 			"</optional>"
 			"<element name='VisibleInAtlasOnly'>"
 				"<data type='boolean'/>"
-			"</element>";
+			"</element>"
+			"<optional>"
+				"<element name='ShadowsCast'>"
+					"<a:help>If true (default), the entity will cast dynamic shadows onto the environment. "
+					"Set to false to avoid unnecessary shadow computation for objects that do not need to affect scene lighting, "
+					"such as transparent effects, previews, or decorative visuals.</a:help>"
+					"<data type='boolean'/>"
+				"</element>"
+			"</optional>"
+			"<optional>"
+				"<element name='ShadowsReceive'>"
+					"<a:help>If true (default), the entity will receive dynamic shadows from other objects. "
+					"Set to false if the object should appear fully lit regardless of surrounding shadows, which can be useful "
+					"for performance tuning or effects that simulate glowing or volumetric visuals.</a:help>"
+					"<data type='boolean'/>"
+				"</element>"
+			"</optional>";
 	}
 
-	virtual void Init(const CParamNode& paramNode)
+	void Init(const CParamNode& paramNode) override
 	{
 		m_Unit = NULL;
 		m_R = m_G = m_B = fixed::FromInt(1);
@@ -211,7 +240,9 @@ public:
 
 		m_SilhouetteDisplay = paramNode.GetChild("SilhouetteDisplay").ToBool();
 		m_SilhouetteOccluder = paramNode.GetChild("SilhouetteOccluder").ToBool();
-		m_DisableShadows = paramNode.GetChild("DisableShadows").ToBool();
+
+		m_ShadowsCast = m_VisibleInAtlasOnly ? false : (paramNode.GetChild("ShadowsCast").IsOk() ? paramNode.GetChild("ShadowsCast").ToBool() : true);
+		m_ShadowsReceive = m_VisibleInAtlasOnly ? false : (paramNode.GetChild("ShadowsReceive").IsOk() ? paramNode.GetChild("ShadowsReceive").ToBool() : true);
 
 		// Initialize the model's selection shape descriptor. This currently relies on the component initialization order; the
 		// Footprint component must be initialized before this component (VisualActor) to support the ability to use the footprint
@@ -221,7 +252,7 @@ public:
 		InitSelectionShapeDescriptor(paramNode);
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 		if (m_Unit)
 		{
@@ -253,7 +284,7 @@ public:
 		// TODO: store actor variables?
 	}
 
-	virtual void Serialize(ISerializer& serialize)
+	void Serialize(ISerializer& serialize) override
 	{
 		// TODO: store the actor name, if !debug and it differs from the template
 
@@ -265,7 +296,7 @@ public:
 		SerializeCommon(serialize);
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize)
+	void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize) override
 	{
 		Init(paramNode);
 
@@ -289,7 +320,7 @@ public:
 		}
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{
@@ -303,15 +334,6 @@ public:
 			const CMessageOwnershipChanged& msgData = static_cast<const CMessageOwnershipChanged&> (msg);
 			m_Unit->GetModel().SetPlayerID(msgData.to);
 
-			break;
-		}
-		case MT_TerrainChanged:
-		{
-			if (!m_Unit)
-				break;
-
-			const CMessageTerrainChanged& msgData = static_cast<const CMessageTerrainChanged&> (msg);
-			m_Unit->GetModel().SetTerrainDirty(msgData.i0, msgData.j0, msgData.i1, msgData.j1);
 			break;
 		}
 		case MT_ValueModification:
@@ -359,40 +381,40 @@ public:
 		}
 	}
 
-	virtual CBoundingBoxAligned GetBounds() const
+	CBoundingBoxAligned GetBounds() const override
 	{
 		if (!m_Unit)
 			return CBoundingBoxAligned::EMPTY;
 		return m_Unit->GetModel().GetWorldBounds();
 	}
 
-	virtual CUnit* GetUnit()
+	CUnit* GetUnit() override
 	{
 		return m_Unit;
 	}
 
-	virtual CBoundingBoxOriented GetSelectionBox() const
+	CBoundingBoxOriented GetSelectionBox() const override
 	{
 		if (!m_Unit)
 			return CBoundingBoxOriented::EMPTY;
 		return m_Unit->GetModel().GetSelectionBox();
 	}
 
-	virtual CVector3D GetPosition() const
+	CVector3D GetPosition() const override
 	{
 		if (!m_Unit)
 			return CVector3D(0, 0, 0);
 		return m_Unit->GetModel().GetTransform().GetTranslation();
 	}
 
-	virtual std::wstring GetProjectileActor() const
+	std::wstring GetProjectileActor() const override
 	{
 		if (!m_Unit)
 			return L"";
 		return m_Unit->GetObject().m_ProjectileModelName;
 	}
 
-	virtual CFixedVector3D GetProjectileLaunchPoint() const
+	CFixedVector3D GetProjectileLaunchPoint() const override
 	{
 		if (!m_Unit)
 			return CFixedVector3D();
@@ -421,7 +443,7 @@ public:
 		return CFixedVector3D();
 	}
 
-	virtual void SetVariant(const CStr& key, const CStr& selection)
+	void SetVariant(const CStr& key, const CStr& selection) override
 	{
 		if (m_VariantSelections[key] == selection)
 			return;
@@ -436,12 +458,12 @@ public:
 		}
 	}
 
-	virtual std::string GetAnimationName() const
+	std::string GetAnimationName() const override
 	{
 		return m_AnimName;
 	}
 
-	virtual void SelectAnimation(const std::string& name, bool once = false, fixed speed = fixed::FromInt(1))
+	void SelectAnimation(const std::string& name, bool once = false, fixed speed = fixed::FromInt(1)) override
 	{
 		m_AnimName = name;
 		m_AnimOnce = once;
@@ -460,10 +482,10 @@ public:
 		if (!m_Unit || !m_Unit->GetAnimation() || !m_Unit->GetID())
 			return;
 
-		m_Unit->GetAnimation()->SetAnimationState(m_AnimName, m_AnimOnce, m_AnimSpeed.ToFloat(), m_AnimDesync.ToFloat(), m_SoundGroup.c_str());	
+		m_Unit->GetAnimation()->SetAnimationState(m_AnimName, m_AnimOnce, m_AnimSpeed.ToFloat(), m_AnimDesync.ToFloat(), m_SoundGroup.c_str());
 	}
 
-	virtual void SelectMovementAnimation(const std::string& name, fixed speed)
+	void SelectMovementAnimation(const std::string& name, fixed speed) override
 	{
 		ENSURE(name == "idle" || name == "walk" || name == "run");
 		if (m_AnimName != "idle" && m_AnimName != "walk" && m_AnimName != "run")
@@ -473,7 +495,7 @@ public:
 		SelectAnimation(name, false, speed);
 	}
 
-	virtual void SetAnimationSyncRepeat(fixed repeattime)
+	void SetAnimationSyncRepeat(fixed repeattime) override
 	{
 		m_AnimSyncRepeatTime = repeattime;
 
@@ -481,7 +503,7 @@ public:
 			m_Unit->GetAnimation()->SetAnimationSyncRepeat(m_AnimSyncRepeatTime.ToFloat());
 	}
 
-	virtual void SetAnimationSyncOffset(fixed actiontime)
+	void SetAnimationSyncOffset(fixed actiontime) override
 	{
 		m_AnimSyncOffsetTime = actiontime;
 
@@ -489,12 +511,12 @@ public:
 			m_Unit->GetAnimation()->SetAnimationSyncOffset(m_AnimSyncOffsetTime.ToFloat());
 	}
 
-	virtual void SetShadingColor(fixed r, fixed g, fixed b, fixed a)
+	// TODO: Why is `a` even an argument?
+	void SetShadingColor(fixed r, fixed g, fixed b, fixed /*a*/) override
 	{
 		m_R = r;
 		m_G = g;
 		m_B = b;
-		UNUSED2(a); // TODO: why is this even an argument?
 
 		if (m_Unit)
 		{
@@ -503,18 +525,18 @@ public:
 		}
 	}
 
-	virtual void SetVariable(const std::string& name, float value)
+	void SetVariable(const std::string& name, float value) override
 	{
 		if (m_Unit)
 			m_Unit->GetModel().SetEntityVariable(name, value);
 	}
 
-	virtual u32 GetActorSeed() const
+	u32 GetActorSeed() const override
 	{
 		return m_Seed;
 	}
 
-	virtual void SetActorSeed(u32 seed)
+	void SetActorSeed(u32 seed) override
 	{
 		if (seed == m_Seed)
 			return;
@@ -523,7 +545,7 @@ public:
 		ReloadActor();
 	}
 
-	virtual void RecomputeActorName()
+	void RecomputeActorName() override
 	{
 		CmpPtr<ICmpValueModificationManager> cmpValueModificationManager(GetSystemEntity());
 		std::wstring newActorName;
@@ -539,12 +561,12 @@ public:
 		}
 	}
 
-	virtual bool HasConstructionPreview() const
+	bool HasConstructionPreview() const override
 	{
 		return m_ConstructionPreview;
 	}
 
-	virtual void Hotload(const VfsPath& name)
+	void Hotload(const VfsPath& name) override
 	{
 		if (!m_Unit)
 			return;
@@ -556,7 +578,7 @@ public:
 	}
 
 private:
-	// Replace {phenotype} with the correct value in m_ActorName
+	// Replace {phenotype} and {civ} with the correct value in m_ActorName
 	void ParseActorName(std::wstring base);
 
 	/// Helper function shared by component init and actor reloading
@@ -579,18 +601,13 @@ REGISTER_COMPONENT_TYPE(VisualActor)
 void CCmpVisualActor::ParseActorName(std::wstring base)
 {
 	CmpPtr<ICmpIdentity> cmpIdentity(GetEntityHandle());
-	const std::wstring pattern = L"{phenotype}";
 	if (cmpIdentity)
 	{
-		size_t pos = base.find(pattern);
-		while (pos != std::string::npos)
-		{
-			base.replace(pos, pattern.size(),  cmpIdentity->GetPhenotype());
-			pos = base.find(pattern, pos + pattern.size());
-		}
+		PS::ReplaceSubrange(base, L"{phenotype}", cmpIdentity->GetPhenotype());
+		PS::ReplaceSubrange(base, L"{civ}", cmpIdentity->GetCiv());
 	}
 
-	m_ActorName = base;
+	m_ActorName = std::move(base);
 }
 
 void CCmpVisualActor::InitModel()
@@ -601,7 +618,7 @@ void CCmpVisualActor::InitModel()
 	std::wstring actorName = m_ActorName;
 	if (actorName.find(L".xml") == std::wstring::npos)
 		actorName += L".xml";
-	m_Unit = GetSimContext().GetUnitManager().CreateUnit(actorName, GetActorSeed());
+	m_Unit = GetSimContext().GetUnitManager().CreateUnit(actorName, GetEntityId(), GetActorSeed());
 	if (!m_Unit)
 		return;
 
@@ -611,32 +628,38 @@ void CCmpVisualActor::InitModel()
 		u32 modelFlags = 0;
 
 		if (m_SilhouetteDisplay)
-			modelFlags |= MODELFLAG_SILHOUETTE_DISPLAY;
+			modelFlags |= ModelFlag::SILHOUETTE_DISPLAY;
 
 		if (m_SilhouetteOccluder)
-			modelFlags |= MODELFLAG_SILHOUETTE_OCCLUDER;
+			modelFlags |= ModelFlag::SILHOUETTE_OCCLUDER;
 
 		CmpPtr<ICmpVisibility> cmpVisibility(GetEntityHandle());
 		if (cmpVisibility && cmpVisibility->GetAlwaysVisible())
-			modelFlags |= MODELFLAG_IGNORE_LOS;
+			modelFlags |= ModelFlag::IGNORE_LOS;
 
 		model.ToCModel()->AddFlagsRec(modelFlags);
 	}
 
-	if (m_DisableShadows)
+	if (!m_ShadowsCast && model.ToCModel())
+		model.ToCModel()->RemoveShadowsCast();
+
+	if (!m_ShadowsReceive)
 	{
 		if (model.ToCModel())
-			model.ToCModel()->RemoveShadowsRec();
+			model.ToCModel()->RemoveShadowsReceive();
 		else if (model.ToCModelDecal())
-			model.ToCModelDecal()->RemoveShadows();
+			model.ToCModelDecal()->RemoveShadowsReceive();
 	}
 
-	m_Unit->SetID(GetEntityId());
-
+	CStr anchor =  m_Unit->GetObject().m_Base->m_Properties.m_AnchorType;
 	bool floating = m_Unit->GetObject().m_Base->m_Properties.m_FloatOnWater;
 	CmpPtr<ICmpPosition> cmpPosition(GetEntityHandle());
 	if (cmpPosition)
+	{
+		if (!anchor.empty())
+			cmpPosition->SetActorAnchor(anchor);
 		cmpPosition->SetActorFloating(floating);
+	}
 
 	if (!m_ModelTag.valid())
 	{

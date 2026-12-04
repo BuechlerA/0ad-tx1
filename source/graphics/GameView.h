@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,31 +18,32 @@
 #ifndef INCLUDED_GAMEVIEW
 #define INCLUDED_GAMEVIEW
 
+#include "lib/code_annotation.h"
+#include "lib/input.h" // InReaction - can't forward-declare enum
 #include "renderer/Scene.h"
 #include "simulation2/system/Entity.h"
-
-#include "lib/input.h" // InReaction - can't forward-declare enum
 
 class CCamera;
 class CCinemaManager;
 class CGame;
+class CGameViewImpl;
 class CObjectManager;
 class CVector3D;
+namespace Renderer::Backend { class IDevice; }
+namespace Renderer::Backend { class IDeviceCommandContext; }
+struct SDL_Event_;
 struct SViewPort;
-
-class CGameViewImpl;
 
 class CGameView : private Scene
 {
 	NONCOPYABLE(CGameView);
 public:
-	CGameView(CGame *pGame);
-	~CGameView();
+	CGameView(Renderer::Backend::IDevice* device, CGame *pGame);
+	~CGameView() override;
 
 	void SetViewport(const SViewPort& vp);
 
 	void RegisterInit();
-	int Initialize();
 
 	/**
 	 * Updates all the view information (i.e. rotate camera, scroll, whatever). This will *not* change any
@@ -53,7 +54,9 @@ public:
 	void Update(const float deltaRealTime);
 
 	void BeginFrame();
-	void Render();
+	void Prepare(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
+	void Render(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
+	void RenderOverlays(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	InReaction HandleEvent(const SDL_Event_* ev);
 
@@ -91,9 +94,6 @@ public:
 private:
 	// Unloads all graphics resources loaded by RegisterInit.
 	void UnloadResources();
-
-	// Checks whether lighting environment has changed and update vertex data if necessary.
-	void CheckLightEnv();
 
 	CGameViewImpl* m;
 };

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,21 +19,58 @@
 
 #include "JSInterface_VFS.h"
 
+#include "lib/debug.h"
+#include "lib/file/file_system.h"
+#include "lib/file/io/write_buffer.h"
+#include "lib/file/vfs/vfs.h"
 #include "lib/file/vfs/vfs_util.h"
+#include "lib/os_path.h"
+#include "lib/path.h"
+#include "lib/status.h"
+#include "lib/sysdep/filesystem.h"
+#include "lib/utf8.h"
 #include "ps/CLogger.h"
 #include "ps/CStr.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
 #include "scriptinterface/FunctionWrapper.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptRequest.h"
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <fmt/format.h>
+#include <js/Array.h>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+class ScriptInterface;
 
 namespace JSI_VFS
 {
+using namespace std::literals;
+
 // Only allow engine compartments to read files they may be concerned about.
-#define PathRestriction_GUI {L""}
-#define PathRestriction_Simulation {L"simulation/"}
-#define PathRestriction_Maps {L"simulation/", L"maps/"}
+namespace PathRestriction
+{
+constexpr std::array<std::wstring_view, 8> GUI{L"gui/"sv, L"simulation/"sv, L"maps/"sv, L"campaigns/"sv,
+	L"saves/campaigns/"sv, L"config/matchsettings.json"sv, L"config/matchsettings.mp.json"sv,
+	L"moddata"sv};
+
+constexpr std::array<std::wstring_view, 1> SIMULATION{L"simulation/"sv};
+
+constexpr std::array<std::wstring_view, 2> MAPS{L"simulation/"sv, L"maps/"sv};
+}
 
 // shared error handling code
 #define JS_CHECK_FILE_ERR(err)\
@@ -49,22 +86,29 @@ namespace JSI_VFS
 
 
 // Tests whether the current script context is allowed to read from the given directory
-bool PathRestrictionMet(const ScriptRequest& rq, const std::vector<CStrW>& validPaths, const CStrW& filePath)
+template<auto& restriction>
+bool PathRestrictionMet(const std::wstring& filePath)
 {
-	for (const CStrW& validPath : validPaths)
-		if (filePath.find(validPath) == 0)
-			return true;
+	if (std::any_of(restriction.begin(), restriction.end(), [&](const std::wstring_view allowedPath)
+		{
+			return filePath.find(allowedPath) == 0;
+		}))
+	{
+		return true;
+	}
 
-	CStrW allowedPaths;
-	for (std::size_t i = 0; i < validPaths.size(); ++i)
+	std::wstring allowedPaths;
+	for (std::size_t i = 0; i < restriction.size(); ++i)
 	{
 		if (i != 0)
 			allowedPaths += L", ";
 
-		allowedPaths += L"\"" + validPaths[i] + L"\"";
+		allowedPaths += L"\"" + static_cast<std::wstring>(restriction[i]) + L"\"";
 	}
 
-	ScriptException::Raise(rq, "This part of the engine may only read from %s!", utf8_from_wstring(allowedPaths).c_str());
+	throw std::logic_error{fmt::format(
+		"Restricted access to {}. This part of the engine may only read from {}!",
+		utf8_from_wstring(filePath).c_str(), utf8_from_wstring(allowedPaths).c_str())};
 
 	return false;
 }
@@ -82,12 +126,12 @@ struct BuildDirEntListState
 		filename_array(rq.cx),
 		cur_idx(0)
 	{
-		filename_array = JS::NewArrayObject(rq.cx, JS::HandleValueArray::empty());
+		filename_array = JS::NewArrayObject(rq.cx, 0);
 	}
 };
 
 // called for each matching directory entry; add its full pathname to array.
-static Status BuildDirEntListCB(const VfsPath& pathname, const CFileInfo& UNUSED(fileINfo), uintptr_t cbData)
+static Status BuildDirEntListCB(const VfsPath& pathname, const CFileInfo&, uintptr_t cbData)
 {
 	BuildDirEntListState* s = (BuildDirEntListState*)cbData;
 
@@ -103,9 +147,11 @@ static Status BuildDirEntListCB(const VfsPath& pathname, const CFileInfo& UNUSED
 // specified directory.
 //   filter_string: default "" matches everything; otherwise, see vfs_next_dirent.
 //   recurse: should subdirectories be included in the search? default false.
-JS::Value BuildDirEntList(const ScriptRequest& rq, const std::vector<CStrW>& validPaths, const std::wstring& path, const std::wstring& filterStr, bool recurse)
+template<auto& restriction>
+JS::Value BuildDirEntList(const ScriptRequest& rq, const std::wstring& path, const std::wstring& filterStr,
+	bool recurse)
 {
-	if (!PathRestrictionMet(rq, validPaths, path))
+	if (!PathRestrictionMet<restriction>(path))
 		return JS::NullValue();
 
 	// convert to const wchar_t*; if there's no filter, pass 0 for speed
@@ -124,19 +170,10 @@ JS::Value BuildDirEntList(const ScriptRequest& rq, const std::vector<CStrW>& val
 }
 
 // Return true iff the file exits
-bool FileExists(const ScriptRequest& rq, const std::vector<CStrW>& validPaths, const CStrW& filename)
+template<auto& restriction>
+bool FileExists(const std::wstring& filename)
 {
-	return PathRestrictionMet(rq, validPaths, filename) && g_VFS->GetFileInfo(filename, 0) == INFO::OK;
-}
-
-// Return time [seconds since 1970] of the last modification to the specified file.
-double GetFileMTime(const std::wstring& filename)
-{
-	CFileInfo fileInfo;
-	Status err = g_VFS->GetFileInfo(filename, &fileInfo);
-	JS_CHECK_FILE_ERR(err);
-
-	return (double)fileInfo.MTime();
+	return PathRestrictionMet<restriction>(filename) && g_VFS->GetFileInfo(filename, 0) == INFO::OK;
 }
 
 // Return current size of file.
@@ -150,8 +187,12 @@ unsigned int GetFileSize(const std::wstring& filename)
 }
 
 // Return file contents in a string. Assume file is UTF-8 encoded text.
+template<auto& restriction>
 JS::Value ReadFile(const ScriptRequest& rq, const std::wstring& filename)
 {
+	if (!PathRestrictionMet<restriction>(filename))
+		return JS::NullValue();
+
 	CVFSFile file;
 	if (file.Load(g_VFS, filename) != PSRETURN_OK)
 		return JS::NullValue();
@@ -168,8 +209,12 @@ JS::Value ReadFile(const ScriptRequest& rq, const std::wstring& filename)
 }
 
 // Return file contents as an array of lines. Assume file is UTF-8 encoded text.
+template<auto& restriction>
 JS::Value ReadFileLines(const ScriptRequest& rq, const std::wstring& filename)
 {
+	if (!PathRestrictionMet<restriction>(filename))
+		return JS::NullValue();
+
 	CVFSFile file;
 	if (file.Load(g_VFS, filename) != PSRETURN_OK)
 		return JS::NullValue();
@@ -200,10 +245,11 @@ JS::Value ReadFileLines(const ScriptRequest& rq, const std::wstring& filename)
 }
 
 // Return file contents parsed as a JS Object
-JS::Value ReadJSONFile(const ScriptInterface& scriptInterface, const std::vector<CStrW>& validPaths, const CStrW& filePath)
+template<auto& restriction>
+JS::Value ReadJSONFile(const ScriptInterface& scriptInterface, const std::wstring& filePath)
 {
 	ScriptRequest rq(scriptInterface);
-	if (!PathRestrictionMet(rq, validPaths, filePath))
+	if (!PathRestrictionMet<restriction>(filePath))
 		return JS::NullValue();
 
 	JS::RootedValue out(rq.cx);
@@ -212,9 +258,13 @@ JS::Value ReadJSONFile(const ScriptInterface& scriptInterface, const std::vector
 }
 
 // Save given JS Object to a JSON file
-void WriteJSONFile(const ScriptInterface& scriptInterface, const std::wstring& filePath, JS::HandleValue val1)
+template<auto& restriction>
+void WriteJSONFile(const ScriptInterface& scriptInterface, const std::wstring& filePath,
+	JS::HandleValue val1)
 {
 	ScriptRequest rq(scriptInterface);
+	if (!PathRestrictionMet<restriction>(filePath))
+		return;
 
 	// TODO: This is a workaround because we need to pass a MutableHandle to StringifyJSON.
 	JS::RootedValue val(rq.cx, val1);
@@ -224,7 +274,14 @@ void WriteJSONFile(const ScriptInterface& scriptInterface, const std::wstring& f
 	VfsPath path(filePath);
 	WriteBuffer buf;
 	buf.Append(str.c_str(), str.length());
-	g_VFS->CreateFile(path, buf.Data(), buf.Size());
+	if (g_VFS->CreateFile(path, buf.Data(), buf.Size()) == INFO::OK)
+	{
+		OsPath realPath;
+		g_VFS->GetRealPath(path, realPath, false);
+		debug_printf("FILES| JSON data written to '%s'\n", realPath.string8().c_str());
+	}
+	else
+		debug_printf("FILES| Failed to write JSON data to '%s'\n", path.string8().c_str());
 }
 
 bool DeleteCampaignSave(const CStrW& filePath)
@@ -239,49 +296,32 @@ bool DeleteCampaignSave(const CStrW& filePath)
 		wunlink(realPath) == 0;
 }
 
-#define VFS_ScriptFunctions(context)\
-JS::Value Script_ReadJSONFile_##context(const ScriptInterface& scriptInterface, const std::wstring& filePath)\
-{\
-	return ReadJSONFile(scriptInterface, PathRestriction_##context, filePath);\
-}\
-JS::Value Script_ListDirectoryFiles_##context(const ScriptInterface& scriptInterface, const std::wstring& path, const std::wstring& filterStr, bool recurse)\
-{\
-	return BuildDirEntList(scriptInterface, PathRestriction_##context, path, filterStr, recurse);\
-}\
-bool Script_FileExists_##context(const ScriptInterface& scriptInterface, const std::wstring& filePath)\
-{\
-	return FileExists(scriptInterface, PathRestriction_##context, filePath);\
-}\
-
-VFS_ScriptFunctions(GUI);
-VFS_ScriptFunctions(Simulation);
-VFS_ScriptFunctions(Maps);
-#undef VFS_ScriptFunctions
-
-void RegisterScriptFunctions_GUI(const ScriptRequest& rq)
+void RegisterScriptFunctions_ReadWriteAnywhere(const ScriptRequest& rq,
+	const u16 flags /*= JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT */)
 {
-	ScriptFunction::Register<&Script_ListDirectoryFiles_GUI>(rq, "ListDirectoryFiles");
-	ScriptFunction::Register<&Script_FileExists_GUI>(rq, "FileExists");
-	ScriptFunction::Register<&GetFileMTime>(rq, "GetFileMTime");
-	ScriptFunction::Register<&GetFileSize>(rq, "GetFileSize");
-	ScriptFunction::Register<&ReadFile>(rq, "ReadFile");
-	ScriptFunction::Register<&ReadFileLines>(rq, "ReadFileLines");
-	ScriptFunction::Register<&Script_ReadJSONFile_GUI>(rq, "ReadJSONFile");
-	ScriptFunction::Register<&WriteJSONFile>(rq, "WriteJSONFile");
-	ScriptFunction::Register<&DeleteCampaignSave>(rq, "DeleteCampaignSave");
+	ScriptFunction::Register<&BuildDirEntList<PathRestriction::GUI>>(rq, "ListDirectoryFiles", flags);
+	ScriptFunction::Register<&FileExists<PathRestriction::GUI>>(rq, "FileExists", flags);
+	ScriptFunction::Register<&GetFileSize>(rq, "GetFileSize", flags);
+	ScriptFunction::Register<&ReadFile<PathRestriction::GUI>>(rq, "ReadFile", flags);
+	ScriptFunction::Register<&ReadFileLines<PathRestriction::GUI>>(rq, "ReadFileLines", flags);
+	ScriptFunction::Register<&ReadJSONFile<PathRestriction::GUI>>(rq, "ReadJSONFile", flags);
+	ScriptFunction::Register<&WriteJSONFile<PathRestriction::GUI>>(rq, "WriteJSONFile", flags);
+	ScriptFunction::Register<&DeleteCampaignSave>(rq, "DeleteCampaignSave", flags);
 }
 
-void RegisterScriptFunctions_Simulation(const ScriptRequest& rq)
+void RegisterScriptFunctions_ReadOnlySimulation(const ScriptRequest& rq,
+	const u16 flags /*= JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT */)
 {
-	ScriptFunction::Register<&Script_ListDirectoryFiles_Simulation>(rq, "ListDirectoryFiles");
-	ScriptFunction::Register<&Script_FileExists_Simulation>(rq, "FileExists");
-	ScriptFunction::Register<&Script_ReadJSONFile_Simulation>(rq, "ReadJSONFile");
+	ScriptFunction::Register<&BuildDirEntList<PathRestriction::SIMULATION>>(rq, "ListDirectoryFiles", flags);
+	ScriptFunction::Register<&FileExists<PathRestriction::SIMULATION>>(rq, "FileExists", flags);
+	ScriptFunction::Register<&ReadJSONFile<PathRestriction::SIMULATION>>(rq, "ReadJSONFile", flags);
 }
 
-void RegisterScriptFunctions_Maps(const ScriptRequest& rq)
+void RegisterScriptFunctions_ReadOnlySimulationMaps(const ScriptRequest& rq,
+	const u16 flags /*= JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT */)
 {
-	ScriptFunction::Register<&Script_ListDirectoryFiles_Maps>(rq, "ListDirectoryFiles");
-	ScriptFunction::Register<&Script_FileExists_Maps>(rq, "FileExists");
-	ScriptFunction::Register<&Script_ReadJSONFile_Maps>(rq, "ReadJSONFile");
+	ScriptFunction::Register<&BuildDirEntList<PathRestriction::MAPS>>(rq, "ListDirectoryFiles", flags);
+	ScriptFunction::Register<&FileExists<PathRestriction::MAPS>>(rq, "FileExists", flags);
+	ScriptFunction::Register<&ReadJSONFile<PathRestriction::MAPS>>(rq, "ReadJSONFile", flags);
 }
 }

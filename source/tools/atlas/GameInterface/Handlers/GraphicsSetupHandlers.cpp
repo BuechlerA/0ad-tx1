@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,28 +18,39 @@
 #include "precompiled.h"
 
 #include "MessageHandler.h"
-#include "../GameLoop.h"
-#include "../CommandProc.h"
-#include "../ActorViewer.h"
-#include "../View.h"
-#include "../InputProcessor.h"
 
-#include "graphics/GameView.h"
-#include "graphics/ObjectManager.h"
 #include "gui/GUIManager.h"
+#include "lib/debug.h"
 #include "lib/external_libraries/libsdl.h"
-#include "lib/ogl.h"
+#include "lib/input.h"
+#include "lib/sysdep/os.h"
 #include "lib/timer.h"
-#include "maths/MathUtil.h"
-#include "ps/CConsole.h"
+#include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/Filesystem.h"
-#include "ps/Profile.h"
-#include "ps/Profiler2.h"
-#include "ps/Game.h"
-#include "ps/VideoMode.h"
 #include "ps/GameSetup/Config.h"
 #include "ps/GameSetup/GameSetup.h"
+#include "ps/Profile.h"
+#include "ps/VideoMode.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
+#include "renderer/backend/IDevice.h"
+#include "scriptinterface/ScriptInterface.h"
+#include "tools/atlas/GameInterface/ActorViewer.h"
+#include "tools/atlas/GameInterface/CommandProc.h"
+#include "tools/atlas/GameInterface/GameLoop.h"
+#include "tools/atlas/GameInterface/InputProcessor.h"
+#include "tools/atlas/GameInterface/Messages.h"
+#include "tools/atlas/GameInterface/Shareable.h"
+#include "tools/atlas/GameInterface/SharedTypes.h"
+#include "tools/atlas/GameInterface/View.h"
+
+#include <SDL.h>
+#include <SDL_error.h>
+#include <SDL_video.h>
+#include <memory>
+#include <optional>
+#include <vector>
 
 #if OS_WIN
 // We don't include wutil header directly to prevent including Windows headers.
@@ -48,7 +59,8 @@ extern void wutil_SetAppWindow(void* hwnd);
 
 namespace AtlasMessage
 {
-
+namespace
+{
 InputProcessor g_Input;
 
 // This keeps track of the last in-game user input.
@@ -56,20 +68,27 @@ InputProcessor g_Input;
 double last_user_activity;
 
 // see comment in GameLoop.cpp about ah_display_error before using INIT_HAVE_DISPLAY_ERROR
-const int g_InitFlags = INIT_HAVE_VMODE|INIT_NO_GUI;
+const int g_InitFlags = INIT_HAVE_VMODE | INIT_NO_GUI;
+
+// This isn't used directly. When it's emplaced and when it's reset it does mutate `g_Logger`.
+std::optional<FileLogger> g_FileLogger;
+
+std::optional<ScriptInterface> g_ScriptInterface;
+}
 
 MESSAGEHANDLER(Init)
 {
-	UNUSED2(msg);
-
 	g_Quickstart = true;
 
+	InitVfs(g_AtlasGameLoop->args);
+	g_FileLogger.emplace();
+
 	// Mount mods if there are any specified as command line parameters
-	if (!Init(g_AtlasGameLoop->args, g_InitFlags | INIT_MODS|INIT_MODS_PUBLIC))
+	if (!Init(g_AtlasGameLoop->args, g_InitFlags | INIT_MODS| INIT_MODS_PUBLIC))
 	{
 		// There are no mods specified on the command line,
 		// but there are in the config file, so mount those.
-		Shutdown(SHUTDOWN_FROM_CONFIG);
+		ShutdownConfigAndSubsequent();
 		ENSURE(Init(g_AtlasGameLoop->args, g_InitFlags));
 	}
 
@@ -83,51 +102,43 @@ MESSAGEHANDLER(InitAppWindow)
 {
 #if OS_WIN
 	wutil_SetAppWindow(msg->handle);
-#else
-	UNUSED2(msg);
 #endif
 }
 
 MESSAGEHANDLER(InitSDL)
 {
-	UNUSED2(msg);
-
 	// When using GLX (Linux), SDL has to load the GL library to find
 	// glXGetProcAddressARB before it can load any extensions.
 	// When running in Atlas, we skip the SDL video initialisation code
 	// which loads the library, and so SDL_GL_GetProcAddress fails (in
 	// ogl.cpp importExtensionFunctions).
-	// (TODO: I think this is meant to be context-independent, i.e. it
-	// doesn't matter that we're getting extensions from SDL-initialised
-	// GL stuff instead of from the wxWidgets-initialised GL stuff, but that
-	// should be checked.)
 	// So, make sure it's loaded:
 	SDL_InitSubSystem(SDL_INIT_VIDEO);
-	SDL_GL_LoadLibrary(NULL); // NULL = use default
-	// (it shouldn't hurt if this is called multiple times, I think)
+	// wxWidgets doesn't use a proper approach to dynamically load functions and
+	// doesn't provide GetProcAddr-like function. Technically we need to call
+	// SDL_GL_LoadLibrary inside GL device creation, but that might lead to a
+	// crash on Windows because of a wrong order of initialization between SDL
+	// and wxWidgets context management. So leave the call as is while it works.
+	// Refs:
+	//   http://trac.wxwidgets.org/ticket/9213
+	//   http://trac.wxwidgets.org/ticket/9215
+	if (SDL_GL_LoadLibrary(nullptr) && g_Logger)
+		LOGERROR("SDL failed to load GL library: '%s'", SDL_GetError());
 }
 
 MESSAGEHANDLER(InitGraphics)
 {
-	UNUSED2(msg);
+	g_VideoMode.CreateBackendDevice(false);
 
-	ogl_Init();
+	g_VideoMode.GetBackendDevice()->OnWindowResize(g_xres, g_yres);
 
-	InitGraphics(g_AtlasGameLoop->args, g_InitFlags, {});
-
-#if OS_WIN
-	// HACK (to stop things looking very ugly when scrolling) - should
-	// use proper config system.
-	if(ogl_HaveExtension("WGL_EXT_swap_control"))
-		pwglSwapIntervalEXT(1);
-#endif
+	g_ScriptInterface.emplace("Engine", "GUIManager", *g_ScriptContext);
+	InitGraphics(g_AtlasGameLoop->args, g_InitFlags, {}, *g_ScriptContext, *g_ScriptInterface);
 }
 
 
 MESSAGEHANDLER(Shutdown)
 {
-	UNUSED2(msg);
-
 	// Empty the CommandProc, to get rid of its references to entities before
 	// we kill the EntityManager
 	GetCommandProc().Destroy();
@@ -135,14 +146,15 @@ MESSAGEHANDLER(Shutdown)
 	AtlasView::DestroyViews();
 	g_AtlasGameLoop->view = AtlasView::GetView_None();
 
-	int flags = 0;
-	Shutdown(flags);
+	ShutdownNetworkAndUI();
+	g_ScriptInterface.reset();
+	ShutdownConfigAndSubsequent();
+	g_FileLogger.reset();
 }
 
 
 QUERYHANDLER(Exit)
 {
-	UNUSED2(msg);
 	g_AtlasGameLoop->running = false;
 }
 
@@ -263,10 +275,10 @@ QUERYHANDLER(RenderLoop)
 
 MESSAGEHANDLER(RenderStyle)
 {
-	g_Renderer.SetTerrainRenderMode(msg->wireframe ? EDGED_FACES : SOLID);
-	g_Renderer.SetWaterRenderMode(msg->wireframe ? EDGED_FACES : SOLID);
-	g_Renderer.SetModelRenderMode(msg->wireframe ? EDGED_FACES : SOLID);
-	g_Renderer.SetOverlayRenderMode(msg->wireframe ? EDGED_FACES : SOLID);
+	g_Renderer.GetSceneRenderer().SetTerrainRenderMode(msg->wireframe ? EDGED_FACES : SOLID);
+	g_Renderer.GetSceneRenderer().SetWaterRenderMode(msg->wireframe ? EDGED_FACES : SOLID);
+	g_Renderer.GetSceneRenderer().SetModelRenderMode(msg->wireframe ? EDGED_FACES : SOLID);
+	g_Renderer.GetSceneRenderer().SetOverlayRenderMode(msg->wireframe ? EDGED_FACES : SOLID);
 }
 
 } // namespace AtlasMessage

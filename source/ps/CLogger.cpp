@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,22 +20,27 @@
 #include "CLogger.h"
 
 #include "graphics/Canvas2D.h"
+#include "graphics/Color.h"
 #include "graphics/FontMetrics.h"
 #include "graphics/TextRenderer.h"
+#include "lib/debug.h"
 #include "lib/os_path.h"
+#include "lib/path.h"
+#include "lib/secure_crt.h"
 #include "lib/timer.h"
-#include "lib/utf8.h"
+#include "maths/Vector2D.h"
 #include "ps/CConsole.h"
 #include "ps/CStr.h"
-#include "ps/CStrInternStatic.h"
+#include "ps/CStrIntern.h"
 #include "ps/Profile.h"
 #include "ps/Pyrogenesis.h"
 
+#include <boost/algorithm/string/replace.hpp>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <iostream>
-
-#include <boost/algorithm/string/replace.hpp>
+#include <utility>
 
 CStrW g_UniqueLogPostfix;
 static const double RENDER_TIMEOUT = 10.0; // seconds before messages are deleted
@@ -49,7 +54,7 @@ struct BlackHoleStreamBuf : public std::streambuf
 {
 } blackHoleStreamBuf;
 std::ostream blackHoleStream(&blackHoleStreamBuf);
-CLogger nullLogger(&blackHoleStream, &blackHoleStream, false, true);
+CLogger nullLogger{blackHoleStream, blackHoleStream, true};
 
 CLogger* g_Logger = &nullLogger;
 
@@ -67,43 +72,13 @@ const char* html_header0 =
 
 const char* html_header1 = "</h2>\n";
 
-CLogger::CLogger()
+CLogger::CLogger(std::ostream& mainLog, std::ostream& interestingLog, const bool useDebugPrintf) :
+	m_MainLog{mainLog},
+	m_InterestingLog{interestingLog},
+	m_UseDebugPrintf{useDebugPrintf}
 {
-	OsPath mainlogPath(psLogDir() / (L"mainlog" + g_UniqueLogPostfix + L".html"));
-	m_MainLog = new std::ofstream(OsString(mainlogPath).c_str(), std::ofstream::out | std::ofstream::trunc);
-	debug_printf("Writing the mainlog at %s\n", mainlogPath.string8().c_str());
-
-	OsPath interestinglogPath(psLogDir() / (L"interestinglog" + g_UniqueLogPostfix + L".html"));
-	m_InterestingLog = new std::ofstream(OsString(interestinglogPath).c_str(), std::ofstream::out | std::ofstream::trunc);
-
-	m_OwnsStreams = true;
-	m_UseDebugPrintf = true;
-
-	Init();
-}
-
-CLogger::CLogger(std::ostream* mainLog, std::ostream* interestingLog, bool takeOwnership, bool useDebugPrintf)
-{
-	m_MainLog = mainLog;
-	m_InterestingLog = interestingLog;
-	m_OwnsStreams = takeOwnership;
-	m_UseDebugPrintf = useDebugPrintf;
-
-	Init();
-}
-
-void CLogger::Init()
-{
-	m_RenderLastEraseTime = -1.0;
-	// this is called too early to allow us to call timer_Time(),
-	// so we'll fill in the initial value later
-
-	m_NumberOfMessages = 0;
-	m_NumberOfErrors = 0;
-	m_NumberOfWarnings = 0;
-
-	*m_MainLog << html_header0 << engine_version << ") Main log" << html_header1;
-	*m_InterestingLog << html_header0 << engine_version << ") Main log (warnings and errors only)" << html_header1;
+	m_MainLog << html_header0 << PS_VERSION << ") Main log" << html_header1;
+	m_InterestingLog << html_header0 << PS_VERSION << ") Main log (warnings and errors only)" << html_header1;
 }
 
 CLogger::~CLogger()
@@ -120,17 +95,11 @@ CLogger::~CLogger()
 
 	//Write closing text
 
-	*m_MainLog << "<p>Engine exited successfully on " << currentDate;
-	*m_MainLog << " at " << currentTime << buffer << "</p>\n";
+	m_MainLog << "<p>Engine exited successfully on " << currentDate;
+	m_MainLog << " at " << currentTime << buffer << "</p>\n";
 
-	*m_InterestingLog << "<p>Engine exited successfully on " << currentDate;
-	*m_InterestingLog << " at " << currentTime << buffer << "</p>\n";
-
-	if (m_OwnsStreams)
-	{
-		SAFE_DELETE(m_InterestingLog);
-		SAFE_DELETE(m_MainLog);
-	}
+	m_InterestingLog << "<p>Engine exited successfully on " << currentDate;
+	m_InterestingLog << " at " << currentTime << buffer << "</p>\n";
 }
 
 static std::string ToHTML(const char* message)
@@ -151,8 +120,8 @@ void CLogger::WriteMessage(const char* message, bool doRender = false)
 //	if (m_UseDebugPrintf)
 //		debug_printf("MESSAGE: %s\n", message);
 
-	*m_MainLog << "<p>" << cmessage << "</p>\n";
-	m_MainLog->flush();
+	m_MainLog << "<p>" << cmessage << "</p>\n";
+	m_MainLog.flush();
 
 	if (doRender)
 	{
@@ -173,11 +142,11 @@ void CLogger::WriteError(const char* message)
 		debug_printf("ERROR: %.16000s\n", message);
 
 	if (g_Console) g_Console->InsertMessage(std::string("ERROR: ") + message);
-	*m_InterestingLog << "<p class=\"error\">ERROR: " << cmessage << "</p>\n";
-	m_InterestingLog->flush();
+	m_InterestingLog << "<p class=\"error\">ERROR: " << cmessage << "</p>\n";
+	m_InterestingLog.flush();
 
-	*m_MainLog << "<p class=\"error\">ERROR: " << cmessage << "</p>\n";
-	m_MainLog->flush();
+	m_MainLog << "<p class=\"error\">ERROR: " << cmessage << "</p>\n";
+	m_MainLog.flush();
 
 	PushRenderMessage(Error, message);
 }
@@ -193,31 +162,31 @@ void CLogger::WriteWarning(const char* message)
 		debug_printf("WARNING: %s\n", message);
 
 	if (g_Console) g_Console->InsertMessage(std::string("WARNING: ") + message);
-	*m_InterestingLog << "<p class=\"warning\">WARNING: " << cmessage << "</p>\n";
-	m_InterestingLog->flush();
+	m_InterestingLog << "<p class=\"warning\">WARNING: " << cmessage << "</p>\n";
+	m_InterestingLog.flush();
 
-	*m_MainLog << "<p class=\"warning\">WARNING: " << cmessage << "</p>\n";
-	m_MainLog->flush();
+	m_MainLog << "<p class=\"warning\">WARNING: " << cmessage << "</p>\n";
+	m_MainLog.flush();
 
 	PushRenderMessage(Warning, message);
 }
 
-void CLogger::Render()
+void CLogger::Render(CCanvas2D& canvas)
 {
-	PROFILE3_GPU("logger");
+	PROFILE3("logger");
 
 	CleanupRenderQueue();
 
-	CStrIntern font_name("mono-stroke-10");
-	CFontMetrics font(font_name);
-	int lineSpacing = font.GetLineSpacing();
+	CStrIntern font_name{"mono-stroke-10"};
+	CFontMetrics font{font_name};
+	float height{font.GetHeight()};
 
 	CTextRenderer textRenderer;
-	textRenderer.SetCurrentFont(font_name);
+	textRenderer.SetCurrentFont(font_name, CStrIntern{});
 	textRenderer.SetCurrentColor(CColor(1.0f, 1.0f, 1.0f, 1.0f));
 
 	// Offset by an extra 35px vertically to avoid the top bar.
-	textRenderer.Translate(4.0f, 35.0f + lineSpacing);
+	textRenderer.Translate(4.0f, 35.0f + height);
 
 	// (Lock must come after loading the CFont, since that might log error messages
 	// and attempt to lock the mutex recursively which is forbidden)
@@ -251,10 +220,9 @@ void CLogger::Render()
 
 		textRenderer.ResetTranslate(savedTranslate);
 
-		textRenderer.Translate(0.0f, (float)lineSpacing);
+		textRenderer.Translate(0.0f, height);
 	}
 
-	CCanvas2D canvas;
 	canvas.DrawText(textRenderer);
 }
 
@@ -310,31 +278,42 @@ void CLogger::CleanupRenderQueue()
 		m_RenderMessages.erase(m_RenderMessages.begin(), m_RenderMessages.end() - RENDER_LIMIT);
 }
 
-TestLogger::TestLogger()
-{
-	m_OldLogger = g_Logger;
-	g_Logger = new CLogger(&m_Stream, &blackHoleStream, false, false);
-}
+CLogger::ScopedReplacement::ScopedReplacement(std::ostream& mainLog, std::ostream& interestingLog,
+	const bool useDebugPrintf) :
+	m_ThisLogger{mainLog, interestingLog, useDebugPrintf},
+	m_OldLogger{std::exchange(g_Logger, &m_ThisLogger)}
+{}
 
-TestLogger::~TestLogger()
+CLogger::ScopedReplacement::~ScopedReplacement()
 {
-	delete g_Logger;
 	g_Logger = m_OldLogger;
 }
+
+namespace
+{
+std::ofstream OpenLogFile(const wchar_t* filePrefix, const char* logName)
+{
+	OsPath path{psLogDir() / (filePrefix + g_UniqueLogPostfix + L".html")};
+	debug_printf("FILES| %s written to '%s'\n", logName, path.string8().c_str());
+	return std::ofstream{OsString(path), std::ofstream::trunc};
+}
+}
+
+FileLogger::FileLogger() :
+	m_MainLog{OpenLogFile(L"mainlog", "Main log")},
+	m_InterestingLog{OpenLogFile(L"interestinglog", "Interesting log")},
+	m_ScopedReplacement{m_MainLog, m_InterestingLog, true}
+{}
+
+TestLogger::TestLogger() :
+	m_ScopedReplacement{m_Stream, blackHoleStream, false}
+{}
 
 std::string TestLogger::GetOutput()
 {
 	return m_Stream.str();
 }
 
-TestStdoutLogger::TestStdoutLogger()
-{
-	m_OldLogger = g_Logger;
-	g_Logger = new CLogger(&std::cout, &blackHoleStream, false, false);
-}
-
-TestStdoutLogger::~TestStdoutLogger()
-{
-	delete g_Logger;
-	g_Logger = m_OldLogger;
-}
+TestStdoutLogger::TestStdoutLogger() :
+	m_ScopedReplacement{std::cout, blackHoleStream, false}
+{}

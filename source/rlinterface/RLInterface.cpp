@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,28 +22,35 @@
 #include "rlinterface/RLInterface.h"
 
 #include "gui/GUIManager.h"
+#include "lib/debug.h"
+#include "lib/types.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
+#include "ps/Errors.h"
 #include "ps/Game.h"
 #include "ps/GameSetup/GameSetup.h"
 #include "ps/Loader.h"
+#include "scriptinterface/JSON.h"
 #include "scriptinterface/Object.h"
 #include "scriptinterface/ScriptInterface.h"
-#include "scriptinterface/JSON.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "simulation2/Simulation2.h"
 #include "simulation2/components/ICmpAIInterface.h"
 #include "simulation2/components/ICmpTemplateManager.h"
+#include "simulation2/system/Component.h"
 #include "simulation2/system/LocalTurnManager.h"
+#include "simulation2/system/TurnManager.h"
 
-#include <queue>
+#include <cstdlib>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
 #include <sstream>
-#include <tuple>
-
-// Globally accessible pointer to the RL Interface.
-std::unique_ptr<RL::Interface> g_RLInterface;
+#include <utility>
 
 namespace RL
 {
-Interface::Interface(const char* server_address) : m_GameMessage({GameMessageType::None})
+Interface::Interface(const char* server_address)
 {
 	LOGMESSAGERENDER("Starting RL interface HTTP server");
 
@@ -52,8 +59,14 @@ Interface::Interface(const char* server_address) : m_GameMessage({GameMessageTyp
 		"num_threads", "1",
 		nullptr
 	};
-	mg_context* mgContext = mg_start(MgCallback, this, options);
-	ENSURE(mgContext);
+	m_Context = mg_start(MgCallback, this, options);
+	if (!m_Context)
+		throw SetupError{};
+}
+
+Interface::~Interface()
+{
+	mg_stop(m_Context);
 }
 
 // Interactions with the game engine (g_Game) must be done in the main

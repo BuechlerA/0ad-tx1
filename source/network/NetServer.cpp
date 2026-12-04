@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,35 +19,55 @@
 
 #include "NetServer.h"
 
-#include "NetClient.h"
-#include "NetMessage.h"
-#include "NetSession.h"
-#include "NetServerTurnManager.h"
-#include "NetStats.h"
-
+#include "lib/code_generation.h"
+#include "lib/debug.h"
 #include "lib/external_libraries/enet.h"
+#include "lib/secure_crt.h"
+#include "lib/status.h"
 #include "lib/types.h"
+#include "lib/utf8.h"
+#include "network/FSM.h"
+#include "network/NetEnet.h"
+#include "network/NetFileTransfer.h"
+#include "network/NetHost.h"
+#include "network/NetMessage.h"
+#include "network/NetProtocol.h"
+#include "network/NetServerTurnManager.h"
+#include "network/NetSession.h"
+#include "network/NetStats.h"
 #include "network/StunClient.h"
 #include "ps/CLogger.h"
 #include "ps/ConfigDB.h"
 #include "ps/GUID.h"
 #include "ps/Hashing.h"
-#include "ps/Profile.h"
+#include "ps/ProfileViewer.h"
+#include "ps/Profiler2.h"
 #include "ps/Threading.h"
+#include "ps/algorithm.h"
+#include "scriptinterface/JSON.h"
+#include "scriptinterface/Object.h"
 #include "scriptinterface/ScriptContext.h"
 #include "scriptinterface/ScriptInterface.h"
-#include "scriptinterface/JSON.h"
-#include "simulation2/Simulation2.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "simulation2/system/TurnManager.h"
 
+#include <algorithm>
+#include <cstring>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <utility>
+
 #if CONFIG2_MINIUPNPC
-#include <miniupnpc/miniwget.h>
+#include <miniupnpc/igd_desc_parse.h>
 #include <miniupnpc/miniupnpc.h>
 #include <miniupnpc/upnpcommands.h>
+#include <miniupnpc/upnpdev.h>
 #include <miniupnpc/upnperrors.h>
 #endif
-
-#include <string>
 
 /**
  * Number of peers to allocate for the enet host.
@@ -88,65 +108,13 @@ static CStr DebugName(CNetServerSession* session)
 	return "[" + session->GetGUID().substr(0, 8) + "...]";
 }
 
-/**
- * Async task for receiving the initial game state to be forwarded to another
- * client that is rejoining an in-progress network game.
- */
-class CNetFileReceiveTask_ServerRejoin : public CNetFileReceiveTask
-{
-	NONCOPYABLE(CNetFileReceiveTask_ServerRejoin);
-public:
-	CNetFileReceiveTask_ServerRejoin(CNetServerWorker& server, u32 hostID)
-		: m_Server(server), m_RejoinerHostID(hostID)
-	{
-	}
-
-	virtual void OnComplete()
-	{
-		// We've received the game state from an existing player - now
-		// we need to send it onwards to the newly rejoining player
-
-		// Find the session corresponding to the rejoining host (if any)
-		CNetServerSession* session = NULL;
-		for (CNetServerSession* serverSession : m_Server.m_Sessions)
-		{
-			if (serverSession->GetHostID() == m_RejoinerHostID)
-			{
-				session = serverSession;
-				break;
-			}
-		}
-
-		if (!session)
-		{
-			LOGMESSAGE("Net server: rejoining client disconnected before we sent to it");
-			return;
-		}
-
-		// Store the received state file, and tell the client to start downloading it from us
-		// TODO: this will get kind of confused if there's multiple clients downloading in parallel;
-		// they'll race and get whichever happens to be the latest received by the server,
-		// which should still work but isn't great
-		m_Server.m_JoinSyncFile = m_Buffer;
-
-		// Send the init attributes alongside - these should be correct since the game should be started.
-		CJoinSyncStartMessage message;
-		message.m_InitAttributes = Script::StringifyJSON(ScriptRequest(m_Server.GetScriptInterface()), &m_Server.m_InitAttributes);
-		session->SendMessage(&message);
-	}
-
-private:
-	CNetServerWorker& m_Server;
-	u32 m_RejoinerHostID;
-};
-
 /*
  * XXX: We use some non-threadsafe functions from the worker thread.
- * See http://trac.wildfiregames.com/ticket/654
+ * See https://gitea.wildfiregames.com/0ad/0ad/issues/654
  */
 
-CNetServerWorker::CNetServerWorker(bool useLobbyAuth, int autostartPlayers) :
-	m_AutostartPlayers(autostartPlayers),
+CNetServerWorker::CNetServerWorker(const bool continueSavedGame, const bool useLobbyAuth) :
+	m_ContinuesSavedGame{continueSavedGame},
 	m_LobbyAuth(useLobbyAuth),
 	m_Shutdown(false),
 	m_ScriptInterface(NULL),
@@ -224,7 +192,7 @@ bool CNetServerWorker::SetupConnection(const u16 port)
 	addr.port = port;
 
 	// Create ENet server
-	m_Host = enet_host_create(&addr, MAX_CLIENTS, CHANNEL_COUNT, 0, 0);
+	m_Host = PS::Enet::CreateHost(&addr, MAX_CLIENTS, CHANNEL_COUNT);
 	if (!m_Host)
 	{
 		LOGERROR("Net server: enet_host_create failed");
@@ -242,20 +210,20 @@ bool CNetServerWorker::SetupConnection(const u16 port)
 
 #if CONFIG2_MINIUPNPC
 	// Launch the UPnP thread
-	m_UPnPThread = std::thread(Threading::HandleExceptions<SetupUPnP>::Wrapper);
+	m_UPnPThread = std::thread(Threading::HandleExceptions<SetupUPnP>::Wrapper, port);
 #endif
 
 	return true;
 }
 
 #if CONFIG2_MINIUPNPC
-void CNetServerWorker::SetupUPnP()
+void CNetServerWorker::SetupUPnP(const u16 port)
 {
 	debug_SetThreadName("UPnP");
 
 	// Values we want to set.
 	char psPort[6];
-	sprintf_s(psPort, ARRAY_SIZE(psPort), "%d", PS_DEFAULT_PORT);
+	sprintf_s(psPort, ARRAY_SIZE(psPort), "%d", port);
 	const char* leaseDuration = "0"; // Indefinite/permanent lease duration.
 	const char* description = "0AD Multiplayer";
 	const char* protocall = "UDP";
@@ -283,27 +251,30 @@ void CNetServerWorker::SetupUPnP()
 	};
 
 	// Cached root descriptor URL.
-	std::string rootDescURL;
-	CFG_GET_VAL("network.upnprootdescurl", rootDescURL);
+	const std::string rootDescURL{g_ConfigDB.Get("network.upnprootdescurl", std::string{})};
 	if (!rootDescURL.empty())
 		LOGMESSAGE("Net server: attempting to use cached root descriptor URL: %s", rootDescURL.c_str());
 
 	int ret = 0;
 
 	// Try a cached URL first
-	if (!rootDescURL.empty() && UPNP_GetIGDFromUrl(rootDescURL.c_str(), &urls, &data, internalIPAddress, sizeof(internalIPAddress)))
+	if (!rootDescURL.empty() && UPNP_GetIGDFromUrl(rootDescURL.c_str(), &urls, &data, internalIPAddress, sizeof(internalIPAddress)) && strlen(data.first.controlurl) != 0)
 	{
 		LOGMESSAGE("Net server: using cached IGD = %s", urls.controlURL);
 		ret = 1;
 	}
-	// No cached URL, or it did not respond. Try getting a valid UPnP device for 10 seconds.
+	// No cached URL, or it did not respond. Try discovering the UPnP IGD for 2 seconds.
 #if defined(MINIUPNPC_API_VERSION) && MINIUPNPC_API_VERSION >= 14
-	else if ((devlist = upnpDiscover(10000, 0, 0, 0, 0, 2, 0)) != NULL)
+	else if ((devlist = upnpDiscover(2000, 0, 0, 0, 0, 2, 0)) != NULL)
 #else
-	else if ((devlist = upnpDiscover(10000, 0, 0, 0, 0, 0)) != NULL)
+	else if ((devlist = upnpDiscover(2000, 0, 0, 0, 0, 0)) != NULL)
 #endif
 	{
+#if defined(MINIUPNPC_API_VERSION) && MINIUPNPC_API_VERSION >= 18
+		ret = UPNP_GetValidIGD(devlist, &urls, &data, internalIPAddress, sizeof(internalIPAddress), nullptr, 0);
+#else
 		ret = UPNP_GetValidIGD(devlist, &urls, &data, internalIPAddress, sizeof(internalIPAddress));
+#endif
 		allocatedUrls = ret != 0; // urls is allocated on non-zero return values
 	}
 	else
@@ -321,17 +292,28 @@ void CNetServerWorker::SetupUPnP()
 	case 1:
 		LOGMESSAGE("Net server: found valid IGD = %s", urls.controlURL);
 		break;
+#if defined(MINIUPNPC_API_VERSION) && MINIUPNPC_API_VERSION >= 18
 	case 2:
-		LOGMESSAGE("Net server: found a valid, not connected IGD = %s, will try to continue anyway", urls.controlURL);
+		LOGMESSAGE("Net server: found IGD with reserved IP = %s, will try to continue anyway", urls.controlURL);
 		break;
 	case 3:
+#else
+	case 2:
+#endif
+		LOGMESSAGE("Net server: found a valid, not connected IGD = %s, will try to continue anyway", urls.controlURL);
+		break;
+#if defined(MINIUPNPC_API_VERSION) && MINIUPNPC_API_VERSION >= 18
+	case 4:
+#else
+	case 3:
+#endif
 		LOGMESSAGE("Net server: found a UPnP device unrecognized as IGD = %s, will try to continue anyway", urls.controlURL);
 		break;
 	default:
 		debug_warn(L"Unrecognized return value from UPNP_GetValidIGD");
 	}
 
-	// Try getting our external/internet facing IP. TODO: Display this on the game-setup page for conviniance.
+	// Try getting our external/internet facing IP. TODO: Display this on the game-setup page for convenience.
 	ret = UPNP_GetExternalIPAddress(urls.controlURL, data.first.servicetype, externalIPAddress);
 	if (ret != UPNPCOMMAND_SUCCESS)
 	{
@@ -373,9 +355,9 @@ void CNetServerWorker::SetupUPnP()
 				   externalIPAddress, psPort, protocall, intClient, intPort, duration);
 
 	// Cache root descriptor URL to try to avoid discovery next time.
-	g_ConfigDB.SetValueString(CFG_USER, "network.upnprootdescurl", urls.controlURL);
-	g_ConfigDB.WriteValueToFile(CFG_USER, "network.upnprootdescurl", urls.controlURL);
-	LOGMESSAGE("Net server: cached UPnP root descriptor URL as %s", urls.controlURL);
+	g_ConfigDB.SetValueString(CFG_USER, "network.upnprootdescurl", urls.rootdescURL);
+	g_ConfigDB.WriteValueToFile(CFG_USER, "network.upnprootdescurl", urls.rootdescURL);
+	LOGMESSAGE("Net server: cached UPnP root descriptor URL as %s", urls.rootdescURL);
 
 	freeUPnP();
 }
@@ -390,9 +372,23 @@ bool CNetServerWorker::SendMessage(ENetPeer* peer, const CNetMessage* message)
 	return CNetHost::SendMessage(message, peer, DebugName(session).c_str());
 }
 
-bool CNetServerWorker::Broadcast(const CNetMessage* message, const std::vector<NetServerSessionState>& targetStates)
+bool CNetServerWorker::Multicast(const CNetMessage* message,
+	const std::vector<NetServerSessionState>& targetStates,
+	const std::optional<std::vector<std::string>>& receivers /* = std::nullopt */)
 {
 	ENSURE(m_Host);
+
+	const auto isReceiver = [&](const CNetServerSession& session)
+		{
+			if (!PS::contains(targetStates,
+				static_cast<NetServerSessionState>(session.GetCurrState())))
+			{
+				return false;
+			}
+			if (!receivers)
+				return true;
+			return PS::contains(*receivers, session.GetGUID());
+		};
 
 	bool ok = true;
 
@@ -400,8 +396,7 @@ bool CNetServerWorker::Broadcast(const CNetMessage* message, const std::vector<N
 	// of remote peers; could do it more efficiently if that's a real problem
 
 	for (CNetServerSession* session : m_Sessions)
-		if (std::find(targetStates.begin(), targetStates.end(), static_cast<NetServerSessionState>(session->GetCurrState())) != targetStates.end() &&
-		    !session->SendMessage(message))
+		if (isReceiver(*session) && !session->SendMessage(message))
 			ok = false;
 
 	return ok;
@@ -429,10 +424,6 @@ void CNetServerWorker::Run()
 		if (!RunStep())
 			break;
 
-		// Implement autostart mode
-		if (m_State == SERVER_STATE_PREGAME && (int)m_PlayerAssignments.size() == m_AutostartPlayers)
-			StartGame(Script::StringifyJSON(ScriptRequest(m_ScriptInterface), &m_InitAttributes));
-
 		// Update profiler stats
 		m_Stats->LatchHostState(m_Host);
 	}
@@ -449,7 +440,7 @@ bool CNetServerWorker::RunStep()
 	// (Do as little work as possible while the mutex is held open,
 	// to avoid performance problems and deadlocks.)
 
-	m_ScriptInterface->GetContext()->MaybeIncrementalGC(0.5f);
+	m_ScriptInterface->GetContext().MaybeIncrementalGC();
 
 	ScriptRequest rq(m_ScriptInterface);
 
@@ -653,7 +644,7 @@ void CNetServerWorker::CheckClientConnections()
 	}
 }
 
-void CNetServerWorker::HandleMessageReceive(const CNetMessage* message, CNetServerSession* session)
+void CNetServerWorker::HandleMessageReceive(CNetMessage* message, CNetServerSession* session)
 {
 	// Handle non-FSM messages first
 	Status status = session->GetFileTransferer().HandleMessageReceive(*message);
@@ -664,59 +655,62 @@ void CNetServerWorker::HandleMessageReceive(const CNetMessage* message, CNetServ
 	{
 		CFileTransferRequestMessage* reqMessage = (CFileTransferRequestMessage*)message;
 
-		// Rejoining client got our JoinSyncStart after we received the state from
-		// another client, and has now requested that we forward it to them
+		// A client requested the gamestate. Clients only request the gamestate when we sent them a
+		// JoinSyncStart or a GameSavedStart message. We only send those messages after we received the
+		// gamestate.
+		// For joins and loads the gamestate is in a different format. Send the respective one.
 
-		ENSURE(!m_JoinSyncFile.empty());
-		session->GetFileTransferer().StartResponse(reqMessage->m_RequestID, m_JoinSyncFile);
+		session->GetFileTransferer().StartResponse(reqMessage->m_RequestID,
+			static_cast<CNetFileTransferer::RequestType>(reqMessage->m_RequestType) ==
+				CNetFileTransferer::RequestType::LOADGAME ? m_SavedState : m_JoinSyncFile);
 
 		return;
 	}
 
 	// Update FSM
-	if (!session->Update(message->GetType(), (void*)message))
+	if (!session->Update(message->GetType(), message))
 		LOGERROR("Net server: Error running FSM update (type=%d state=%d)", (int)message->GetType(), (int)session->GetCurrState());
 }
 
 void CNetServerWorker::SetupSession(CNetServerSession* session)
 {
-	void* context = session;
-
 	// Set up transitions for session
 
 	session->AddTransition(NSS_UNCONNECTED, (uint)NMT_CONNECTION_LOST, NSS_UNCONNECTED);
 
 	session->AddTransition(NSS_HANDSHAKE, (uint)NMT_CONNECTION_LOST, NSS_UNCONNECTED);
-	session->AddTransition(NSS_HANDSHAKE, (uint)NMT_CLIENT_HANDSHAKE, NSS_AUTHENTICATE, (void*)&OnClientHandshake, context);
+	session->AddTransition(NSS_HANDSHAKE, (uint)NMT_CLIENT_HANDSHAKE, NSS_AUTHENTICATE, &OnClientHandshake, session);
 
 	session->AddTransition(NSS_LOBBY_AUTHENTICATE, (uint)NMT_CONNECTION_LOST, NSS_UNCONNECTED);
-	session->AddTransition(NSS_LOBBY_AUTHENTICATE, (uint)NMT_AUTHENTICATE, NSS_PREGAME, (void*)&OnAuthenticate, context);
+	session->AddTransition(NSS_LOBBY_AUTHENTICATE, (uint)NMT_AUTHENTICATE, NSS_PREGAME, &OnAuthenticate, session);
 
 	session->AddTransition(NSS_AUTHENTICATE, (uint)NMT_CONNECTION_LOST, NSS_UNCONNECTED);
-	session->AddTransition(NSS_AUTHENTICATE, (uint)NMT_AUTHENTICATE, NSS_PREGAME, (void*)&OnAuthenticate, context);
+	session->AddTransition(NSS_AUTHENTICATE, (uint)NMT_AUTHENTICATE, NSS_PREGAME, &OnAuthenticate, session);
 
-	session->AddTransition(NSS_PREGAME, (uint)NMT_CONNECTION_LOST, NSS_UNCONNECTED, (void*)&OnDisconnect, context);
-	session->AddTransition(NSS_PREGAME, (uint)NMT_CHAT, NSS_PREGAME, (void*)&OnChat, context);
-	session->AddTransition(NSS_PREGAME, (uint)NMT_READY, NSS_PREGAME, (void*)&OnReady, context);
-	session->AddTransition(NSS_PREGAME, (uint)NMT_CLEAR_ALL_READY, NSS_PREGAME, (void*)&OnClearAllReady, context);
-	session->AddTransition(NSS_PREGAME, (uint)NMT_GAME_SETUP, NSS_PREGAME, (void*)&OnGameSetup, context);
-	session->AddTransition(NSS_PREGAME, (uint)NMT_ASSIGN_PLAYER, NSS_PREGAME, (void*)&OnAssignPlayer, context);
-	session->AddTransition(NSS_PREGAME, (uint)NMT_KICKED, NSS_PREGAME, (void*)&OnKickPlayer, context);
-	session->AddTransition(NSS_PREGAME, (uint)NMT_GAME_START, NSS_PREGAME, (void*)&OnGameStart, context);
-	session->AddTransition(NSS_PREGAME, (uint)NMT_LOADED_GAME, NSS_INGAME, (void*)&OnLoadedGame, context);
+	session->AddTransition(NSS_PREGAME, (uint)NMT_CONNECTION_LOST, NSS_UNCONNECTED, &OnDisconnect, session);
+	session->AddTransition(NSS_PREGAME, (uint)NMT_CHAT, NSS_PREGAME, &OnChat, session);
+	session->AddTransition(NSS_PREGAME, (uint)NMT_READY, NSS_PREGAME, &OnReady, session);
+	session->AddTransition(NSS_PREGAME, (uint)NMT_CLEAR_ALL_READY, NSS_PREGAME, &OnClearAllReady, session);
+	session->AddTransition(NSS_PREGAME, (uint)NMT_GAME_SETUP, NSS_PREGAME, &OnGameSetup, session);
+	session->AddTransition(NSS_PREGAME, (uint)NMT_ASSIGN_PLAYER, NSS_PREGAME, &OnAssignPlayer, session);
+	session->AddTransition(NSS_PREGAME, (uint)NMT_KICKED, NSS_PREGAME, &OnKickPlayer, session);
+	session->AddTransition(NSS_PREGAME, (uint)NMT_GAME_START, NSS_PREGAME, &OnGameStart, session);
+	session->AddTransition(NSS_PREGAME, (uint)NMT_SAVED_GAME_START, NSS_PREGAME, &OnSavedGameStart, session);
+	session->AddTransition(NSS_PREGAME, (uint)NMT_LOADED_GAME, NSS_INGAME, &OnLoadedGame, session);
 
-	session->AddTransition(NSS_JOIN_SYNCING, (uint)NMT_KICKED, NSS_JOIN_SYNCING, (void*)&OnKickPlayer, context);
-	session->AddTransition(NSS_JOIN_SYNCING, (uint)NMT_CONNECTION_LOST, NSS_UNCONNECTED, (void*)&OnDisconnect, context);
-	session->AddTransition(NSS_JOIN_SYNCING, (uint)NMT_LOADED_GAME, NSS_INGAME, (void*)&OnJoinSyncingLoadedGame, context);
+	session->AddTransition(NSS_JOIN_SYNCING, (uint)NMT_KICKED, NSS_JOIN_SYNCING, &OnKickPlayer, session);
+	session->AddTransition(NSS_JOIN_SYNCING, (uint)NMT_CONNECTION_LOST, NSS_UNCONNECTED, &OnDisconnect, session);
+	session->AddTransition(NSS_JOIN_SYNCING, (uint)NMT_LOADED_GAME, NSS_INGAME, &OnJoinSyncingLoadedGame, session);
 
-	session->AddTransition(NSS_INGAME, (uint)NMT_REJOINED, NSS_INGAME, (void*)&OnRejoined, context);
-	session->AddTransition(NSS_INGAME, (uint)NMT_KICKED, NSS_INGAME, (void*)&OnKickPlayer, context);
-	session->AddTransition(NSS_INGAME, (uint)NMT_CLIENT_PAUSED, NSS_INGAME, (void*)&OnClientPaused, context);
-	session->AddTransition(NSS_INGAME, (uint)NMT_CONNECTION_LOST, NSS_UNCONNECTED, (void*)&OnDisconnect, context);
-	session->AddTransition(NSS_INGAME, (uint)NMT_CHAT, NSS_INGAME, (void*)&OnChat, context);
-	session->AddTransition(NSS_INGAME, (uint)NMT_SIMULATION_COMMAND, NSS_INGAME, (void*)&OnSimulationCommand, context);
-	session->AddTransition(NSS_INGAME, (uint)NMT_SYNC_CHECK, NSS_INGAME, (void*)&OnSyncCheck, context);
-	session->AddTransition(NSS_INGAME, (uint)NMT_END_COMMAND_BATCH, NSS_INGAME, (void*)&OnEndCommandBatch, context);
+	session->AddTransition(NSS_INGAME, (uint)NMT_REJOINED, NSS_INGAME, &OnRejoined, session);
+	session->AddTransition(NSS_INGAME, (uint)NMT_KICKED, NSS_INGAME, &OnKickPlayer, session);
+	session->AddTransition(NSS_INGAME, (uint)NMT_CLIENT_PAUSED, NSS_INGAME, &OnClientPaused, session);
+	session->AddTransition(NSS_INGAME, (uint)NMT_CONNECTION_LOST, NSS_UNCONNECTED, &OnDisconnect, session);
+	session->AddTransition(NSS_INGAME, (uint)NMT_CHAT, NSS_INGAME, &OnChat, session);
+	session->AddTransition(NSS_INGAME, (uint)NMT_SIMULATION_COMMAND, NSS_INGAME, &OnSimulationCommand, session);
+	session->AddTransition(NSS_INGAME, (uint)NMT_FLARE, NSS_INGAME, &OnFlare, session);
+	session->AddTransition(NSS_INGAME, (uint)NMT_SYNC_CHECK, NSS_INGAME, &OnSyncCheck, session);
+	session->AddTransition(NSS_INGAME, (uint)NMT_END_COMMAND_BATCH, NSS_INGAME, &OnEndCommandBatch, session);
 
 	// Set first state
 	session->SetFirstState(NSS_HANDSHAKE);
@@ -730,11 +724,8 @@ bool CNetServerWorker::HandleConnect(CNetServerSession* session)
 		return false;
 	}
 
-	CSrvHandshakeMessage handshake;
-	handshake.m_Magic = PS_PROTOCOL_MAGIC;
-	handshake.m_ProtocolVersion = PS_PROTOCOL_VERSION;
-	handshake.m_SoftwareVersion = PS_PROTOCOL_VERSION;
-	return session->SendMessage(&handshake);
+    const CSrvHandshakeMessage handshake(CreateHandshake<CSrvHandshakeMessage>());
+    return session->SendMessage(&handshake);
 }
 
 void CNetServerWorker::OnUserJoin(CNetServerSession* session)
@@ -858,7 +849,7 @@ void CNetServerWorker::KickPlayer(const CStrW& playerName, const bool ban)
 	CKickedMessage kickedMessage;
 	kickedMessage.m_Name = playerName;
 	kickedMessage.m_Ban = ban;
-	Broadcast(&kickedMessage, { NSS_PREGAME, NSS_JOIN_SYNCING, NSS_INGAME });
+	Multicast(&kickedMessage, { NSS_PREGAME, NSS_JOIN_SYNCING, NSS_INGAME });
 }
 
 void CNetServerWorker::AssignPlayer(int playerID, const CStr& guid)
@@ -897,7 +888,7 @@ void CNetServerWorker::SendPlayerAssignments()
 {
 	CPlayerAssignmentMessage message;
 	ConstructPlayerAssignmentMessage(message);
-	Broadcast(&message, { NSS_PREGAME, NSS_JOIN_SYNCING, NSS_INGAME });
+	Multicast(&message, { NSS_PREGAME, NSS_JOIN_SYNCING, NSS_INGAME });
 }
 
 const ScriptInterface& CNetServerWorker::GetScriptInterface()
@@ -929,17 +920,22 @@ void CNetServerWorker::ProcessLobbyAuth(const CStr& name, const CStr& token)
 	(*it)->SendMessage(&emptyMessage);
 }
 
-bool CNetServerWorker::OnClientHandshake(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnClientHandshake(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_CLIENT_HANDSHAKE);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	CCliHandshakeMessage* message = (CCliHandshakeMessage*)event->GetParamRef();
 	if (message->m_ProtocolVersion != PS_PROTOCOL_VERSION)
 	{
 		session->Disconnect(NDR_INCORRECT_PROTOCOL_VERSION);
+		return false;
+	}
+
+	if (CheckHandshake(CreateHandshake<CSrvHandshakeMessage>(), *message))
+	{
+		session->Disconnect(NDR_INCORRECT_SOFTWARE_VERSION);
 		return false;
 	}
 
@@ -977,11 +973,10 @@ bool CNetServerWorker::OnClientHandshake(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnAuthenticate(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnAuthenticate(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_AUTHENTICATE);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	// Prohibit joins while the game is loading
@@ -1020,12 +1015,10 @@ bool CNetServerWorker::OnAuthenticate(void* context, CFsmEvent* event)
 		return true;
 	}
 
-	// Either deduplicate or prohibit join if name is in use
-	bool duplicatePlayernames = false;
-	CFG_GET_VAL("network.duplicateplayernames", duplicatePlayernames);
 	// If lobby authentication is enabled, the clients playername has already been registered.
 	// There also can't be any duplicated names.
-	if (!server.m_LobbyAuth && duplicatePlayernames)
+	// Either deduplicate or prohibit join if name is in use
+	if (!server.m_LobbyAuth && g_ConfigDB.Get("network.duplicateplayernames", false))
 		username = server.DeduplicatePlayerName(username);
 	else
 	{
@@ -1047,9 +1040,6 @@ bool CNetServerWorker::OnAuthenticate(void* context, CFsmEvent* event)
 		session->Disconnect(NDR_BANNED);
 		return true;
 	}
-
-	int maxObservers = 0;
-	CFG_GET_VAL("network.observerlimit", maxObservers);
 
 	bool isRejoining = false;
 	bool serverFull = false;
@@ -1086,8 +1076,8 @@ bool CNetServerWorker::OnAuthenticate(void* context, CFsmEvent* event)
 		// Optionally allow everyone or only buddies to join after the game has started
 		if (!isRejoining)
 		{
-			CStr observerLateJoin;
-			CFG_GET_VAL("network.lateobservers", observerLateJoin);
+			const std::string observerLateJoin{
+				g_ConfigDB.Get("network.lateobservers", std::string{})};
 
 			if (observerLateJoin == "everyone")
 			{
@@ -1095,9 +1085,8 @@ bool CNetServerWorker::OnAuthenticate(void* context, CFsmEvent* event)
 			}
 			else if (observerLateJoin == "buddies")
 			{
-				CStr buddies;
-				CFG_GET_VAL("lobby.buddies", buddies);
-				std::wstringstream buddiesStream(wstring_from_utf8(buddies));
+				std::wstringstream buddiesStream(wstring_from_utf8(
+					g_ConfigDB.Get("lobby.buddies", std::string{})));
 				CStrW buddy;
 				while (std::getline(buddiesStream, buddy, L','))
 				{
@@ -1119,7 +1108,8 @@ bool CNetServerWorker::OnAuthenticate(void* context, CFsmEvent* event)
 
 		// Ensure all players will be able to rejoin
 		serverFull = isObserver && (
-			(int) server.m_Sessions.size() - connectedPlayers > maxObservers ||
+			(int) server.m_Sessions.size() - connectedPlayers >
+				g_ConfigDB.Get("network.observerlimit", 0) ||
 			(int) server.m_Sessions.size() + disconnectedPlayers >= MAX_CLIENTS);
 	}
 
@@ -1135,7 +1125,8 @@ bool CNetServerWorker::OnAuthenticate(void* context, CFsmEvent* event)
 	session->SetHostID(newHostID);
 
 	CAuthenticateResultMessage authenticateResult;
-	authenticateResult.m_Code = isRejoining ? ARC_OK_REJOINING : ARC_OK;
+	authenticateResult.m_Code = isRejoining ? ARC_OK_REJOINING :
+		server.m_ContinuesSavedGame ? ARC_OK_SAVED_GAME : ARC_OK;
 	authenticateResult.m_HostID = newHostID;
 	authenticateResult.m_Message = L"Logged in";
 	authenticateResult.m_IsController = 0;
@@ -1154,31 +1145,58 @@ bool CNetServerWorker::OnAuthenticate(void* context, CFsmEvent* event)
 
 	server.OnUserJoin(session);
 
-	if (isRejoining)
-	{
-		ENSURE(server.m_State != SERVER_STATE_UNCONNECTED && server.m_State != SERVER_STATE_PREGAME);
+	if (!isRejoining)
+		return true;
 
-		// Request a copy of the current game state from an existing player,
-		// so we can send it on to the new player
+	ENSURE(server.m_State != SERVER_STATE_UNCONNECTED && server.m_State != SERVER_STATE_PREGAME);
 
-		// Assume session 0 is most likely the local player, so they're
-		// the most efficient client to request a copy from
-		CNetServerSession* sourceSession = server.m_Sessions.at(0);
+	// Request a copy of the current game state from an existing player, so we can send it on to the new
+	// player.
 
-		sourceSession->GetFileTransferer().StartTask(
-			std::shared_ptr<CNetFileReceiveTask>(new CNetFileReceiveTask_ServerRejoin(server, newHostID))
-		);
+	// Assume session 0 is most likely the local player, so they're the most efficient client to request a
+	// copy from.
+	CNetServerSession* sourceSession = server.m_Sessions.at(0);
 
-		session->SetNextState(NSS_JOIN_SYNCING);
-	}
+	sourceSession->GetFileTransferer().StartTask(CNetFileTransferer::RequestType::REJOIN,
+		[&server, newHostID](std::string buffer)
+		{
+			// We've received the game state from an existing player - now we need to send it onwards
+			// to the newly rejoining player.
 
+			const auto sessionIt = std::find_if(server.m_Sessions.begin(), server.m_Sessions.end(),
+				[newHostID](const CNetServerSession* serverSession)
+				{
+					return serverSession->GetHostID() == newHostID;
+				});
+
+			if (sessionIt == server.m_Sessions.end())
+			{
+				LOGMESSAGE("Net server: rejoining client disconnected before we sent to it");
+				return;
+			}
+
+			// Store the received state file, and tell the client to stant downloading it from us.
+			// TODO: The server will get kind of confused if there's multiple clients downloading in
+			// parallel; they'll race and get whichever happens to be the latest received by the
+			// server, which should still work but isn't great.
+			server.m_JoinSyncFile = std::move(buffer);
+
+			// Send the init attributes alongside - these should be correct since the game should be
+			// started.
+			CJoinSyncStartMessage message;
+			message.m_InitAttributes = Script::StringifyJSON(
+				ScriptRequest{server.GetScriptInterface()}, &server.m_InitAttributes);
+			(*sessionIt)->SendMessage(&message);
+		});
+
+	session->SetNextState(NSS_JOIN_SYNCING);
 	return true;
 }
-bool CNetServerWorker::OnSimulationCommand(void* context, CFsmEvent* event)
+
+bool CNetServerWorker::OnSimulationCommand(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_SIMULATION_COMMAND);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	CSimulationMessage* message = (CSimulationMessage*)event->GetParamRef();
@@ -1201,7 +1219,7 @@ bool CNetServerWorker::OnSimulationCommand(void* context, CFsmEvent* event)
 
 	// Send it back to all clients that have finished
 	// the loading screen (and the synchronization when rejoining)
-	server.Broadcast(message, { NSS_INGAME });
+	server.Multicast(message, { NSS_INGAME });
 
 	// Save all the received commands
 	if (server.m_SavedCommands.size() < message->m_Turn + 1)
@@ -1212,11 +1230,22 @@ bool CNetServerWorker::OnSimulationCommand(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnSyncCheck(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnFlare(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
+{
+	ENSURE(event->GetType() == (uint)NMT_FLARE);
+
+	CNetServerWorker& server = session->GetServer();
+	CFlareMessage* message = (CFlareMessage*)event->GetParamRef();
+	message->m_GUID = session->GetGUID();
+	server.Multicast(message, { NSS_INGAME });
+
+	return true;
+}
+
+bool CNetServerWorker::OnSyncCheck(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_SYNC_CHECK);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	CSyncCheckMessage* message = (CSyncCheckMessage*)event->GetParamRef();
@@ -1225,11 +1254,10 @@ bool CNetServerWorker::OnSyncCheck(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnEndCommandBatch(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnEndCommandBatch(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_END_COMMAND_BATCH);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	CEndCommandBatchMessage* message = (CEndCommandBatchMessage*)event->GetParamRef();
@@ -1239,27 +1267,36 @@ bool CNetServerWorker::OnEndCommandBatch(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnChat(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnChat(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_CHAT);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	CChatMessage* message = (CChatMessage*)event->GetParamRef();
 
-	message->m_GUID = session->GetGUID();
+	message->m_SenderGUID = session->GetGUID();
 
-	server.Broadcast(message, { NSS_PREGAME, NSS_INGAME });
+	const std::vector<NetServerSessionState> receivingStates{NSS_PREGAME, NSS_INGAME};
+	const std::vector messageReceivers{std::exchange(message->m_Receivers, {})};
+
+	if (messageReceivers.empty())
+		server.Multicast(message, receivingStates);
+	else
+	{
+		auto receivers = std::make_optional<std::vector<std::string>>();
+		std::transform(messageReceivers.begin(), messageReceivers.end(), std::back_inserter(*receivers),
+			std::mem_fn(&CChatMessage::S_m_Receivers::m_ReceiverGUID));
+		server.Multicast(message, receivingStates, std::move(receivers));
+	}
 
 	return true;
 }
 
-bool CNetServerWorker::OnReady(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnReady(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_READY);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	// Occurs if a client presses not-ready
@@ -1269,18 +1306,17 @@ bool CNetServerWorker::OnReady(void* context, CFsmEvent* event)
 
 	CReadyMessage* message = (CReadyMessage*)event->GetParamRef();
 	message->m_GUID = session->GetGUID();
-	server.Broadcast(message, { NSS_PREGAME });
+	server.Multicast(message, { NSS_PREGAME });
 
 	server.m_PlayerAssignments[message->m_GUID].m_Status = message->m_Status;
 
 	return true;
 }
 
-bool CNetServerWorker::OnClearAllReady(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnClearAllReady(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_CLEAR_ALL_READY);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	if (session->GetGUID() == server.m_ControllerGUID)
@@ -1289,11 +1325,10 @@ bool CNetServerWorker::OnClearAllReady(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnGameSetup(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnGameSetup(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_GAME_SETUP);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	// Changing the settings after gamestart is not implemented and would cause an Out-of-sync error.
@@ -1308,15 +1343,14 @@ bool CNetServerWorker::OnGameSetup(void* context, CFsmEvent* event)
 	if (session->GetGUID() == server.m_ControllerGUID)
 	{
 		CGameSetupMessage* message = (CGameSetupMessage*)event->GetParamRef();
-		server.Broadcast(message, { NSS_PREGAME });
+		server.Multicast(message, { NSS_PREGAME });
 	}
 	return true;
 }
 
-bool CNetServerWorker::OnAssignPlayer(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnAssignPlayer(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_ASSIGN_PLAYER);
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	if (session->GetGUID() == server.m_ControllerGUID)
@@ -1327,10 +1361,9 @@ bool CNetServerWorker::OnAssignPlayer(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnGameStart(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnGameStart(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_GAME_START);
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	if (session->GetGUID() != server.m_ControllerGUID)
@@ -1341,11 +1374,29 @@ bool CNetServerWorker::OnGameStart(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnLoadedGame(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnSavedGameStart(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
+{
+	ENSURE(event->GetType() == static_cast<uint>(NMT_SAVED_GAME_START));
+	CNetServerWorker& server{session->GetServer()};
+
+	if (session->GetGUID() != server.m_ControllerGUID)
+		return true;
+
+	CGameSavedStartMessage* message = static_cast<CGameSavedStartMessage*>(event->GetParamRef());
+	session->GetFileTransferer().StartTask(CNetFileTransferer::RequestType::LOADGAME,
+		[&server, initAttributes = std::move(message->m_InitAttributes)](std::string buffer)
+		{
+			server.m_SavedState = std::move(buffer);
+
+			server.StartSavedGame(initAttributes);
+		});
+	return true;
+}
+
+bool CNetServerWorker::OnLoadedGame(CNetServerSession* loadedSession, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_LOADED_GAME);
 
-	CNetServerSession* loadedSession = (CNetServerSession*)context;
 	CNetServerWorker& server = loadedSession->GetServer();
 
 	// We're in the loading state, so wait until every client has loaded
@@ -1365,14 +1416,18 @@ bool CNetServerWorker::OnLoadedGame(void* context, CFsmEvent* event)
 			message.m_Clients.push_back(client);
 		}
 
+	// If no other player is loading the server can clear the savestate
+	if (message.m_Clients.empty())
+		server.m_SavedState.clear();
+
 	// Send to the client who has loaded the game but did not reach the NSS_INGAME state yet
 	loadedSession->SendMessage(&message);
-	server.Broadcast(&message, { NSS_INGAME });
+	server.Multicast(&message, { NSS_INGAME });
 
 	return true;
 }
 
-bool CNetServerWorker::OnJoinSyncingLoadedGame(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnJoinSyncingLoadedGame(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	// A client rejoining an in-progress game has now finished loading the
 	// map and deserialized the initial state.
@@ -1387,7 +1442,6 @@ bool CNetServerWorker::OnJoinSyncingLoadedGame(void* context, CFsmEvent* event)
 
 	ENSURE(event->GetType() == (uint)NMT_LOADED_GAME);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	CLoadedGameMessage* message = (CLoadedGameMessage*)event->GetParamRef();
@@ -1425,18 +1479,17 @@ bool CNetServerWorker::OnJoinSyncingLoadedGame(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnRejoined(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnRejoined(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	// A client has finished rejoining and the loading screen disappeared.
 	ENSURE(event->GetType() == (uint)NMT_REJOINED);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	// Inform everyone of the client having rejoined
 	CRejoinedMessage* message = (CRejoinedMessage*)event->GetParamRef();
 	message->m_GUID = session->GetGUID();
-	server.Broadcast(message, { NSS_INGAME });
+	server.Multicast(message, { NSS_INGAME });
 
 	// Send all pausing players to the rejoined client.
 	for (const CStr& guid : server.m_PausingPlayers)
@@ -1450,11 +1503,10 @@ bool CNetServerWorker::OnRejoined(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnKickPlayer(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnKickPlayer(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_KICKED);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	if (session->GetGUID() == server.m_ControllerGUID)
@@ -1465,11 +1517,10 @@ bool CNetServerWorker::OnKickPlayer(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnDisconnect(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnDisconnect(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_CONNECTION_LOST);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	server.OnUserLeave(session);
@@ -1477,11 +1528,10 @@ bool CNetServerWorker::OnDisconnect(void* context, CFsmEvent* event)
 	return true;
 }
 
-bool CNetServerWorker::OnClientPaused(void* context, CFsmEvent* event)
+bool CNetServerWorker::OnClientPaused(CNetServerSession* session, CFsmEvent<CNetMessage*>* event)
 {
 	ENSURE(event->GetType() == (uint)NMT_CLIENT_PAUSED);
 
-	CNetServerSession* session = (CNetServerSession*)context;
 	CNetServerWorker& server = session->GetServer();
 
 	CClientPausedMessage* message = (CClientPausedMessage*)event->GetParamRef();
@@ -1525,13 +1575,13 @@ bool CNetServerWorker::CheckGameLoadStatus(CNetServerSession* changedSession)
 	loaded.m_CurrentTurn = 0;
 
 	// Notice the changedSession is still in the NSS_PREGAME state
-	Broadcast(&loaded, { NSS_PREGAME, NSS_INGAME });
+	Multicast(&loaded, { NSS_PREGAME, NSS_INGAME });
 
 	m_State = SERVER_STATE_INGAME;
 	return true;
 }
 
-void CNetServerWorker::StartGame(const CStr& initAttribs)
+void CNetServerWorker::PreStartGame(const CStr& initAttribs)
 {
 	for (std::pair<const CStr, PlayerAssignment>& player : m_PlayerAssignments)
 		if (player.second.m_Enabled && player.second.m_PlayerID != -1 && player.second.m_Status == 0)
@@ -1544,6 +1594,21 @@ void CNetServerWorker::StartGame(const CStr& initAttribs)
 
 	for (CNetServerSession* session : m_Sessions)
 	{
+		// InitialiseClient makes the NetServerTurnManager wait for this client.
+		// But we only want to wait for clients who have passed authentication, i.e. who have the correct password.
+		// Therefore we may not call InitialiseClient for unauthenticated clients.
+		if (session->GetCurrState() != NSS_PREGAME)
+		{
+			// We only support clients joining before or after, not during the loading screen.
+			// Therefore we have to disconnect clients who did not complete the authentication yet.
+			LOGMESSAGE("Dropping client (%s / %s / %d) not in NSS_PREGAME when starting the game",
+				session->GetUserName().ToUTF8().c_str(),
+				session->GetGUID().c_str(),
+				session->GetHostID());
+			session->Disconnect(NDR_SERVER_LOADING);
+			continue;
+		}
+
 		// Special case: the controller shouldn't be treated as an observer in any case.
 		bool isObserver = m_PlayerAssignments[session->GetGUID()].m_PlayerID == -1 && m_ControllerGUID != session->GetGUID();
 		m_ServerTurnManager->InitialiseClient(session->GetHostID(), 0, isObserver);
@@ -1562,10 +1627,24 @@ void CNetServerWorker::StartGame(const CStr& initAttribs)
 
 	// Update init attributes. They should no longer change.
 	Script::ParseJSON(ScriptRequest(m_ScriptInterface), initAttribs, &m_InitAttributes);
+}
+
+void CNetServerWorker::StartGame(const CStr& initAttribs)
+{
+	PreStartGame(initAttribs);
 
 	CGameStartMessage gameStart;
 	gameStart.m_InitAttributes = initAttribs;
-	Broadcast(&gameStart, { NSS_PREGAME });
+	Multicast(&gameStart, { NSS_PREGAME });
+}
+
+void CNetServerWorker::StartSavedGame(const CStr& initAttribs)
+{
+	PreStartGame(initAttribs);
+
+	CGameSavedStartMessage gameSavedStart;
+	gameSavedStart.m_InitAttributes = initAttribs;
+	Multicast(&gameSavedStart, { NSS_PREGAME });
 }
 
 CStrW CNetServerWorker::SanitisePlayerName(const CStrW& original)
@@ -1624,20 +1703,15 @@ void CNetServerWorker::SendHolePunchingMessage(const CStr& ipStr, u16 port)
 
 
 
-CNetServer::CNetServer(bool useLobbyAuth, int autostartPlayers) :
-	m_Worker(new CNetServerWorker(useLobbyAuth, autostartPlayers)),
-	m_LobbyAuth(useLobbyAuth), m_UseSTUN(false), m_PublicIp(""), m_PublicPort(20595), m_Password()
+CNetServer::CNetServer(const bool continueSavedGame, const bool useLobbyAuth) :
+	m_Worker{new CNetServerWorker{continueSavedGame, useLobbyAuth}},
+	m_LobbyAuth(useLobbyAuth), m_PublicIp(""), m_PublicPort(20595), m_Password()
 {
 }
 
 CNetServer::~CNetServer()
 {
 	delete m_Worker;
-}
-
-bool CNetServer::GetUseSTUN() const
-{
-	return m_UseSTUN;
 }
 
 bool CNetServer::UseLobbyAuth() const
@@ -1668,16 +1742,8 @@ u16 CNetServer::GetLocalPort() const
 	return m_Worker->m_Host->address.port;
 }
 
-void CNetServer::SetConnectionData(const CStr& ip, const u16 port)
+bool CNetServer::SetConnectionData()
 {
-	m_PublicIp = ip;
-	m_PublicPort = port;
-	m_UseSTUN = false;
-}
-
-bool CNetServer::SetConnectionDataViaSTUN()
-{
-	m_UseSTUN = true;
 	std::lock_guard<std::mutex> lock(m_Worker->m_WorkerMutex);
 	if (!m_Worker->m_Host)
 		return false;

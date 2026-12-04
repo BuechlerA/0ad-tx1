@@ -2,8 +2,9 @@
 <effect>
     <technique>
         <require shaders="glsl"/>
+        <require shaders="spirv"/>
         <sort_by_distance/>
-        <pass shader="glsl/model_water">
+        <pass shader="model_water">
             <define name="USE_TRANSPARENT" value="1"/>
             <define name="USE_SPECULAR" value="1"/>
             <define name="USE_NORMAL_MAP" value="1"/>

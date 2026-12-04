@@ -1,4 +1,4 @@
-/* Copyright (C) 2017 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -16,16 +16,16 @@
  */
 
 #include "precompiled.h"
+
 #include "NetMessage.h"
 
 #include "ps/CLogger.h"
 
-#include "ps/Game.h"
-#include "simulation2/Simulation2.h"
+#include <string>
 
 #undef ALLNETMSGS_DONT_CREATE_NMTS
 #define ALLNETMSGS_IMPLEMENT
-#include "NetMessages.h"
+#include "network/NetMessages.h"
 
 CNetMessage::CNetMessage()
 {
@@ -183,6 +183,10 @@ CNetMessage* CNetMessageFactory::CreateMessage(const void* pData,
 		pNewMessage = new CGameStartMessage;
 		break;
 
+	case NMT_SAVED_GAME_START:
+		pNewMessage = new CGameSavedStartMessage;
+		break;
+
 	case NMT_END_COMMAND_BATCH:
 		pNewMessage = new CEndCommandBatchMessage;
 		break;
@@ -207,6 +211,10 @@ CNetMessage* CNetMessageFactory::CreateMessage(const void* pData,
 		pNewMessage = new CSimulationMessage(scriptInterface);
 		break;
 
+	case NMT_FLARE:
+		pNewMessage = new CFlareMessage;
+		break;
+
 	case NMT_CLEAR_ALL_READY:
 		pNewMessage = new CClearAllReadyMessage;
 		break;
@@ -216,7 +224,8 @@ CNetMessage* CNetMessageFactory::CreateMessage(const void* pData,
 		break;
 
 	default:
-		LOGERROR("CNetMessageFactory::CreateMessage(): Unknown message type '%d' received", header.GetType());
+		LOGERROR("CNetMessageFactory::CreateMessage(): Unknown message type '%d' received",
+			static_cast<int>(header.GetType()));
 		break;
 	}
 

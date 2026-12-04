@@ -6,8 +6,16 @@
       <AttackName>Trunk</AttackName>
       <Damage>
         <Hack>60</Hack>
-        <Crush>240</Crush>
+        <Crush>90</Crush>
       </Damage>
+      <Splash>
+        <Shape>Circular</Shape>
+        <Range>2</Range>
+        <FriendlyFire>false</FriendlyFire>
+        <Damage>
+          <Hack>45</Hack>
+        </Damage>
+      </Splash>
       <MaxRange>5</MaxRange>
       <PrepareTime>750</PrepareTime>
       <RepeatTime>1500</RepeatTime>
@@ -59,6 +67,7 @@
       <select>actor/fauna/animal/elephant_select.xml</select>
       <order_walk>actor/fauna/animal/elephant_order.xml</order_walk>
       <order_attack>actor/fauna/animal/elephant_attack_order.xml</order_attack>
+      <order_attack_move>actor/fauna/animal/elephant_attack_order.xml</order_attack_move>
       <order_gather>actor/fauna/animal/elephant_order.xml</order_gather>
       <order_garrison>actor/fauna/animal/elephant_order.xml</order_garrison>
       <attack_melee>actor/fauna/animal/elephant_attack.xml</attack_melee>
@@ -73,5 +82,7 @@
   </StatusBars>
   <UnitMotion>
     <PassabilityClass>large</PassabilityClass>
+    <Acceleration op="mul">0.5</Acceleration>
+    <Weight op="mul">5.0</Weight>
   </UnitMotion>
 </Entity>

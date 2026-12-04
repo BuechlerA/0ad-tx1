@@ -1,6 +1,7 @@
 Engine.LoadHelperScript("Player.js");
 Engine.LoadComponentScript("interfaces/Builder.js");
 Engine.LoadComponentScript("interfaces/Cost.js");
+Engine.LoadComponentScript("interfaces/Diplomacy.js");
 Engine.LoadComponentScript("interfaces/Foundation.js");
 Engine.LoadComponentScript("interfaces/Health.js");
 Engine.LoadComponentScript("interfaces/Repairable.js");
@@ -28,7 +29,7 @@ Engine.RegisterGlobal("ApplyValueModificationsToEntity", (prop, oVal, ent) => oV
 
 function testEntitiesList()
 {
-	let cmpBuilder = ConstructComponent(builderId, "Builder", {
+	const cmpBuilder = ConstructComponent(builderId, "Builder", {
 		"Rate": "1.0",
 		"Entities": { "_string": "structures/{civ}/barracks structures/{civ}/civil_centre structures/{native}/house" }
 	});
@@ -40,9 +41,12 @@ function testEntitiesList()
 	});
 
 	AddMock(playerEntityID, IID_Player, {
-		"GetCiv": () => "iber",
 		"GetDisabledTemplates": () => ({}),
 		"GetPlayerID": () => playerId
+	});
+
+	AddMock(playerEntityID, IID_Identity, {
+		"GetCiv": () => "iber",
 	});
 
 	AddMock(builderId, IID_Ownership, {
@@ -66,7 +70,6 @@ function testEntitiesList()
 	});
 
 	AddMock(playerEntityID, IID_Player, {
-		"GetCiv": () => "iber",
 		"GetDisabledTemplates": () => ({ "structures/athen/barracks": true }),
 		"GetPlayerID": () => playerId
 	});
@@ -74,7 +77,6 @@ function testEntitiesList()
 	TS_ASSERT_UNEVAL_EQUALS(cmpBuilder.GetEntitiesList(), ["structures/iber/barracks", "structures/iber/civil_centre", "structures/iber/house"]);
 
 	AddMock(playerEntityID, IID_Player, {
-		"GetCiv": () => "iber",
 		"GetDisabledTemplates": () => ({ "structures/iber/barracks": true }),
 		"GetPlayerID": () => playerId
 	});
@@ -82,9 +84,12 @@ function testEntitiesList()
 	TS_ASSERT_UNEVAL_EQUALS(cmpBuilder.GetEntitiesList(), ["structures/iber/civil_centre", "structures/iber/house"]);
 
 	AddMock(playerEntityID, IID_Player, {
-		"GetCiv": () => "athen",
 		"GetDisabledTemplates": () => ({ "structures/athen/barracks": true }),
 		"GetPlayerID": () => playerId
+	});
+
+	AddMock(playerEntityID, IID_Identity, {
+		"GetCiv": () => "athen",
 	});
 
 	TS_ASSERT_UNEVAL_EQUALS(cmpBuilder.GetEntitiesList(), ["structures/athen/civil_centre", "structures/iber/house"]);
@@ -101,12 +106,12 @@ testEntitiesList();
 
 function testBuildingFoundation()
 {
-	let cmpBuilder = ConstructComponent(builderId, "Builder", {
+	const cmpBuilder = ConstructComponent(builderId, "Builder", {
 		"Rate": "1.0",
 		"Entities": { "_string": "" }
 	});
 
-	AddMock(playerEntityID, IID_Player, {
+	AddMock(playerEntityID, IID_Diplomacy, {
 		"IsAlly": (p) => p == playerId
 	});
 
@@ -123,7 +128,7 @@ function testBuildingFoundation()
 		"AddBuilder": () => {}
 	});
 
-	let cmpTimer = ConstructComponent(SYSTEM_ENTITY, "Timer");
+	const cmpTimer = ConstructComponent(SYSTEM_ENTITY, "Timer");
 
 	TS_ASSERT(cmpBuilder.StartRepairing(target));
 	cmpTimer.OnUpdate({ "turnLength": 1 });
@@ -136,11 +141,11 @@ testBuildingFoundation();
 
 function testRepairing()
 {
-	AddMock(playerEntityID, IID_Player, {
+	AddMock(playerEntityID, IID_Diplomacy, {
 		"IsAlly": (p) => p == playerId
 	});
 
-	let cmpBuilder = ConstructComponent(builderId, "Builder", {
+	const cmpBuilder = ConstructComponent(builderId, "Builder", {
 		"Rate": "1.0",
 		"Entities": { "_string": "" }
 	});
@@ -153,7 +158,7 @@ function testRepairing()
 		"GetBuildTime": () => 100
 	});
 
-	let cmpTargetHealth = ConstructComponent(target, "Health", {
+	const cmpTargetHealth = ConstructComponent(target, "Health", {
 		"Max": 100,
 		"RegenRate": 0,
 		"IdleRegenRate": 0,
@@ -164,11 +169,11 @@ function testRepairing()
 	cmpTargetHealth.SetHitpoints(50);
 
 	DeleteMock(target, IID_Foundation);
-	let cmpTargetRepairable = ConstructComponent(target, "Repairable", {
+	const cmpTargetRepairable = ConstructComponent(target, "Repairable", {
 		"RepairTimeRatio": 1,
 	});
 
-	let cmpTimer = ConstructComponent(SYSTEM_ENTITY, "Timer");
+	const cmpTimer = ConstructComponent(SYSTEM_ENTITY, "Timer");
 
 	TS_ASSERT(cmpTargetRepairable.IsRepairable());
 	TS_ASSERT(cmpBuilder.StartRepairing(target));

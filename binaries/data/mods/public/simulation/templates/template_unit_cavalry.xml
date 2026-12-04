@@ -3,7 +3,7 @@
   <Attack>
     <Capture>
       <AttackName>Capture</AttackName>
-      <Capture>2.5</Capture>
+      <Capture>1.75</Capture>
       <MaxRange>4</MaxRange>
       <RepeatTime>1000</RepeatTime>
       <RestrictedClasses datatype="tokens">Field Palisade Wall</RestrictedClasses>
@@ -14,6 +14,7 @@
         <Hack>1000</Hack>
       </Damage>
       <MaxRange>2</MaxRange>
+      <PrepareTime>900</PrepareTime>
       <RepeatTime>1000</RepeatTime>
       <RestrictedClasses datatype="tokens">!Domestic</RestrictedClasses>
     </Slaughter>
@@ -33,9 +34,6 @@
     <Rank>Basic</Rank>
     <Classes datatype="tokens">Human FastMoving CitizenSoldier</Classes>
     <VisibleClasses datatype="tokens">Citizen Soldier Cavalry</VisibleClasses>
-    <Formations datatype="tokens">
-      special/formations/wedge
-    </Formations>
   </Identity>
   <Loot>
     <xp>130</xp>
@@ -53,7 +51,7 @@
   <Resistance>
     <Entity>
       <Damage>
-        <Hack>3</Hack>
+        <Hack>2</Hack>
         <Pierce>1</Pierce>
         <Crush>15</Crush>
       </Damage>
@@ -81,6 +79,7 @@
     <SoundGroups>
       <attack_slaughter>attack/weapon/sword_attack.xml</attack_slaughter>
       <order_attack>voice/{lang}/civ/civ_{phenotype}_attack.xml</order_attack>
+      <order_attack_move>voice/{lang}/civ/civ_{phenotype}_attack.xml</order_attack_move>
       <order_garrison>voice/{lang}/civ/civ_{phenotype}_garrison.xml</order_garrison>
       <order_gather>voice/{lang}/civ/civ_{phenotype}_gather.xml</order_gather>
       <order_walk>voice/{lang}/civ/civ_{phenotype}_walk.xml</order_walk>
@@ -95,11 +94,16 @@
   <StatusBars>
     <HeightOffset>7.0</HeightOffset>
   </StatusBars>
+  <UnitAI>
+    <Formations datatype="tokens">
+      special/formations/wedge
+    </Formations>
+  </UnitAI>
   <UnitMotion>
     <WalkSpeed op="mul">2</WalkSpeed>
     <RunMultiplier>1.4</RunMultiplier>
   </UnitMotion>
   <Vision>
-    <Range>92</Range>
+    <Range>80</Range>
   </Vision>
 </Entity>

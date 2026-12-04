@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -23,8 +23,14 @@
 #define INCLUDED_SKYMANAGER
 
 #include "graphics/Texture.h"
+#include "ps/CStr.h"
+#include "renderer/VertexArray.h"
 
 #include <vector>
+
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class ITexture; }
+namespace Renderer::Backend { class IVertexInputLayout; }
 
 /**
  * Class SkyManager: Maintain sky settings and textures, and render the sky.
@@ -37,7 +43,8 @@ public:
 	/**
 	 * Render the sky.
 	 */
-	void RenderSky();
+	void RenderSky(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
 	 * Return the currently selected sky set name.
@@ -47,13 +54,10 @@ public:
 		return m_SkySet;
 	}
 
-	GLuint GetSkyCube()
-	{
-		return m_SkyCubeMap;
-	}
+	Renderer::Backend::ITexture* GetSkyCube();
 
 	/**
-	 * Set the sky set name, potentially loading the textures.
+	 * Set the sky set name.
 	 */
 	void SetSkySet(const CStrW& name);
 
@@ -63,20 +67,26 @@ public:
 	 */
 	std::vector<CStrW> GetSkySets() const;
 
-	bool GetRenderSky() const
+	bool IsSkyVisible() const
 	{
-		return m_RenderSky;
+		return m_SkyVisible;
 	}
 
-	void SetRenderSky(bool value)
+	void SetSkyVisible(bool value)
 	{
-		m_RenderSky = value;
+		m_SkyVisible = value;
 	}
+
+	/**
+	 * Load all sky textures from files and upload to GPU.
+	 */
+	void LoadAndUploadSkyTexturesIfNeeded(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 private:
-	void LoadSkyTextures();
+	void CreateSkyCube();
 
-	bool m_RenderSky;
+	bool m_SkyVisible = true;
 
 	/// Name of current skyset (a directory within art/textures/skies)
 	CStrW m_SkySet;
@@ -94,8 +104,13 @@ private:
 
 	// Sky textures
 	CTexturePtr m_SkyTexture[NUMBER_OF_TEXTURES];
+	CTexturePtr m_SkyTextureCube;
 
-	GLuint m_SkyCubeMap;
+	VertexArray m_VertexArray;
+	VertexArray::Attribute m_AttributePosition;
+	VertexArray::Attribute m_AttributeUV;
+
+	Renderer::Backend::IVertexInputLayout* m_VertexInputLayout = nullptr;
 };
 
 

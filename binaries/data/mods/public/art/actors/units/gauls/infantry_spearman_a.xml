@@ -1,13 +1,25 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <actor version="1">
   <castshadow/>
   <group>
     <variant frequency="1" name="Base">
-      <mesh>skeletal/new/m_pants_tunic_long.dae</mesh>
+      <mesh>skeletal/new/m_armor_pants_tunic_short.dae</mesh>
       <props>
-        <prop actor="props/units/heads/new/head_lime.xml" attachpoint="head"/>
         <prop actor="props/units/weapons/sheath_celt_iron.xml" attachpoint="sheath_01_L"/>
         <prop actor="props/units/weapons/spear.xml" attachpoint="weapon_R"/>
+        <prop actor="props/units/capes/cape_long_gaul.xml" attachpoint="root"/>
+      </props>
+    </variant>
+  </group>
+  <group>
+    <variant frequency="3" name="Head-Celt">
+      <props>
+        <prop actor="props/units/heads/new/head_celt.xml" attachpoint="head"/>
+      </props>
+    </variant>
+    <variant frequency="1" name="Head-Lime">
+      <props>
+        <prop actor="props/units/heads/new/head_lime.xml" attachpoint="head"/>
       </props>
     </variant>
   </group>
@@ -29,64 +41,45 @@
     </variant>
   </group>
   <group>
-    <variant frequency="1" name="Clothes-1">
+    <variant frequency="1" name="Gallic-Tunic-Noble-01-01">
       <textures>
-        <texture file="skeletal/celt_isw_a_01.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_01_01.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="Clothes-2">
+    <variant frequency="1" name="Gallic-Tunic-Noble-01-02">
       <textures>
-        <texture file="skeletal/celt_isw_a_02.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_01_02.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="Clothes-3">
+    <variant frequency="1" name="Gallic-Tunic-Noble-01-03">
       <textures>
-        <texture file="skeletal/celt_isw_a_03.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_01_03.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="Clothes-4">
+    <variant frequency="1" name="Gallic-Linothorax-01-01">
+      <mesh>skeletal/new/m_armor_pants_tunic_long.dae</mesh>
       <textures>
-        <texture file="skeletal/celt_isw_a_04.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/linothorax_01_01.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="Clothes-5">
+    <variant frequency="1" name="Gallic-Linothorax-03-01">
       <textures>
-        <texture file="skeletal/celt_isw_a_05.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/linothorax_03_01.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="Clothes-6">
+    <variant frequency="1" name="Gallic-Linothorax-03-02">
       <textures>
-        <texture file="skeletal/celt_isw_a_06.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/linothorax_03_02.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="Clothes-7">
+    <variant frequency="1" name="Gallic-Linothorax-03-03">
       <textures>
-        <texture file="skeletal/celt_isw_a_07.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="3" name="Clothes-8">
-      <textures>
-        <texture file="skeletal/celt_isw_a_08.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="Clothes-9">
-      <textures>
-        <texture file="skeletal/celt_isw_a_09.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="Clothes-10">
-      <textures>
-        <texture file="skeletal/celt_isw_a_10.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="Clothes-11">
-      <textures>
-        <texture file="skeletal/celt_isw_a_11.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/linothorax_03_03.png" name="baseTex"/>
       </textures>
     </variant>
   </group>
   <group>
-    <variant file="biped/base_spearman_shield_relax_celt.xml"/>
+    <variant file="biped/base_spearman_shield_relax_celt.xml" name="Spearman-Shield-Relax"/>
     <variant file="biped/carry_food.xml"/>
     <variant file="biped/carry_meat.xml"/>
     <variant file="biped/carry_wood.xml"/>
@@ -117,5 +110,13 @@
     <variant file="biped/build_farm.xml"/>
     <variant file="biped/death_infantry.xml"/>
   </group>
-  <material>player_trans.xml</material>
+  <group>
+    <variant>
+      <textures>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
+    </variant>
+  </group>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

@@ -3,7 +3,8 @@
   <Cost>
     <BuildTime>15</BuildTime>
     <Resources>
-      <food>250</food>
+      <food>100</food>
+      <metal>30</metal>
     </Resources>
   </Cost>
   <Heal>
@@ -27,12 +28,15 @@
     <GenericName>Healer</GenericName>
     <SelectionGroupName>template_unit_support_healer</SelectionGroupName>
     <Rank>Basic</Rank>
-    <RequiredTechnology>phase_town</RequiredTechnology>
     <Tooltip>Heal units.</Tooltip>
+    <Requirements>
+      <Techs datatype="tokens">phase_town</Techs>
+    </Requirements>
   </Identity>
   <Loot>
     <xp>8</xp>
-    <food>25</food>
+    <food>10</food>
+    <metal>3</metal>
   </Loot>
   <Promotion>
     <RequiredXp>150</RequiredXp>

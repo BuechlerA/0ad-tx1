@@ -16,8 +16,17 @@ function setStringTags(text, tags)
 {
 	let result = text;
 
-	for (let tag in tags)
+	for (const tag in tags)
 		result = '[' + tag + '="' + tags[tag] + '"]' + result + '[/' + tag + ']';
 
 	return result;
+}
+
+
+/**
+ * Adds grey font if is not compatible.
+ */
+function compatibilityColor(text, isCompatible)
+{
+	return isCompatible ? text : coloredText(text, "96 96 96");
 }

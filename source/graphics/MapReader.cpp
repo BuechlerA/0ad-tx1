@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,29 +20,46 @@
 #include "MapReader.h"
 
 #include "graphics/Camera.h"
-#include "graphics/CinemaManager.h"
+#include "graphics/Color.h"
 #include "graphics/Entity.h"
 #include "graphics/GameView.h"
 #include "graphics/MapGenerator.h"
+#include "graphics/MapIO.h"
+#include "graphics/MiniPatch.h"
 #include "graphics/Patch.h"
 #include "graphics/Terrain.h"
 #include "graphics/TerrainTextureEntry.h"
 #include "graphics/TerrainTextureManager.h"
+#include "lib/alignment.h"
+#include "lib/code_annotation.h"
+#include "lib/code_generation.h"
+#include "lib/debug.h"
+#include "lib/path.h"
 #include "lib/timer.h"
-#include "lib/external_libraries/libsdl.h"
+#include "lib/utf8.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector3D.h"
 #include "maths/MathUtil.h"
+#include "maths/Matrix3D.h"
+#include "maths/NUSpline.h"
 #include "ps/CLogger.h"
+#include "ps/Filesystem.h"
+#include "ps/Future.h"
 #include "ps/Loader.h"
-#include "ps/LoaderThunks.h"
+#include "ps/Profiler2.h"
+#include "ps/TaskManager.h"
 #include "ps/World.h"
+#include "ps/XMB/XMBData.h"
 #include "ps/XML/Xeromyces.h"
 #include "renderer/PostprocManager.h"
 #include "renderer/SkyManager.h"
 #include "renderer/WaterManager.h"
+#include "scriptinterface/JSON.h"
 #include "scriptinterface/Object.h"
 #include "scriptinterface/ScriptContext.h"
+#include "scriptinterface/ScriptInterface.h"
 #include "scriptinterface/ScriptRequest.h"
-#include "scriptinterface/JSON.h"
+#include "scriptinterface/StructuredClone.h"
 #include "simulation2/Simulation2.h"
 #include "simulation2/components/ICmpCinemaManager.h"
 #include "simulation2/components/ICmpGarrisonHolder.h"
@@ -55,19 +72,29 @@
 #include "simulation2/components/ICmpTurretHolder.h"
 #include "simulation2/components/ICmpVisual.h"
 #include "simulation2/components/ICmpWaterManager.h"
+#include "simulation2/helpers/CinemaPath.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/system/CmpPtr.h"
 
-#include <boost/algorithm/string/predicate.hpp>
+#include <algorithm>
+#include <atomic>
+#include <functional>
+#include <js/PropertyAndElement.h>
+#include <string>
+#include <string_view>
+#include <utility>
+
+extern bool IsQuitRequested();
 
 #if defined(_MSC_VER) && _MSC_VER > 1900
 #pragma warning(disable: 4456) // Declaration hides previous local declaration.
 #pragma warning(disable: 4458) // Declaration hides class member.
 #endif
 
-CMapReader::CMapReader()
-	: xml_reader(0), m_PatchesPerSide(0), m_MapGen(0)
-{
-	cur_terrain_tex = 0;	// important - resets generator state
-}
+// TODO: Maybe this should be optimized depending on the map size.
+constexpr int MAP_GENERATION_CONTEXT_SIZE{96 * MiB};
+
+CMapReader::CMapReader() = default;
 
 // LoadMap: try to load the map from given file; reinitialise the scene to new data if successful
 void CMapReader::LoadMap(const VfsPath& pathname, const ScriptContext& cx,  JS::HandleValue settings, CTerrain *pTerrain_,
@@ -124,31 +151,58 @@ void CMapReader::LoadMap(const VfsPath& pathname, const ScriptContext& cx,  JS::
 
 	// load map or script settings script
 	if (settings.isUndefined())
-		RegMemFun(this, &CMapReader::LoadScriptSettings, L"CMapReader::LoadScriptSettings", 50);
+		LDR_Register([this](const double)
+		{
+			return LoadScriptSettings();
+		}, L"CMapReader::LoadScriptSettings", 50);
 	else
-		RegMemFun(this, &CMapReader::LoadRMSettings, L"CMapReader::LoadRMSettings", 50);
+		LDR_Register([this](const double)
+		{
+			return LoadRMSettings();
+		}, L"CMapReader::LoadRMSettings", 50);
 
 	// load player settings script (must be done before reading map)
-	RegMemFun(this, &CMapReader::LoadPlayerSettings, L"CMapReader::LoadPlayerSettings", 50);
+	LDR_Register([this](const double)
+	{
+		return LoadPlayerSettings();
+	}, L"CMapReader::LoadPlayerSettings", 50);
 
 	// unpack the data
 	if (!only_xml)
-		RegMemFun(this, &CMapReader::UnpackMap, L"CMapReader::UnpackMap", 1200);
+		LDR_Register([this](const double)
+		{
+			return UnpackTerrain();
+		}, L"CMapReader::UnpackMap", 1200);
 
 	// read the corresponding XML file
-	RegMemFun(this, &CMapReader::ReadXML, L"CMapReader::ReadXML", 50);
+	LDR_Register([this](const double)
+	{
+		return ReadXML();
+	}, L"CMapReader::ReadXML", 50);
 
 	// apply terrain data to the world
-	RegMemFun(this, &CMapReader::ApplyTerrainData, L"CMapReader::ApplyTerrainData", 5);
+	LDR_Register([this](const double)
+	{
+		return ApplyTerrainData();
+	}, L"CMapReader::ApplyTerrainData", 5);
 
 	// read entities
-	RegMemFun(this, &CMapReader::ReadXMLEntities, L"CMapReader::ReadXMLEntities", 5800);
+	LDR_Register([this](const double)
+	{
+		return ReadXMLEntities();
+	}, L"CMapReader::ReadXMLEntities", 5800);
 
 	// apply misc data to the world
-	RegMemFun(this, &CMapReader::ApplyData, L"CMapReader::ApplyData", 5);
+	LDR_Register([this](const double)
+	{
+		return ApplyData();
+	}, L"CMapReader::ApplyData", 5);
 
 	// load map settings script (must be done after reading map)
-	RegMemFun(this, &CMapReader::LoadMapSettings, L"CMapReader::LoadMapSettings", 5);
+	LDR_Register([this](const double)
+	{
+		return LoadMapSettings();
+	}, L"CMapReader::LoadMapSettings", 5);
 }
 
 // LoadRandomMap: try to load the map data; reinitialise the scene to new data if successful
@@ -157,7 +211,6 @@ void CMapReader::LoadRandomMap(const CStrW& scriptFile, const ScriptContext& cx,
 						 CLightEnv *pLightEnv_, CGameView *pGameView_, CCinemaManager* pCinema_, CTriggerManager* pTrigMan_, CPostprocManager* pPostproc_,
 						 CSimulation2 *pSimulation2_, int playerID_)
 {
-	m_ScriptFile = scriptFile;
 	pSimulation2 = pSimulation2_;
 	pSimContext = pSimulation2 ? &pSimulation2->GetSimContext() : NULL;
 	m_ScriptSettings.init(cx.GetGeneralJSContext(), settings);
@@ -180,40 +233,73 @@ void CMapReader::LoadRandomMap(const CStrW& scriptFile, const ScriptContext& cx,
 	only_xml = false;
 
 	// copy random map settings (before entity creation)
-	RegMemFun(this, &CMapReader::LoadRMSettings, L"CMapReader::LoadRMSettings", 50);
+	LDR_Register([this](const double)
+	{
+		return LoadRMSettings();
+	}, L"CMapReader::LoadRMSettings", 50);
 
 	// load player settings script (must be done before reading map)
-	RegMemFun(this, &CMapReader::LoadPlayerSettings, L"CMapReader::LoadPlayerSettings", 50);
+	LDR_Register([this](const double)
+	{
+		return LoadPlayerSettings();
+	}, L"CMapReader::LoadPlayerSettings", 50);
 
 	// load map generator with random map script
-	RegMemFun(this, &CMapReader::GenerateMap, L"CMapReader::GenerateMap", 20000);
+	LDR_Register([this, scriptFile](const double)
+	{
+		return StartMapGeneration(scriptFile);
+	}, L"CMapReader::StartMapGeneration", 1);
+
+	LDR_Register([this](const double)
+	{
+		return PollMapGeneration();
+	}, L"CMapReader::PollMapGeneration", 19999);
 
 	// parse RMS results into terrain structure
-	RegMemFun(this, &CMapReader::ParseTerrain, L"CMapReader::ParseTerrain", 500);
+	LDR_Register([this](const double)
+	{
+		return ParseTerrain();
+	}, L"CMapReader::ParseTerrain", 500);
 
 	// parse RMS results into environment settings
-	RegMemFun(this, &CMapReader::ParseEnvironment, L"CMapReader::ParseEnvironment", 5);
+	LDR_Register([this](const double)
+	{
+		return ParseEnvironment();
+	}, L"CMapReader::ParseEnvironment", 5);
 
 	// parse RMS results into camera settings
-	RegMemFun(this, &CMapReader::ParseCamera, L"CMapReader::ParseCamera", 5);
+	LDR_Register([this](const double)
+	{
+		return ParseCamera();
+	}, L"CMapReader::ParseCamera", 5);
 
 	// apply terrain data to the world
-	RegMemFun(this, &CMapReader::ApplyTerrainData, L"CMapReader::ApplyTerrainData", 5);
+	LDR_Register([this](const double)
+	{
+		return ApplyTerrainData();
+	}, L"CMapReader::ApplyTerrainData", 5);
 
 	// parse RMS results into entities
-	RegMemFun(this, &CMapReader::ParseEntities, L"CMapReader::ParseEntities", 1000);
+	LDR_Register([this](const double)
+	{
+		return StartParseEntities();
+	}, L"CMapReader::StartParseEntities", 10);
+	LDR_Register([this](const double)
+	{
+		return PollParseEntities();
+	}, L"CMapReader::PollParseEntities", 1000);
 
 	// apply misc data to the world
-	RegMemFun(this, &CMapReader::ApplyData, L"CMapReader::ApplyData", 5);
+	LDR_Register([this](const double)
+	{
+		return ApplyData();
+	}, L"CMapReader::ApplyData", 5);
 
 	// load map settings script (must be done after reading map)
-	RegMemFun(this, &CMapReader::LoadMapSettings, L"CMapReader::LoadMapSettings", 5);
-}
-
-// UnpackMap: unpack the given data from the raw data stream into local variables
-int CMapReader::UnpackMap()
-{
-	return UnpackTerrain();
+	LDR_Register([this](const double)
+	{
+		return LoadMapSettings();
+	}, L"CMapReader::LoadMapSettings", 5);
 }
 
 // UnpackTerrain: unpack the terrain from the end of the input data stream
@@ -247,9 +333,11 @@ int CMapReader::UnpackTerrain()
 		CStr texturename;
 		unpacker.UnpackString(texturename);
 
-		ENSURE(CTerrainTextureManager::IsInitialised()); // we need this for the terrain properties (even when graphics are disabled)
-		CTerrainTextureEntry* texentry = g_TexMan.FindTexture(texturename);
-		m_TerrainTextures.push_back(texentry);
+		if (CTerrainTextureManager::IsInitialised())
+		{
+			CTerrainTextureEntry* texentry = g_TexMan.FindTexture(texturename);
+			m_TerrainTextures.push_back(texentry);
+		}
 
 		cur_terrain_tex++;
 		LDR_CHECK_TIMEOUT(cur_terrain_tex, num_terrain_tex);
@@ -279,18 +367,21 @@ int CMapReader::ApplyTerrainData()
 		// initialise the terrain
 		pTerrain->Initialize(m_PatchesPerSide, &m_Heightmap[0]);
 
-		// setup the textures on the minipatches
-		STileDesc* tileptr = &m_Tiles[0];
-		for (ssize_t j=0; j<m_PatchesPerSide; j++) {
-			for (ssize_t i=0; i<m_PatchesPerSide; i++) {
-				for (ssize_t m=0; m<PATCH_SIZE; m++) {
-					for (ssize_t k=0; k<PATCH_SIZE; k++) {
-						CMiniPatch& mp = pTerrain->GetPatch(i,j)->m_MiniPatches[m][k];	// can't fail
+		if (CTerrainTextureManager::IsInitialised())
+		{
+			// setup the textures on the minipatches
+			STileDesc* tileptr = &m_Tiles[0];
+			for (ssize_t j=0; j<m_PatchesPerSide; j++) {
+				for (ssize_t i=0; i<m_PatchesPerSide; i++) {
+					for (ssize_t m=0; m<PATCH_SIZE; m++) {
+						for (ssize_t k=0; k<PATCH_SIZE; k++) {
+							CMiniPatch& mp = pTerrain->GetPatch(i,j)->m_MiniPatches[m][k];	// can't fail
 
-						mp.Tex = m_TerrainTextures[tileptr->m_Tex1Index];
-						mp.Priority = tileptr->m_Priority;
+							mp.Tex = m_TerrainTextures[tileptr->m_Tex1Index];
+							mp.Priority = tileptr->m_Priority;
 
-						tileptr++;
+							tileptr++;
+						}
 					}
 				}
 			}
@@ -558,8 +649,9 @@ void CXMLReader::ReadTerrain(XMBElement parent)
 	m_MapReader.m_PatchesPerSide = patches;
 
 	// Load the texture
-	ENSURE(CTerrainTextureManager::IsInitialised()); // we need this for the terrain properties (even when graphics are disabled)
-	CTerrainTextureEntry* texentry = g_TexMan.FindTexture(texture);
+	CTerrainTextureEntry* texentry = nullptr;
+	if (CTerrainTextureManager::IsInitialised())
+		texentry = g_TexMan.FindTexture(texture);
 
 	m_MapReader.pTerrain->Initialize(patches, NULL);
 
@@ -928,7 +1020,7 @@ void CXMLReader::ReadPaths(XMBElement parent)
 	}
 }
 
-void CXMLReader::ReadTriggers(XMBElement UNUSED(parent))
+void CXMLReader::ReadTriggers(XMBElement /*parent*/)
 {
 }
 
@@ -1045,10 +1137,21 @@ int CXMLReader::ReadEntities(XMBElement parent, double end_time)
 				debug_warn(L"Invalid map XML data");
 		}
 
-		entity_id_t ent = sim.AddEntity(TemplateName, EntityUid);
 		entity_id_t player = cmpPlayerManager->GetPlayerByID(PlayerID);
+		CmpPtr<ICmpPlayer> cmpPlayer(sim, player);
+
+		// Don't add entities for removed players.
+		if (cmpPlayer && cmpPlayer->IsRemoved())
+		{
+			completed_jobs++;
+			LDR_CHECK_TIMEOUT(completed_jobs, total_jobs);
+			continue;
+		}
+
+		entity_id_t ent = sim.AddEntity(TemplateName, EntityUid);
 		if (ent == INVALID_ENTITY || player == INVALID_ENTITY)
-		{	// Don't add entities with invalid player IDs
+		{
+			// Don't add entities with invalid player IDs
 			LOGERROR("Failed to load entity template '%s'", utf8_from_wstring(TemplateName));
 		}
 		else
@@ -1104,7 +1207,7 @@ int CXMLReader::ReadEntities(XMBElement parent, double end_time)
 				// TODO: variation/selection strings
 			}
 
-			if (PlayerID == m_MapReader.m_PlayerID && (boost::algorithm::ends_with(TemplateName, L"civil_centre") || m_MapReader.m_StartingCameraTarget == INVALID_ENTITY))
+			if (PlayerID == m_MapReader.m_PlayerID && (TemplateName.ends_with(L"civil_centre") || m_MapReader.m_StartingCameraTarget == INVALID_ENTITY))
 			{
 				// Focus on civil centre or first entity owned by player
 				m_MapReader.m_StartingCameraTarget = ent;
@@ -1266,70 +1369,83 @@ int CMapReader::LoadRMSettings()
 	return 0;
 }
 
-int CMapReader::GenerateMap()
+struct CMapReader::GeneratorState
+{
+	std::atomic<int> progress{1};
+	Future<Script::StructuredClone> task;
+};
+
+int CMapReader::StartMapGeneration(const CStrW& scriptFile)
 {
 	ScriptRequest rq(pSimulation2->GetScriptInterface());
 
-	if (!m_MapGen)
-	{
-		// Initialize map generator
-		m_MapGen = new CMapGenerator();
+	m_GeneratorState = std::make_unique<GeneratorState>();
 
-		VfsPath scriptPath;
-
-		if (m_ScriptFile.length())
-			scriptPath = L"maps/random/"+m_ScriptFile;
-
-		// Stringify settings to pass across threads
-		std::string scriptSettings = Script::StringifyJSON(rq, &m_ScriptSettings);
-
-		// Try to generate map
-		m_MapGen->GenerateMap(scriptPath, scriptSettings);
-	}
-
-	// Check status
-	int progress = m_MapGen->GetProgress();
-	if (progress < 0)
-	{
-		// RMS failed - return to main menu
-		throw PSERROR_Game_World_MapLoadFailed("Error generating random map.\nCheck application log for details.");
-	}
-	else if (progress == 0)
-	{
-		// Finished, get results as StructuredClone object, which must be read to obtain the JS::Value
-		Script::StructuredClone results = m_MapGen->GetResults();
-
-		// Parse data into simulation context
-		JS::RootedValue data(rq.cx);
-		Script::ReadStructuredClone(rq, results, &data);
-
-		if (data.isUndefined())
+	// The settings are stringified to pass them to the task.
+	m_GeneratorState->task = {g_TaskManager,
+		[&progress = m_GeneratorState->progress, scriptFile,
+			settings = Script::StringifyJSON(rq, &m_ScriptSettings)](const StopToken stopToken)
 		{
-			// RMS failed - return to main menu
-			throw PSERROR_Game_World_MapLoadFailed("Error generating random map.\nCheck application log for details.");
-		}
-		else
-		{
-			m_MapData.init(rq.cx, data);
-		}
-	}
-	else
+			PROFILE2("Map Generation");
+
+			const VfsPath scriptPath{scriptFile.empty() ? L"" :
+				static_cast<std::wstring>(RANDOM_MAP_PREFIX) + scriptFile};
+
+			const std::shared_ptr<ScriptContext> mapgenContext{ScriptContext::CreateContext(
+				MAP_GENERATION_CONTEXT_SIZE)};
+
+			ScriptInterface mapgenInterface{"Engine", "MapGenerator", mapgenContext,
+				[](const VfsPath& path){
+					// Only allow to load modules inside the maps folder.
+					return path.string().find(RANDOM_MAP_PREFIX) == 0;
+				}};
+
+			return RunMapGenerationScript(stopToken, progress, mapgenInterface, scriptPath, settings);
+		}};
+
+	return 0;
+}
+
+[[noreturn]] void ThrowMapGenerationError()
+{
+	throw PSERROR_Game_World_MapLoadFailed{
+		"Error generating random map.\nCheck application log for details."};
+}
+
+int CMapReader::PollMapGeneration()
+{
+	ENSURE(m_GeneratorState);
+
+	if (IsQuitRequested())
 	{
-		// Still working
-
-		// Sleep for a while, slowing down the rendering thread
-		// to allow more CPU for the map generator thread
-		SDL_Delay(100);
+		LOGWARNING("Quit requested!");
+		return -1;
 	}
 
-	// return progress
-	return progress;
+	if (!m_GeneratorState->task.IsDone())
+		return m_GeneratorState->progress.load();
+
+	const Script::StructuredClone results{m_GeneratorState->task.Get()};
+	if (!results)
+		ThrowMapGenerationError();
+
+	// Parse data into simulation context
+	ScriptRequest rq(pSimulation2->GetScriptInterface());
+	JS::RootedValue data{rq.cx};
+	Script::ReadStructuredClone(rq, results, &data);
+
+	if (data.isUndefined())
+		ThrowMapGenerationError();
+
+	m_MapData.init(rq.cx, data);
+
+	return 0;
 };
 
 
 int CMapReader::ParseTerrain()
 {
-	TIMER(L"ParseTerrain");
+	PROFILE2("ParseTerrain");
 	ScriptRequest rq(pSimulation2->GetScriptInterface());
 
 	// parse terrain from map data
@@ -1354,9 +1470,11 @@ if (!Script::GetProperty(rq, val, #prop, out))\
 
 	while (cur_terrain_tex < num_terrain_tex)
 	{
-		ENSURE(CTerrainTextureManager::IsInitialised()); // we need this for the terrain properties (even when graphics are disabled)
-		CTerrainTextureEntry* texentry = g_TexMan.FindTexture(textureNames[cur_terrain_tex]);
-		m_TerrainTextures.push_back(texentry);
+		if (CTerrainTextureManager::IsInitialised())
+		{
+			CTerrainTextureEntry* texentry = g_TexMan.FindTexture(textureNames[cur_terrain_tex]);
+			m_TerrainTextures.push_back(texentry);
+		}
 
 		cur_terrain_tex++;
 	}
@@ -1402,32 +1520,45 @@ if (!Script::GetProperty(rq, val, #prop, out))\
 	return 0;
 }
 
-int CMapReader::ParseEntities()
+struct CMapReader::ParseEntitiesState
 {
-	TIMER(L"ParseEntities");
-	ScriptRequest rq(pSimulation2->GetScriptInterface());
-
-	// parse entities from map data
+	ScriptRequest rq;
+	CmpPtr<ICmpPlayerManager> cmpPlayerManager;
 	std::vector<Entity> entities;
+	size_t currentEntityIndex{0};
 
-	if (!Script::GetProperty(rq, m_MapData, "entities", entities))
+	ParseEntitiesState(CSimulation2& sim)
+		: rq(sim.GetScriptInterface()), cmpPlayerManager(sim, SYSTEM_ENTITY) {}
+};
+
+int CMapReader::StartParseEntities()
+{
+	PROFILE2("StartParseEntities");
+
+	m_ParseEntitiesState = std::make_unique<ParseEntitiesState>(*pSimulation2);
+	if (!Script::GetProperty(m_ParseEntitiesState->rq, m_MapData, "entities", m_ParseEntitiesState->entities))
 		LOGWARNING("CMapReader::ParseEntities() failed to get 'entities' property");
+	return 0;
+}
 
-	CSimulation2& sim = *pSimulation2;
-	CmpPtr<ICmpPlayerManager> cmpPlayerManager(sim, SYSTEM_ENTITY);
+int CMapReader::PollParseEntities()
+{
+	PROFILE2("PollParseEntities");
 
-	size_t entity_idx = 0;
-	size_t num_entities = entities.size();
-
-	Entity currEnt;
-
-	while (entity_idx < num_entities)
+	ParseEntitiesState& state{*m_ParseEntitiesState};
+	CSimulation2& sim{*pSimulation2};
+	const size_t numberOfEntitesToLoadPerCall{100};
+	for (size_t iteration{0}; iteration < numberOfEntitesToLoadPerCall && state.currentEntityIndex < state.entities.size(); ++iteration, ++state.currentEntityIndex)
 	{
+		const Entity& currEnt{state.entities[state.currentEntityIndex]};
 		// Get current entity struct
-		currEnt = entities[entity_idx];
+		entity_id_t player = state.cmpPlayerManager->GetPlayerByID(currEnt.playerID);
+		CmpPtr<ICmpPlayer> cmpPlayer(sim, player);
+		// Don't add entities for removed players.
+		if (cmpPlayer && cmpPlayer->IsRemoved())
+			continue;
 
-		entity_id_t ent = pSimulation2->AddEntity(currEnt.templateName, currEnt.entityID);
-		entity_id_t player = cmpPlayerManager->GetPlayerByID(currEnt.playerID);
+		entity_id_t ent = sim.AddEntity(currEnt.templateName, currEnt.entityID);
 		if (ent == INVALID_ENTITY || player == INVALID_ENTITY)
 		{	// Don't add entities with invalid player IDs
 			LOGERROR("Failed to load entity template '%s'", utf8_from_wstring(currEnt.templateName));
@@ -1453,15 +1584,18 @@ int CMapReader::ParseEntities()
 			if (cmpObstruction)
 				cmpObstruction->ResolveFoundationCollisions();
 
-			if (currEnt.playerID == m_PlayerID && (boost::algorithm::ends_with(currEnt.templateName, L"civil_centre") || m_StartingCameraTarget == INVALID_ENTITY))
+			if (currEnt.playerID == m_PlayerID && (currEnt.templateName.ends_with(L"civil_centre") || m_StartingCameraTarget == INVALID_ENTITY))
 			{
 				// Focus on civil centre or first entity owned by player
 				m_StartingCameraTarget = currEnt.entityID;
 			}
 		}
-
-		entity_idx++;
 	}
+
+	if (state.currentEntityIndex < state.entities.size())
+		return Clamp<int>(state.currentEntityIndex * 80 / state.entities.size(), 20, 100);
+
+	m_ParseEntitiesState.reset();
 
 	return 0;
 }
@@ -1604,5 +1738,4 @@ CMapReader::~CMapReader()
 {
 	// Cleaup objects
 	delete xml_reader;
-	delete m_MapGen;
 }

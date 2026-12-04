@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,27 +18,25 @@
 #ifndef INCLUDED_TERRAINTEXTUREMANAGER
 #define INCLUDED_TERRAINTEXTUREMANAGER
 
+#include "lib/file/vfs/vfs_path.h"
+#include "lib/types.h"
+#include "ps/CStr.h"
+#include "ps/Singleton.h"
+#include "renderer/backend/ITexture.h"
+
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <vector>
 
-#include "lib/res/graphics/ogl_tex.h"
-#include "lib/res/handle.h"
-#include "lib/file/vfs/vfs_path.h"
-#include "ps/CStr.h"
-#include "ps/Singleton.h"
-
-// access to sole CTerrainTextureManager object
-#define g_TexMan CTerrainTextureManager::GetSingleton()
-
-#define NUM_ALPHA_MAPS 14
-
-class XMBElement;
-class CXeromyces;
-class CTerrainTextureEntry;
 class CTerrainProperties;
+class CTerrainTextureEntry;
+namespace Renderer::Backend { class IDevice; }
+namespace Renderer::Backend { class IDeviceCommandContext; }
 
 typedef std::shared_ptr<CTerrainProperties> CTerrainPropertiesPtr;
+
+#define NUM_ALPHA_MAPS 14
 
 class CTerrainGroup
 {
@@ -73,11 +71,14 @@ public:
 
 struct TerrainAlpha
 {
-	// ogl_tex handle of composite alpha map (all the alpha maps packed into one texture)
-	Handle m_hCompositeAlphaMap;
-	// coordinates of each (untransformed) alpha map within the packed texture
-	struct {
-		float u0,u1,v0,v1;
+	// Composite alpha map (all the alpha maps packed into one texture).
+	std::unique_ptr<Renderer::Backend::ITexture> m_CompositeAlphaMap;
+	// Data is used to separate file loading and uploading to GPU.
+	std::shared_ptr<u8> m_CompositeDataToUpload;
+	// Coordinates of each (untransformed) alpha map within the packed texture.
+	struct
+	{
+		float u0, u1, v0, v1;
 	} m_AlphaMapCoords[NUM_ALPHA_MAPS];
 };
 
@@ -89,39 +90,25 @@ class CTerrainTextureManager : public Singleton<CTerrainTextureManager>
 	friend class CTerrainTextureEntry;
 
 public:
-	typedef std::map<CStr, CTerrainGroup*> TerrainGroupMap;
-	typedef std::map<VfsPath, TerrainAlpha> TerrainAlphaMap;
+	using TerrainGroupMap = std::map<CStr, std::unique_ptr<CTerrainGroup>>;
+	using TerrainAlphaMap = std::map<VfsPath, TerrainAlpha>;
 
-private:
-	// All texture entries created by this class, for easy freeing now that
-	// textures may be in several STextureType's
-	std::vector<CTerrainTextureEntry*> m_TextureEntries;
-
-	TerrainGroupMap m_TerrainGroups;
-
-	TerrainAlphaMap m_TerrainAlphas;
-
-	size_t m_LastGroupIndex;
-
-public:
 	// constructor, destructor
-	CTerrainTextureManager();
+	CTerrainTextureManager(Renderer::Backend::IDevice* device);
 	~CTerrainTextureManager();
 
 	// Find all XML's in the directory (with subdirs) and try to load them as
 	// terrain XML's
-	int LoadTerrainTextures();
+	int StartTerrainTextures();
+	int PollTerrainTextures();
 
 	void UnloadTerrainTextures();
 
-	CTerrainTextureEntry* FindTexture(const CStr& tag) const;
+	CTerrainTextureEntry* FindTexture(const CStr& tag);
 
 	// Create a texture object for a new terrain texture at path, using the
 	// property sheet props.
-	CTerrainTextureEntry* AddTexture(const CTerrainPropertiesPtr& props, const VfsPath& path);
-
-	// Remove the texture from all our maps and lists and delete it afterwards.
-	void DeleteTexture(CTerrainTextureEntry* entry);
+	void AddTexture(const CTerrainPropertiesPtr& props, const VfsPath& path);
 
 	// Find or create a new texture group. All terrain groups are owned by the
 	// texturemanager (TerrainTypeManager)
@@ -129,7 +116,33 @@ public:
 
 	const TerrainGroupMap& GetGroups() const
 	{ return m_TerrainGroups; }
+
+	CTerrainTextureManager::TerrainAlphaMap::iterator LoadAlphaMap(const VfsPath& alphaMapType);
+
+	void UploadResourcesIfNeeded(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
+
+private:
+	Renderer::Backend::IDevice* m_Device = nullptr;
+
+	// All texture entries created by this class, for easy freeing now that
+	// textures may be in several STextureType's
+	std::vector<std::unique_ptr<CTerrainTextureEntry>> m_TextureEntries;
+
+	TerrainGroupMap m_TerrainGroups;
+
+	TerrainAlphaMap m_TerrainAlphas;
+
+	size_t m_LastGroupIndex = 0;
+
+	// A way to separate file loading and uploading to GPU to not stall uploading.
+	// Once we get a properly threaded loading we might optimize that.
+	std::vector<CTerrainTextureManager::TerrainAlphaMap::iterator> m_AlphaMapsToUpload;
+
+	struct LoadTexturesState;
+	std::unique_ptr<LoadTexturesState> m_LoadTexturesState;
 };
 
+// access to sole CTerrainTextureManager object
+#define g_TexMan CTerrainTextureManager::GetSingleton()
 
-#endif
+#endif // INCLUDED_TERRAINTEXTUREMANAGER

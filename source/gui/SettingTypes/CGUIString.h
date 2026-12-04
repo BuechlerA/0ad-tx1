@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,13 +19,18 @@
 #define INCLUDED_CGUISTRING
 
 #include "gui/CGUIText.h"
-#include "ps/CStrIntern.h"
+#include "lib/code_annotation.h"
+#include "maths/Size2D.h"
+#include "ps/CStr.h"
 
 #include <array>
 #include <list>
+#include <string>
 #include <vector>
 
 class CGUI;
+class CStrIntern;
+class IGUIObject;
 
 /**
  * String class, substitute for CStr, but that parses
@@ -61,6 +66,7 @@ public:
 				TAG_B,
 				TAG_I,
 				TAG_FONT,
+				TAG_LOCALE,
 				TAG_SIZE,
 				TAG_COLOR,
 				TAG_IMGLEFT,
@@ -156,6 +162,11 @@ public:
 		 * If the word inputted was a new line.
 		 */
 		bool m_NewLine;
+
+		/**
+		 * If the word inputted ends with a space that can be collapsed when aligning.
+		 */
+		bool m_EndsWithSpace;
 	};
 
 	/**

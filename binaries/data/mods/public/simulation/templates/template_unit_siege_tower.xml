@@ -4,14 +4,17 @@
     <Ranged>
       <AttackName>Bow</AttackName>
       <Damage>
-        <Pierce>12</Pierce>
+        <Pierce>10</Pierce>
         <Crush>2.5</Crush>
       </Damage>
       <MaxRange>55</MaxRange>
-      <MinRange>10</MinRange>
-      <ElevationBonus>10</ElevationBonus>
+      <Origin>
+        <X>0</X>
+        <Y>10</Y>
+        <Z>0</Z>
+      </Origin>
       <PrepareTime>1200</PrepareTime>
-      <RepeatTime>2000</RepeatTime>
+      <RepeatTime>2500</RepeatTime>
       <Projectile>
         <Speed>100</Speed>
         <Spread>2</Spread>
@@ -95,6 +98,7 @@
   </Resistance>
   <UnitMotion>
     <WalkSpeed op="mul">0.7</WalkSpeed>
+    <Acceleration op="mul">0.7</Acceleration>
   </UnitMotion>
   <Vision>
     <Range>80</Range>

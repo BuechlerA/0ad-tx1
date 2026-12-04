@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,6 +22,9 @@
 
 #ifndef INCLUDED_VECTOR3D
 #define INCLUDED_VECTOR3D
+
+#include <cstddef>
+#include <span>
 
 class CFixedVector3D;
 
@@ -120,8 +123,19 @@ class CVector3D
 		void Normalize();
 		CVector3D Normalized() const;
 
-		// Returns 3 element array of floats, e.g. for glVertex3fv
-		const float* GetFloatArray() const { return &X; }
+		// Returns 3 element array of floats, e.g. for vec3 uniforms.
+		std::span<const float, 3> AsFloatArray() const
+		{
+			// Additional check to prevent a weird compiler has a different
+			// alignement for an array and a class members.
+			static_assert(
+				sizeof(CVector3D) == sizeof(float) * 3u &&
+				offsetof(CVector3D, X) == 0 &&
+				offsetof(CVector3D, Y) == sizeof(float) &&
+				offsetof(CVector3D, Z) == sizeof(float) * 2u,
+				"Vector3D should be properly layouted to use AsFloatArray");
+			return std::span<const float, 3>(&X, 3);
+		}
 };
 
 extern float MaxComponent(const CVector3D& v);

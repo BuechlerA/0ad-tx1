@@ -1,11 +1,12 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <actor version="1">
   <castshadow/>
   <group>
     <variant frequency="1" name="Base">
+      <mesh>skeletal/new/m_armor_pants_tunic_short.dae</mesh>
       <props>
         <prop actor="props/units/heads/new/head_celt.xml" attachpoint="head"/>
-        <prop actor="props/units/weapons/sheath_celt_iron_e.xml" attachpoint="sheath_01_L"/>
+        <prop actor="props/units/weapons/sheath_celt_iron_e.xml" attachpoint="sheath_01_R"/>
         <prop actor="props/units/weapons/csword.xml" attachpoint="weapon_R"/>
         <prop actor="props/units/capes/cape_long_gaul.xml" attachpoint="root"/>
       </props>
@@ -61,46 +62,25 @@
     </variant>
   </group>
   <group>
-    <variant frequency="1" name="Tattoos-1">
-      <mesh>skeletal/new/m_naked.dae</mesh>
+    <variant frequency="3" name="Gallic-Linothorax-01-01">
+      <mesh>skeletal/new/m_armor_pants_tunic_long.dae</mesh>
       <textures>
-        <texture file="skeletal/celt_ijv_e_01.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/linothorax_01_01.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="Tattoos-2">
-      <mesh>skeletal/new/m_naked.dae</mesh>
+    <variant frequency="1" name="Gallic-Tunic-Noble-01-01">
       <textures>
-        <texture file="skeletal/celt_ijv_e_02.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_01_01.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="3" name="Tattoos-3">
-      <mesh>skeletal/new/m_naked.dae</mesh>
+    <variant frequency="1" name="Gallic-Tunic-Noble-01-02">
       <textures>
-        <texture file="skeletal/kart_isw_a_01.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_01_02.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="3" name="Tattoos-4">
-      <mesh>skeletal/new/m_naked.dae</mesh>
+    <variant frequency="1" name="Gallic-Tunic-Noble-01-03">
       <textures>
-        <texture file="skeletal/kart_isw_a_02.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="10" name="Trousers-1">
-      <mesh>skeletal/new/m_pants.dae</mesh>
-      <textures>
-        <texture file="skeletal/kart_isw_a_03.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="10" name="Trousers-2">
-      <mesh>skeletal/new/m_pants.dae</mesh>
-      <textures>
-        <texture file="skeletal/kart_isw_a_04.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="20" name="Trousers-3">
-      <mesh>skeletal/new/m_pants.dae</mesh>
-      <textures>
-        <texture file="skeletal/kart_isw_a_05.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_01_03.png" name="baseTex"/>
       </textures>
     </variant>
   </group>
@@ -136,5 +116,13 @@
     <variant file="biped/build_farm.xml"/>
     <variant file="biped/death_cape_gaul.xml"/>
   </group>
-  <material>player_trans.xml</material>
+  <group>
+    <variant>
+      <textures>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
+    </variant>
+  </group>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

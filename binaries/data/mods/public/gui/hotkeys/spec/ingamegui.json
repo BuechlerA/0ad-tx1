@@ -41,11 +41,11 @@
 			},
 			"structree": {
 				"name": "Toggle structure tree",
-				"desc": "Show structure tree."
+				"desc": "Toggle the structure tree."
 			},
 			"civinfo": {
 				"name": "Toggle civ info",
-				"desc": "Show civilization info."
+				"desc": "Toggle the civilization info."
 			},
 			"session.gui.menu.toggle": {
 				"name": "Toggle in-game menu",
@@ -59,9 +59,9 @@
 				"name": "Toggle barter",
 				"desc": "Toggle in-game barter/trade page."
 			},
-			"session.gui.objectives.toggle": {
-				"name": "Toggle objectives",
-				"desc": "Toggle in-game objectives page."
+			"session.gui.matchsettings.toggle": {
+				"name": "Toggle match settings",
+				"desc": "Toggle in-game match settings page."
 			},
 			"session.gui.tutorial.toggle": {
 				"name": "Toggle tutorial",
@@ -93,7 +93,7 @@
 			},
 			"session.showstatusbars": {
 				"name": "Toggle status bars",
-				"desc": "Toggle display of status bars."
+				"desc": "Toggle display of status bars e.g. health indicator for all your buildings/units on the map (including unselected)."
 			},
 			"session.highlightguarding": {
 				"name": "Toggle guarding highlight",
@@ -104,7 +104,7 @@
 				"desc": "Toggle highlight of guarded units."
 			},
 			"session.toggleattackrange": {
-				"name": "Togge attack ranges",
+				"name": "Toggle attack ranges",
 				"desc": "Toggle display of attack range overlays of selected defensive structures."
 			},
 			"session.toggleaurasrange": {

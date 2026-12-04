@@ -14,6 +14,7 @@
   <Auras datatype="tokens">
     units/heroes/mace_hero_alexander_iii_1
     units/heroes/mace_hero_alexander_iii_2
+    units/heroes/mace_hero_alexander_iii_3
   </Auras>
   <Identity>
     <Civ>mace</Civ>
@@ -21,7 +22,7 @@
     <GenericName>Alexander III the Great</GenericName>
     <SpecificName>Alexandros ho Megas</SpecificName>
     <Tooltip>Counters: 1.2× vs Heroes.</Tooltip>
-    <Icon>units/mace_hero_alexander.png</Icon>
+    <Icon>units/mace/hero_alexander.png</Icon>
   </Identity>
   <VisualActor>
     <Actor>units/macedonians/hero_cavalry_swordsman_alexander_m.xml</Actor>

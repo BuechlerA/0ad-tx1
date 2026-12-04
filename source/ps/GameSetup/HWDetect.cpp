@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,84 +17,319 @@
 
 #include "precompiled.h"
 
-#include "lib/ogl.h"
-#include "lib/svn_revision.h"
-#include "lib/timer.h"
-#include "lib/utf8.h"
+#include "lib/build_version.h"
+#include "lib/code_annotation.h"
+#include "lib/config2.h"
+#include "lib/debug.h"
+#include "lib/external_libraries/curl.h"
+#include "lib/external_libraries/enet.h"
+#include "lib/external_libraries/gloox.h"
+#include "lib/external_libraries/png.h"
 #include "lib/external_libraries/libsdl.h"
-#include "lib/res/graphics/ogl_tex.h"
+#include "lib/path.h"
 #include "lib/posix/posix_utsname.h"
+#include "lib/sysdep/arch.h"
+#include "lib/sysdep/compiler.h"
 #include "lib/sysdep/cpu.h"
-#include "lib/sysdep/gfx.h"
 #include "lib/sysdep/numa.h"
+#include "lib/sysdep/os.h"
 #include "lib/sysdep/os_cpu.h"
-#if ARCH_X86_X64
-# include "lib/sysdep/arch/x86_x64/topology.h"
-#endif
-#if CONFIG2_AUDIO
-#include "soundmanager/SoundManager.h"
-#endif
+#include "lib/sysdep/smbios.h"
+#include "lib/sysdep/sysdep.h"	// sys_OpenFile
+#include "lib/timer.h"
+#include "lib/types.h"
 #include "ps/CLogger.h"
-#include "ps/ConfigDB.h"
+#include "ps/CStr.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
 #include "ps/GameSetup/Config.h"
-#include "ps/Profile.h"
-#include "ps/scripting/JSInterface_ConfigDB.h"
-#include "ps/scripting/JSInterface_Debug.h"
+#include "ps/Profiler2.h"
+#include "ps/Pyrogenesis.h"
 #include "ps/UserReport.h"
 #include "ps/VideoMode.h"
+#include "ps/scripting/JSInterface_ConfigDB.h"
+#include "ps/scripting/JSInterface_Debug.h"
+#include "renderer/backend/IDevice.h"
 #include "scriptinterface/FunctionWrapper.h"
 #include "scriptinterface/JSON.h"
 #include "scriptinterface/Object.h"
 #include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
+#include "scriptinterface/StructuredClone.h"
+#include "soundmanager/ISoundManager.h"
+
+#include <SDL_cpuinfo.h>
+#include <SDL_version.h>
+#include <SDL_video.h>
+#include <boost/version.hpp>
+#include <cstdio>
+#include <ctime>
+#include <cwchar>
+#include <fmt/format.h>
+#include <freetype/fttypes.h>
+#include <iterator>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <libxml/xmlversion.h>
+#include <random>
+#include <sodium.h>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <unicode/uvernum.h>
+#include <vector>
+#include <zlib.h>
+
+// FreeType headers might have an include order.
+#include <ft2build.h>
+#include FT_FREETYPE_H
+
+#if ARCH_AMD64
+#include "lib/sysdep/arch/x86_x64/x86_x64.h"
+#endif
 
 #if OS_LINUX
 #include <fstream>
 #endif
 
-// TODO: Support OpenGL platforms which don't use GLX as well.
-#if defined(SDL_VIDEO_DRIVER_X11) && !CONFIG2_GLES
-#include <GL/glx.h>
-#include <SDL_syswm.h>
-
-// Define the GLX_MESA_query_renderer macros if built with
-// an old Mesa (<10.0) that doesn't provide them
-#ifndef GLX_MESA_query_renderer
-#define GLX_MESA_query_renderer 1
-#define GLX_RENDERER_VENDOR_ID_MESA                      0x8183
-#define GLX_RENDERER_DEVICE_ID_MESA                      0x8184
-#define GLX_RENDERER_VERSION_MESA                        0x8185
-#define GLX_RENDERER_ACCELERATED_MESA                    0x8186
-#define GLX_RENDERER_VIDEO_MEMORY_MESA                   0x8187
-#define GLX_RENDERER_UNIFIED_MEMORY_ARCHITECTURE_MESA    0x8188
-#define GLX_RENDERER_PREFERRED_PROFILE_MESA              0x8189
-#define GLX_RENDERER_OPENGL_CORE_PROFILE_VERSION_MESA    0x818A
-#define GLX_RENDERER_OPENGL_COMPATIBILITY_PROFILE_VERSION_MESA    0x818B
-#define GLX_RENDERER_OPENGL_ES_PROFILE_VERSION_MESA      0x818C
-#define GLX_RENDERER_OPENGL_ES2_PROFILE_VERSION_MESA     0x818D
-#define GLX_RENDERER_ID_MESA                             0x818E
-#endif /* GLX_MESA_query_renderer */
-
+#if CONFIG2_NVTT
+#include "nvtt/nvtt.h"
 #endif
 
-#if SDL_VERSION_ATLEAST(2, 0, 8)
-#include <SDL_vulkan.h>
+#if CONFIG2_MINIUPNPC
+#include <miniupnpc/miniupnpc.h>
 #endif
 
-#include <string>
+#if CONFIG2_AUDIO
+#include <vorbis/codec.h>
+#endif
 
-static void ReportSDL(const ScriptRequest& rq, JS::HandleValue settings);
-static void ReportVulkan(const ScriptRequest& rq, JS::HandleValue settings);
-static void ReportGLLimits(const ScriptRequest& rq, JS::HandleValue settings);
+namespace
+{
+
+class Reporter
+{
+public:
+	Reporter(const ScriptRequest& rq)
+		: m_Rq(rq), m_LibrarySettings(rq.cx)
+	{
+		Script::CreateObject(m_Rq, &m_LibrarySettings);
+	}
+
+	template<typename PropertyType>
+	Reporter& Add(const char* propertyName, const PropertyType& propertyValue)
+	{
+		Script::SetProperty(m_Rq, m_LibrarySettings, propertyName, propertyValue);
+		return *this;
+	}
+
+	JS::Value MakeReport()
+	{
+		return Script::DeepCopy(m_Rq, m_LibrarySettings);
+	}
+
+private:
+	const ScriptRequest& m_Rq;
+	JS::RootedValue m_LibrarySettings;
+};
+
+class LibraryReporter : public Reporter
+{
+public:
+	LibraryReporter(const ScriptRequest& rq, const char* name)
+		: Reporter(rq)
+	{
+		Add("name", name);
+	}
+};
+
+JS::Value MakeSDLReport(const ScriptRequest& rq)
+{
+	LibraryReporter reporter{rq, "sdl"};
+
+	SDL_version build, runtime;
+	SDL_VERSION(&build);
+
+	char version[16];
+	snprintf(version, ARRAY_SIZE(version), "%d.%d.%d", build.major, build.minor, build.patch);
+	reporter.Add("build_version", version);
+
+	SDL_GetVersion(&runtime);
+	snprintf(version, ARRAY_SIZE(version), "%d.%d.%d", runtime.major, runtime.minor, runtime.patch);
+	reporter.Add("runtime_version", version);
+
+	// This is null in atlas (and further the call triggers an assertion).
+	const char* backend = g_VideoMode.GetWindow() ? GetSDLSubsystem(g_VideoMode.GetWindow()) : "none";
+	reporter.Add("video_backend", backend ? backend : "unknown");
+
+	reporter.Add("display_count", SDL_GetNumVideoDisplays());
+
+	reporter.Add("cpu_count", SDL_GetCPUCount());
+	reporter.Add("system_ram", SDL_GetSystemRAM());
+
+	return reporter.MakeReport();
+}
+
+JS::Value MakeFreeTypeReport(const ScriptRequest& rq)
+{
+	FT_Library FTLibrary;
+
+	LibraryReporter libraryReporter{rq, "freetype"};
+	if (!FT_Init_FreeType(&FTLibrary))
+	{
+		FT_Int major, minor, patch;
+		FT_Library_Version(FTLibrary, &major, &minor, &patch);
+		FT_Done_FreeType(FTLibrary);
+		std::stringstream version;
+		version << major << "." << minor << "." << patch;
+		libraryReporter.Add("version", version.str());
+	}
+	else
+		libraryReporter.Add("version", "unavailable");
+	return libraryReporter.MakeReport();
+}
+
+void ReportLibraries(const ScriptRequest& rq, JS::HandleValue settings)
+{
+	JS::RootedValue librariesSettings(rq.cx);
+	Script::CreateArray(rq, &librariesSettings);
+	int libraryCount = 0;
+
+	auto appendLibrary = [&rq, &librariesSettings, &libraryCount](const JS::Value& librarySettings)
+	{
+		JS::RootedValue value(rq.cx, librarySettings);
+		Script::SetPropertyInt(rq, librariesSettings, libraryCount++, value);
+	};
+
+	appendLibrary(MakeSDLReport(rq));
+	appendLibrary(MakeFreeTypeReport(rq));
+
+	appendLibrary(LibraryReporter{rq, "boost"}.Add("version", BOOST_VERSION).MakeReport());
+	appendLibrary(LibraryReporter{rq, "enet"}.Add("version", std::to_string(ENET_VERSION)).MakeReport());
+	appendLibrary(LibraryReporter{rq, "fmt"}.Add("version", FMT_VERSION).MakeReport());
+	appendLibrary(LibraryReporter{rq, "gloox"}.Add("version", gloox_version()).MakeReport());
+	appendLibrary(LibraryReporter{rq, "libicu"}.Add("version", U_ICU_VERSION).MakeReport());
+	appendLibrary(LibraryReporter{rq, "libcurl"}.Add("version", std::string(curl_version())).MakeReport());
+#if CONFIG2_AUDIO
+	appendLibrary(LibraryReporter{rq, "libvorbis"}.Add("version", std::string(vorbis_version_string())).MakeReport());
+#endif
+	appendLibrary(LibraryReporter{rq, "libpng"}.Add("version", std::string(png_get_libpng_ver(nullptr))).MakeReport());
+	appendLibrary(LibraryReporter{rq, "libsodium"}.Add("version", std::string(sodium_version_string())).MakeReport());
+	appendLibrary(LibraryReporter{rq, "libxml2"}.Add("version", LIBXML_DOTTED_VERSION).MakeReport());
+#if CONFIG2_MINIUPNPC
+	appendLibrary(LibraryReporter{rq, "miniunpnpc"}.Add("version", MINIUPNPC_VERSION).MakeReport());
+#endif
+	appendLibrary(LibraryReporter{rq, "zlib"}.Add("version", ZLIB_VERSION).MakeReport());
+
+#if CONFIG2_NVTT
+	appendLibrary(LibraryReporter{rq, "nvtt"}
+		.Add("build_version", NVTT_VERSION)
+		.Add("runtime_version", nvtt::version())
+		.MakeReport());
+#endif
+
+	Script::SetProperty(rq, settings, "libraries", librariesSettings);
+}
+
+void WriteSystemInfo(Renderer::Backend::IDevice* device, const utsname& un)
+{
+	PROFILE2("WriteSystemInfo");
+
+	OsPath pathname = psLogDir() / "system_info.txt";
+	FILE* f = sys_OpenFile(pathname, "w");
+	if(!f)
+		return;
+
+	// current timestamp (redundant WRT OS timestamp, but that is not
+	// visible when people are posting this file's contents online)
+	{
+	wchar_t timestampBuf[100] = {'\0'};
+	time_t seconds;
+	time(&seconds);
+	struct tm* t = gmtime(&seconds);
+	const size_t charsWritten = wcsftime(timestampBuf, ARRAY_SIZE(timestampBuf), L"(generated %Y-%m-%d %H:%M:%S UTC)", t);
+	ENSURE(charsWritten != 0);
+	fprintf(f, "%ls\n\n", timestampBuf);
+	}
+
+	// OS
+	fprintf(f, "OS             : %s %s (%s)\n", un.sysname, un.release, un.version);
+
+	// CPU
+	fprintf(f, "CPU            : %s, %s", un.machine, cpu_IdentifierString());
+	double cpuClock = os_cpu_ClockFrequency();	// query OS (may fail)
+#if ARCH_X86_X64
+	if(cpuClock <= 0.0)
+		cpuClock = x86_x64::ClockFrequency();	// measure (takes a few ms)
+#endif
+	if(cpuClock > 0.0)
+	{
+		if(cpuClock < 1e9)
+			fprintf(f, ", %.2f MHz\n", cpuClock*1e-6);
+		else
+			fprintf(f, ", %.2f GHz\n", cpuClock*1e-9);
+	}
+	else
+		fprintf(f, "\n");
+
+	// memory
+	fprintf(f, "Memory         : %u MiB; %u MiB free\n", (unsigned)os_cpu_MemorySize(), (unsigned)os_cpu_MemoryAvailable());
+
+	// graphics
+	fprintf(f, "Video Card     : %s\n", device->GetName().c_str());
+	fprintf(f, "Video Driver   : %s\n", device->GetDriverInformation().c_str());
+	fprintf(f, "Video Mode     : %dx%d:%d\n", g_VideoMode.GetXRes(), g_VideoMode.GetYRes(), g_VideoMode.GetBPP());
+
+#if CONFIG2_AUDIO
+	if (g_SoundManager)
+	{
+		fprintf(f, "Sound Card     : %s\n", g_SoundManager->GetSoundCardNames().c_str());
+		fprintf(f, "Sound Drivers  : %s\n", g_SoundManager->GetOpenALVersion().c_str());
+	}
+	else if(g_DisableAudio)
+		fprintf(f, "Sound          : Game was ran without audio\n");
+	else
+		fprintf(f, "Sound          : No audio device was found\n");
+#else
+	fprintf(f, "Sound          : Game was compiled without audio\n");
+#endif
+
+	// OpenGL extensions (write them last, since it's a lot of text)
+	fprintf(f, "\nBackend Extensions:\n");
+	if (device->GetExtensions().empty())
+		fprintf(f, "{unknown}\n");
+	else
+		for (const std::string& extension : device->GetExtensions())
+			fprintf(f, "%s\n", extension.c_str());
+
+	// System Management BIOS (even more text than OpenGL extensions)
+	std::string smbios = SMBIOS::StringizeStructures(SMBIOS::GetStructures());
+	fprintf(f, "\nSMBIOS: \n%s\n", smbios.c_str());
+
+	fclose(f);
+	f = 0;
+
+	debug_printf("FILES| Hardware details written to '%s'\n", pathname.string8().c_str());
+}
+
+} // anonymous namespace
 
 void SetDisableAudio(bool disabled)
 {
 	g_DisableAudio = disabled;
 }
 
-void RunHardwareDetection()
+void RunHardwareDetection(bool writeSystemInfoBeforeDetection, Renderer::Backend::IDevice* device)
 {
-	TIMER(L"RunHardwareDetection");
+	utsname un;
+	uname(&un);
+
+	if (writeSystemInfoBeforeDetection)
+		WriteSystemInfo(device, un);
+
+	PROFILE2("RunHardwareDetection");
 
 	ScriptInterface scriptInterface("Engine", "HWDetect", g_ScriptContext);
 
@@ -147,15 +382,14 @@ void RunHardwareDetection()
 	Script::SetProperty(rq, settings, "build_opengles", CONFIG2_GLES);
 
 	Script::SetProperty(rq, settings, "build_datetime", std::string(__DATE__ " " __TIME__));
-	Script::SetProperty(rq, settings, "build_revision", std::wstring(svn_revision));
+	Script::SetProperty(rq, settings, "build_version", std::wstring(build_version));
 
 	Script::SetProperty(rq, settings, "build_msc", (int)MSC_VERSION);
-	Script::SetProperty(rq, settings, "build_icc", (int)ICC_VERSION);
 	Script::SetProperty(rq, settings, "build_gcc", (int)GCC_VERSION);
 	Script::SetProperty(rq, settings, "build_clang", (int)CLANG_VERSION);
 
-	Script::SetProperty(rq, settings, "gfx_card", gfx::CardName());
-	Script::SetProperty(rq, settings, "gfx_drv_ver", gfx::DriverInfo());
+	Script::SetProperty(rq, settings, "gfx_card", device->GetName());
+	Script::SetProperty(rq, settings, "gfx_drv_ver", device->GetDriverInformation());
 #if CONFIG2_AUDIO
 	if (g_SoundManager)
 	{
@@ -163,19 +397,20 @@ void RunHardwareDetection()
 		Script::SetProperty(rq, settings, "snd_drv_ver", g_SoundManager->GetOpenALVersion());
 	}
 #endif
-	ReportSDL(rq, settings);
 
-	ReportVulkan(rq, settings);
+	ReportLibraries(rq, settings);
 
-	ReportGLLimits(rq, settings);
+	JS::RootedValue backendDeviceSettings(rq.cx);
+	Script::CreateObject(rq, &backendDeviceSettings);
+
+	device->Report(rq, backendDeviceSettings);
+	Script::SetProperty(rq, settings, "renderer_backend", backendDeviceSettings);
 
 	Script::SetProperty(rq, settings, "video_desktop_xres", g_VideoMode.GetDesktopXRes());
 	Script::SetProperty(rq, settings, "video_desktop_yres", g_VideoMode.GetDesktopYRes());
 	Script::SetProperty(rq, settings, "video_desktop_bpp", g_VideoMode.GetDesktopBPP());
 	Script::SetProperty(rq, settings, "video_desktop_freq", g_VideoMode.GetDesktopFreq());
 
-	struct utsname un;
-	uname(&un);
 	Script::SetProperty(rq, settings, "uname_sysname", std::string(un.sysname));
 	Script::SetProperty(rq, settings, "uname_release", std::string(un.release));
 	Script::SetProperty(rq, settings, "uname_version", std::string(un.version));
@@ -197,11 +432,6 @@ void RunHardwareDetection()
 	Script::SetProperty(rq, settings, "cpu_pagesize", (u32)os_cpu_PageSize());
 	Script::SetProperty(rq, settings, "cpu_largepagesize", (u32)os_cpu_LargePageSize());
 	Script::SetProperty(rq, settings, "cpu_numprocs", (u32)os_cpu_NumProcessors());
-#if ARCH_X86_X64
-	Script::SetProperty(rq, settings, "cpu_numpackages", (u32)topology::NumPackages());
-	Script::SetProperty(rq, settings, "cpu_coresperpackage", (u32)topology::CoresPerPackage());
-	Script::SetProperty(rq, settings, "cpu_logicalpercore", (u32)topology::LogicalPerCore());
-#endif
 
 	Script::SetProperty(rq, settings, "numa_numnodes", (u32)numa_NumNodes());
 	Script::SetProperty(rq, settings, "numa_factor", numa_Factor());
@@ -225,8 +455,12 @@ void RunHardwareDetection()
 
 	Script::SetProperty(rq, settings, "timer_resolution", timer_Resolution());
 
+	Script::SetProperty(rq, settings, "hardware_concurrency", std::thread::hardware_concurrency());
+	Script::SetProperty(rq, settings, "random_device_entropy", std::random_device{}.entropy());
+	Script::SetProperty(rq, settings, "neon", static_cast<int>(SDL_HasNEON()));
+
 	// The version should be increased for every meaningful change.
-	const int reportVersion = 16;
+	const int reportVersion = 23;
 
 	// Send the same data to the reporting system
 	g_UserReporter.SubmitReport(
@@ -238,433 +472,4 @@ void RunHardwareDetection()
 	// Run the detection script:
 	JS::RootedValue global(rq.cx, rq.globalValue());
 	ScriptFunction::CallVoid(rq, global, "RunHardwareDetection", settings);
-}
-
-static void ReportSDL(const ScriptRequest& rq, JS::HandleValue settings)
-{
-	SDL_version build, runtime;
-	SDL_VERSION(&build);
-
-	char version[16];
-	snprintf(version, ARRAY_SIZE(version), "%d.%d.%d", build.major, build.minor, build.patch);
-	Script::SetProperty(rq, settings, "sdl_build_version", version);
-
-	SDL_GetVersion(&runtime);
-	snprintf(version, ARRAY_SIZE(version), "%d.%d.%d", runtime.major, runtime.minor, runtime.patch);
-	Script::SetProperty(rq, settings, "sdl_runtime_version", version);
-
-	// This is null in atlas (and further the call triggers an assertion).
-	const char* backend = g_VideoMode.GetWindow() ? GetSDLSubsystem(g_VideoMode.GetWindow()) : "none";
-	Script::SetProperty(rq, settings, "sdl_video_backend", backend ? backend : "unknown");
-}
-
-static void ReportVulkan(const ScriptRequest& rq, JS::HandleValue settings)
-{
-	std::string vulkanSupport = "unsupported";
-	// According to http://wiki.libsdl.org/SDL_Vulkan_LoadLibrary the following
-	// functionality is supported since SDL 2.0.8.
-#if SDL_VERSION_ATLEAST(2, 0, 8)
-	if (!SDL_Vulkan_LoadLibrary(nullptr))
-	{
-		void* vkGetInstanceProcAddr = SDL_Vulkan_GetVkGetInstanceProcAddr();
-		if (vkGetInstanceProcAddr)
-			vulkanSupport = "supported";
-		else
-			vulkanSupport = "noprocaddr";
-		SDL_Vulkan_UnloadLibrary();
-	}
-	else
-	{
-		vulkanSupport = "cantload";
-	}
-#endif
-	Script::SetProperty(rq, settings, "vulkan", vulkanSupport);
-}
-
-static void ReportGLLimits(const ScriptRequest& rq, JS::HandleValue settings)
-{
-	const char* errstr = "(error)";
-
-#define INTEGER(id) do { \
-	GLint i = -1; \
-	glGetIntegerv(GL_##id, &i); \
-	if (ogl_SquelchError(GL_INVALID_ENUM)) \
-		Script::SetProperty(rq, settings, "GL_" #id, errstr); \
-	else \
-		Script::SetProperty(rq, settings, "GL_" #id, i); \
-	} while (false)
-
-#define INTEGER2(id) do { \
-	GLint i[2] = { -1, -1 }; \
-	glGetIntegerv(GL_##id, i); \
-	if (ogl_SquelchError(GL_INVALID_ENUM)) { \
-		Script::SetProperty(rq, settings, "GL_" #id "[0]", errstr); \
-		Script::SetProperty(rq, settings, "GL_" #id "[1]", errstr); \
-	} else { \
-		Script::SetProperty(rq, settings, "GL_" #id "[0]", i[0]); \
-		Script::SetProperty(rq, settings, "GL_" #id "[1]", i[1]); \
-	} \
-	} while (false)
-
-#define FLOAT(id) do { \
-	GLfloat f = std::numeric_limits<GLfloat>::quiet_NaN(); \
-	glGetFloatv(GL_##id, &f); \
-	if (ogl_SquelchError(GL_INVALID_ENUM)) \
-		Script::SetProperty(rq, settings, "GL_" #id, errstr); \
-	else \
-		Script::SetProperty(rq, settings, "GL_" #id, f); \
-	} while (false)
-
-#define FLOAT2(id) do { \
-	GLfloat f[2] = { std::numeric_limits<GLfloat>::quiet_NaN(), std::numeric_limits<GLfloat>::quiet_NaN() }; \
-	glGetFloatv(GL_##id, f); \
-	if (ogl_SquelchError(GL_INVALID_ENUM)) { \
-		Script::SetProperty(rq, settings, "GL_" #id "[0]", errstr); \
-		Script::SetProperty(rq, settings, "GL_" #id "[1]", errstr); \
-	} else { \
-		Script::SetProperty(rq, settings, "GL_" #id "[0]", f[0]); \
-		Script::SetProperty(rq, settings, "GL_" #id "[1]", f[1]); \
-	} \
-	} while (false)
-
-#define STRING(id) do { \
-	const char* c = (const char*)glGetString(GL_##id); \
-	if (!c) c = ""; \
-	if (ogl_SquelchError(GL_INVALID_ENUM)) c = errstr; \
-	Script::SetProperty(rq, settings, "GL_" #id, std::string(c)); \
-	}  while (false)
-
-#define QUERY(target, pname) do { \
-	GLint i = -1; \
-	pglGetQueryivARB(GL_##target, GL_##pname, &i); \
-	if (ogl_SquelchError(GL_INVALID_ENUM)) \
-		Script::SetProperty(rq, settings, "GL_" #target ".GL_" #pname, errstr); \
-	else \
-		Script::SetProperty(rq, settings, "GL_" #target ".GL_" #pname, i); \
-	} while (false)
-
-#define VERTEXPROGRAM(id) do { \
-	GLint i = -1; \
-	pglGetProgramivARB(GL_VERTEX_PROGRAM_ARB, GL_##id, &i); \
-	if (ogl_SquelchError(GL_INVALID_ENUM)) \
-		Script::SetProperty(rq, settings, "GL_VERTEX_PROGRAM_ARB.GL_" #id, errstr); \
-	else \
-		Script::SetProperty(rq, settings, "GL_VERTEX_PROGRAM_ARB.GL_" #id, i); \
-	} while (false)
-
-#define FRAGMENTPROGRAM(id) do { \
-	GLint i = -1; \
-	pglGetProgramivARB(GL_FRAGMENT_PROGRAM_ARB, GL_##id, &i); \
-	if (ogl_SquelchError(GL_INVALID_ENUM)) \
-		Script::SetProperty(rq, settings, "GL_FRAGMENT_PROGRAM_ARB.GL_" #id, errstr); \
-	else \
-		Script::SetProperty(rq, settings, "GL_FRAGMENT_PROGRAM_ARB.GL_" #id, i); \
-	} while (false)
-
-#define BOOL(id) INTEGER(id)
-
-	ogl_WarnIfError();
-
-	// Core OpenGL 1.3:
-	// (We don't bother checking extension strings for anything older than 1.3;
-	// it'll just produce harmless warnings)
-	STRING(VERSION);
-	STRING(VENDOR);
-	STRING(RENDERER);
-	STRING(EXTENSIONS);
-
-#if !CONFIG2_GLES
-	INTEGER(MAX_CLIP_PLANES);
-#endif
-	INTEGER(SUBPIXEL_BITS);
-#if !CONFIG2_GLES
-	INTEGER(MAX_3D_TEXTURE_SIZE);
-#endif
-	INTEGER(MAX_TEXTURE_SIZE);
-	INTEGER(MAX_CUBE_MAP_TEXTURE_SIZE);
-	INTEGER2(MAX_VIEWPORT_DIMS);
-
-#if !CONFIG2_GLES
-	BOOL(RGBA_MODE);
-	BOOL(INDEX_MODE);
-	BOOL(DOUBLEBUFFER);
-	BOOL(STEREO);
-#endif
-
-	FLOAT2(ALIASED_POINT_SIZE_RANGE);
-	FLOAT2(ALIASED_LINE_WIDTH_RANGE);
-#if !CONFIG2_GLES
-	INTEGER(MAX_ELEMENTS_INDICES);
-	INTEGER(MAX_ELEMENTS_VERTICES);
-	INTEGER(MAX_TEXTURE_UNITS);
-#endif
-	INTEGER(SAMPLE_BUFFERS);
-	INTEGER(SAMPLES);
-	// TODO: compressed texture formats
-	INTEGER(RED_BITS);
-	INTEGER(GREEN_BITS);
-	INTEGER(BLUE_BITS);
-	INTEGER(ALPHA_BITS);
-#if !CONFIG2_GLES
-	INTEGER(INDEX_BITS);
-#endif
-	INTEGER(DEPTH_BITS);
-	INTEGER(STENCIL_BITS);
-
-#if !CONFIG2_GLES
-
-	// Core OpenGL 2.0 (treated as extensions):
-
-	if (ogl_HaveExtension("GL_EXT_texture_lod_bias"))
-	{
-		FLOAT(MAX_TEXTURE_LOD_BIAS_EXT);
-	}
-
-	if (ogl_HaveExtension("GL_ARB_occlusion_query"))
-	{
-		QUERY(SAMPLES_PASSED, QUERY_COUNTER_BITS);
-	}
-
-	if (ogl_HaveExtension("GL_ARB_shading_language_100"))
-	{
-		STRING(SHADING_LANGUAGE_VERSION_ARB);
-	}
-
-	if (ogl_HaveExtension("GL_ARB_vertex_shader"))
-	{
-		INTEGER(MAX_VERTEX_ATTRIBS_ARB);
-		INTEGER(MAX_VERTEX_UNIFORM_COMPONENTS_ARB);
-		INTEGER(MAX_VARYING_FLOATS_ARB);
-		INTEGER(MAX_COMBINED_TEXTURE_IMAGE_UNITS_ARB);
-		INTEGER(MAX_VERTEX_TEXTURE_IMAGE_UNITS_ARB);
-	}
-
-	if (ogl_HaveExtension("GL_ARB_fragment_shader"))
-	{
-		INTEGER(MAX_FRAGMENT_UNIFORM_COMPONENTS_ARB);
-	}
-
-	if (ogl_HaveExtension("GL_ARB_vertex_shader") || ogl_HaveExtension("GL_ARB_fragment_shader") ||
-		ogl_HaveExtension("GL_ARB_vertex_program") || ogl_HaveExtension("GL_ARB_fragment_program"))
-	{
-		INTEGER(MAX_TEXTURE_IMAGE_UNITS_ARB);
-		INTEGER(MAX_TEXTURE_COORDS_ARB);
-	}
-
-	if (ogl_HaveExtension("GL_ARB_draw_buffers"))
-	{
-		INTEGER(MAX_DRAW_BUFFERS_ARB);
-	}
-
-	// Core OpenGL 3.0:
-
-	if (ogl_HaveExtension("GL_EXT_gpu_shader4"))
-	{
-		INTEGER(MIN_PROGRAM_TEXEL_OFFSET); // no _EXT version of these in glext.h
-		INTEGER(MAX_PROGRAM_TEXEL_OFFSET);
-	}
-
-	if (ogl_HaveExtension("GL_EXT_framebuffer_object"))
-	{
-		INTEGER(MAX_COLOR_ATTACHMENTS_EXT);
-		INTEGER(MAX_RENDERBUFFER_SIZE_EXT);
-	}
-
-	if (ogl_HaveExtension("GL_EXT_framebuffer_multisample"))
-	{
-		INTEGER(MAX_SAMPLES_EXT);
-	}
-
-	if (ogl_HaveExtension("GL_EXT_texture_array"))
-	{
-		INTEGER(MAX_ARRAY_TEXTURE_LAYERS_EXT);
-	}
-
-	if (ogl_HaveExtension("GL_EXT_transform_feedback"))
-	{
-		INTEGER(MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS_EXT);
-		INTEGER(MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS_EXT);
-		INTEGER(MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS_EXT);
-	}
-
-
-	// Other interesting extensions:
-
-	if (ogl_HaveExtension("GL_EXT_timer_query") || ogl_HaveExtension("GL_ARB_timer_query"))
-	{
-		QUERY(TIME_ELAPSED, QUERY_COUNTER_BITS);
-	}
-
-	if (ogl_HaveExtension("GL_ARB_timer_query"))
-	{
-		QUERY(TIMESTAMP, QUERY_COUNTER_BITS);
-	}
-
-	if (ogl_HaveExtension("GL_EXT_texture_filter_anisotropic"))
-	{
-		FLOAT(MAX_TEXTURE_MAX_ANISOTROPY_EXT);
-	}
-
-	if (ogl_HaveExtension("GL_ARB_texture_rectangle"))
-	{
-		INTEGER(MAX_RECTANGLE_TEXTURE_SIZE_ARB);
-	}
-
-	if (ogl_HaveExtension("GL_ARB_vertex_program") || ogl_HaveExtension("GL_ARB_fragment_program"))
-	{
-		INTEGER(MAX_PROGRAM_MATRICES_ARB);
-		INTEGER(MAX_PROGRAM_MATRIX_STACK_DEPTH_ARB);
-	}
-
-	if (ogl_HaveExtension("GL_ARB_vertex_program"))
-	{
-		VERTEXPROGRAM(MAX_PROGRAM_ENV_PARAMETERS_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_LOCAL_PARAMETERS_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_INSTRUCTIONS_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_TEMPORARIES_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_PARAMETERS_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_ATTRIBS_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_ADDRESS_REGISTERS_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_NATIVE_TEMPORARIES_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_NATIVE_PARAMETERS_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_NATIVE_ATTRIBS_ARB);
-		VERTEXPROGRAM(MAX_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB);
-
-		if (ogl_HaveExtension("GL_ARB_fragment_program"))
-		{
-			// The spec seems to say these should be supported, but
-			// Mesa complains about them so let's not bother
-			/*
-			VERTEXPROGRAM(MAX_PROGRAM_ALU_INSTRUCTIONS_ARB);
-			VERTEXPROGRAM(MAX_PROGRAM_TEX_INSTRUCTIONS_ARB);
-			VERTEXPROGRAM(MAX_PROGRAM_TEX_INDIRECTIONS_ARB);
-			VERTEXPROGRAM(MAX_PROGRAM_NATIVE_ALU_INSTRUCTIONS_ARB);
-			VERTEXPROGRAM(MAX_PROGRAM_NATIVE_TEX_INSTRUCTIONS_ARB);
-			VERTEXPROGRAM(MAX_PROGRAM_NATIVE_TEX_INDIRECTIONS_ARB);
-			*/
-		}
-	}
-
-	if (ogl_HaveExtension("GL_ARB_fragment_program"))
-	{
-		FRAGMENTPROGRAM(MAX_PROGRAM_ENV_PARAMETERS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_LOCAL_PARAMETERS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_INSTRUCTIONS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_ALU_INSTRUCTIONS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_TEX_INSTRUCTIONS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_TEX_INDIRECTIONS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_TEMPORARIES_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_PARAMETERS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_ATTRIBS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_NATIVE_ALU_INSTRUCTIONS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_NATIVE_TEX_INSTRUCTIONS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_NATIVE_TEX_INDIRECTIONS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_NATIVE_TEMPORARIES_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_NATIVE_PARAMETERS_ARB);
-		FRAGMENTPROGRAM(MAX_PROGRAM_NATIVE_ATTRIBS_ARB);
-
-		if (ogl_HaveExtension("GL_ARB_vertex_program"))
-		{
-			// The spec seems to say these should be supported, but
-			// Intel drivers on Windows complain about them so let's not bother
-			/*
-			FRAGMENTPROGRAM(MAX_PROGRAM_ADDRESS_REGISTERS_ARB);
-			FRAGMENTPROGRAM(MAX_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB);
-			*/
-		}
-	}
-
-	if (ogl_HaveExtension("GL_ARB_geometry_shader4"))
-	{
-		INTEGER(MAX_GEOMETRY_TEXTURE_IMAGE_UNITS_ARB);
-		INTEGER(MAX_GEOMETRY_OUTPUT_VERTICES_ARB);
-		INTEGER(MAX_GEOMETRY_TOTAL_OUTPUT_COMPONENTS_ARB);
-		INTEGER(MAX_GEOMETRY_UNIFORM_COMPONENTS_ARB);
-		INTEGER(MAX_GEOMETRY_VARYING_COMPONENTS_ARB);
-		INTEGER(MAX_VERTEX_VARYING_COMPONENTS_ARB);
-	}
-
-#else // CONFIG2_GLES
-
-	// Core OpenGL ES 2.0:
-
-	STRING(SHADING_LANGUAGE_VERSION);
-	INTEGER(MAX_VERTEX_ATTRIBS);
-	INTEGER(MAX_VERTEX_UNIFORM_VECTORS);
-	INTEGER(MAX_VARYING_VECTORS);
-	INTEGER(MAX_COMBINED_TEXTURE_IMAGE_UNITS);
-	INTEGER(MAX_VERTEX_TEXTURE_IMAGE_UNITS);
-	INTEGER(MAX_FRAGMENT_UNIFORM_VECTORS);
-	INTEGER(MAX_TEXTURE_IMAGE_UNITS);
-	INTEGER(MAX_RENDERBUFFER_SIZE);
-
-#endif // CONFIG2_GLES
-
-
-// TODO: Support OpenGL platforms which don't use GLX as well.
-#if defined(SDL_VIDEO_DRIVER_X11) && !CONFIG2_GLES
-
-#define GLXQCR_INTEGER(id) do { \
-	unsigned int i = UINT_MAX; \
-	if (pglXQueryCurrentRendererIntegerMESA(id, &i)) \
-		Script::SetProperty(rq, settings, #id, i); \
-	} while (false)
-
-#define GLXQCR_INTEGER2(id) do { \
-	unsigned int i[2] = { UINT_MAX, UINT_MAX }; \
-	if (pglXQueryCurrentRendererIntegerMESA(id, i)) { \
-		Script::SetProperty(rq, settings, #id "[0]", i[0]); \
-		Script::SetProperty(rq, settings, #id "[1]", i[1]); \
-	} \
-	} while (false)
-
-#define GLXQCR_INTEGER3(id) do { \
-	unsigned int i[3] = { UINT_MAX, UINT_MAX, UINT_MAX }; \
-	if (pglXQueryCurrentRendererIntegerMESA(id, i)) { \
-		Script::SetProperty(rq, settings, #id "[0]", i[0]); \
-		Script::SetProperty(rq, settings, #id "[1]", i[1]); \
-		Script::SetProperty(rq, settings, #id "[2]", i[2]); \
-	} \
-	} while (false)
-
-#define GLXQCR_STRING(id) do { \
-	const char* str = pglXQueryCurrentRendererStringMESA(id); \
-	if (str) \
-		Script::SetProperty(rq, settings, #id ".string", str); \
-	} while (false)
-
-
-	SDL_SysWMinfo wminfo;
-	SDL_VERSION(&wminfo.version);
-	const int ret = SDL_GetWindowWMInfo(g_VideoMode.GetWindow(), &wminfo);
-	if (ret && wminfo.subsystem == SDL_SYSWM_X11)
-	{
-		Display* dpy = wminfo.info.x11.display;
-		int scrnum = DefaultScreen(dpy);
-
-		const char* glxexts = glXQueryExtensionsString(dpy, scrnum);
-
-		Script::SetProperty(rq, settings, "glx_extensions", glxexts);
-
-		if (strstr(glxexts, "GLX_MESA_query_renderer") && pglXQueryCurrentRendererIntegerMESA && pglXQueryCurrentRendererStringMESA)
-		{
-			GLXQCR_INTEGER(GLX_RENDERER_VENDOR_ID_MESA);
-			GLXQCR_INTEGER(GLX_RENDERER_DEVICE_ID_MESA);
-			GLXQCR_INTEGER3(GLX_RENDERER_VERSION_MESA);
-			GLXQCR_INTEGER(GLX_RENDERER_ACCELERATED_MESA);
-			GLXQCR_INTEGER(GLX_RENDERER_VIDEO_MEMORY_MESA);
-			GLXQCR_INTEGER(GLX_RENDERER_UNIFIED_MEMORY_ARCHITECTURE_MESA);
-			GLXQCR_INTEGER(GLX_RENDERER_PREFERRED_PROFILE_MESA);
-			GLXQCR_INTEGER2(GLX_RENDERER_OPENGL_CORE_PROFILE_VERSION_MESA);
-			GLXQCR_INTEGER2(GLX_RENDERER_OPENGL_COMPATIBILITY_PROFILE_VERSION_MESA);
-			GLXQCR_INTEGER2(GLX_RENDERER_OPENGL_ES_PROFILE_VERSION_MESA);
-			GLXQCR_INTEGER2(GLX_RENDERER_OPENGL_ES2_PROFILE_VERSION_MESA);
-			GLXQCR_STRING(GLX_RENDERER_VENDOR_ID_MESA);
-			GLXQCR_STRING(GLX_RENDERER_DEVICE_ID_MESA);
-		}
-	}
-#endif // SDL_VIDEO_DRIVER_X11
-
 }

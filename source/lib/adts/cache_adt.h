@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -27,10 +27,17 @@
 #ifndef INCLUDED_CACHE_ADT
 #define INCLUDED_CACHE_ADT
 
+#include "lib/debug.h"
+#include "lib/status.h"
+
+#include <algorithm>
 #include <cfloat>
+#include <cstddef>
 #include <list>
 #include <queue> // std::priority_queue
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 /*
 Cache for items of variable size and value/"cost".
@@ -171,7 +178,7 @@ public:
 		is_min_entry = feq(min_credit_density, entry.credit_density());
 	}
 
-	void notify_increased_or_removed(const Entry& UNUSED(entry))
+	void notify_increased_or_removed(const Entry&)
 	{
 		// .. it did and was increased or removed. we must invalidate
 		// MCD and recalculate it next time.
@@ -509,7 +516,7 @@ class Divider_Naive
 {
 public:
 	Divider_Naive() {}	// needed for default CacheEntry ctor
-	Divider_Naive(float UNUSED(x)) {}
+	Divider_Naive(float /*x*/) {}
 	float operator()(float val, float divisor) const
 	{
 		return val / divisor;
@@ -524,7 +531,7 @@ class Divider_Recip
 public:
 	Divider_Recip() {}	// needed for default CacheEntry ctor
 	Divider_Recip(float x) { recip = 1.0f / x; }
-	float operator()(float val, float UNUSED(divisor)) const
+	float operator()(float val, float /*divisor*/) const
 	{
 		return val * recip;
 	}

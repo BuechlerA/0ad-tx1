@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,19 +20,24 @@
 
 #include "graphics/Patch.h"
 #include "graphics/RenderableObject.h"
-#include "graphics/ShaderProgramPtr.h"
+#include "lib/code_annotation.h"
+#include "lib/posix/posix_types.h"
+#include "lib/types.h"
+#include "maths/BoundingBoxAligned.h"
 #include "maths/Vector2D.h"
 #include "maths/Vector3D.h"
 #include "renderer/VertexBufferManager.h"
 
+#include <cstddef>
 #include <vector>
 
-class CPatch;
 class CShaderDefines;
 class CSimulation2;
 class CTerrainTextureEntry;
 class CTextRenderer;
 class ShadowMap;
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class IVertexInputLayout; }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////
 // CPatchRData: class encapsulating logic for rendering terrain patches; holds per
@@ -43,24 +48,49 @@ public:
 	CPatchRData(CPatch* patch, CSimulation2* simulation);
 	~CPatchRData();
 
+	static Renderer::Backend::IVertexInputLayout* GetBaseVertexInputLayout();
+	static Renderer::Backend::IVertexInputLayout* GetBlendVertexInputLayout();
+	static Renderer::Backend::IVertexInputLayout* GetStreamVertexInputLayout(
+		const bool bindPositionAsTexCoord);
+	static Renderer::Backend::IVertexInputLayout* GetSideVertexInputLayout();
+
+	static Renderer::Backend::IVertexInputLayout* GetWaterSurfaceVertexInputLayout(
+		const bool bindWaterData);
+	static Renderer::Backend::IVertexInputLayout* GetWaterShoreVertexInputLayout();
+
 	void Update(CSimulation2* simulation);
 	void RenderOutline();
 	void RenderPriorities(CTextRenderer& textRenderer);
 
-	void RenderWater(CShaderProgramPtr& shader, bool onlyShore = false, bool fixedPipeline = false);
+	void RenderWaterSurface(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IVertexInputLayout* vertexInputLayout);
+	void RenderWaterShore(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IVertexInputLayout* vertexInputLayout);
 
 	CPatch* GetPatch() { return m_Patch; }
 
 	const CBoundingBoxAligned& GetWaterBounds() const { return m_WaterBounds; }
 
 	static void RenderBases(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IVertexInputLayout* vertexInputLayout,
 		const std::vector<CPatchRData*>& patches, const CShaderDefines& context, ShadowMap* shadow);
 	static void RenderBlends(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IVertexInputLayout* vertexInputLayout,
 		const std::vector<CPatchRData*>& patches, const CShaderDefines& context, ShadowMap* shadow);
-	static void RenderStreams(const std::vector<CPatchRData*>& patches, const CShaderProgramPtr& shader, int streamflags);
-	static void RenderSides(const std::vector<CPatchRData*>& patches, const CShaderProgramPtr& shader);
+	static void RenderStreams(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IVertexInputLayout* vertexInputLayout,
+		const std::vector<CPatchRData*>& patches);
+	static void RenderSides(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IVertexInputLayout* vertexInputLayout,
+		const std::vector<CPatchRData*>& patches);
 
-	static void PrepareShader(const CShaderProgramPtr& shader, ShadowMap* shadow);
+	static void PrepareShader(ShadowMap* shadow);
 
 private:
 	friend struct SBlendStackItem;

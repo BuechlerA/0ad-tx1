@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,15 +18,13 @@
 #ifndef INCLUDED_SHADOWMAP
 #define INCLUDED_SHADOWMAP
 
-#include "graphics/ShaderProgramPtr.h"
-#include "lib/ogl.h"
-
 class CBoundingBoxAligned;
 class CCamera;
 class CFrustum;
-class CMatrix3D;
 class CVector3D;
-
+namespace Renderer::Backend { class IDevice; }
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class IShaderProgram; }
 struct ShadowMapInternals;
 
 /**
@@ -39,7 +37,7 @@ struct ShadowMapInternals;
 class ShadowMap
 {
 public:
-	ShadowMap();
+	ShadowMap(Renderer::Backend::IDevice* device);
 	~ShadowMap();
 
 	/**
@@ -101,18 +99,14 @@ public:
 	CFrustum GetShadowCasterCullFrustum(const int cascade);
 
 	/**
-	 * BeginRender: Set OpenGL state for rendering into the shadow map texture.
-	 *
-	 * @todo this depends in non-obvious ways on the behaviour of the call-site
+	 * Sets backend state for rendering into the shadow map texture.
 	 */
-	void BeginRender();
+	void BeginRender(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
-	 * EndRender: Finish rendering into the shadow map.
-	 *
-	 * @todo this depends in non-obvious ways on the behaviour of the call-site
+	 * Finishes rendering into the shadow map.
 	 */
-	void EndRender();
+	void EndRender(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	/**
 	 * Returns the current number of used cascades.
@@ -122,23 +116,21 @@ public:
 	/**
 	 * Sets the renderer camera for the cascade.
 	 */
-	void PrepareCamera(const int cascade);
+	void PrepareCamera(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext, const int cascade);
 
 	/**
 	 * Binds all needed resources and uniforms to draw shadows using the shader.
 	 */
-	void BindTo(const CShaderProgramPtr& shader) const;
+	void BindTo(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IShaderProgram* shader) const;
 
 	/**
 	 * Visualize shadow mapping calculations to help in
 	 * debugging and optimal shadow map usage.
 	 */
 	void RenderDebugBounds();
-
-	/**
-	 * Visualize shadow map texture to help in debugging.
-	 */
-	void RenderDebugTexture();
 
 private:
 	ShadowMapInternals* m;

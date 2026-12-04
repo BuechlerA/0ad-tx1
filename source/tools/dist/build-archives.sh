@@ -3,49 +3,47 @@ set -e
 
 die()
 {
-	echo ERROR: $*
+	echo ERROR: "$*"
 	exit 1
 }
 
 # Build the mod .zip using the pyrogenesis executable.
-# Assumes it is being run from trunk/
+# This must be run from the trunk of a nightly build (containing all translations and SPIR-V shaders)
 
 echo "Building archives"
 
 echo "Filtering languages"
 # Included languages
-# CJK languages are excluded, as they are in mods.
 # Note: Needs to be edited manually at each release.
-# Keep in sync with source/tools/i18n/creditTranslators.py and with the installer languages in 0ad.nsi
-LANGS=("ast" "ca" "cs" "de" "el" "en_GB" "es" "eu" "fi" "fr" "gd" "hu" "id" "it" "nl" "pl" "pt_BR" "ru" "sk" "sv" "tr" "uk")
+# Keep in sync with the installer languages in 0ad.nsi.
+LANGS="ast ca cs de el en_GB es eu fi fr gl hu id it ja ko nl pl pt_BR pt_PT ru sk sv tr uk vi zh zh_TW"
 
-REGEX=$(printf "\|%s" "${LANGS[@]}")
-REGEX=".*/\("${REGEX:2}"\)\.[-A-Za-z0-9_.]\+\.po"
+# shellcheck disable=SC2086
+REGEX=$(printf "\|%s" ${LANGS} | cut -c 2-)
+REGEX=".*/\(${REGEX}\)\.[-A-Za-z0-9_.]\+\.po"
 
-find binaries/ -name "*.po" | grep -v "$REGEX" | xargs rm -v || die "Error filtering languages."
+find binaries/ -name "*.po" | grep -v "$REGEX" | xargs rm -fv || die "Error filtering languages."
 
 # Build archive(s) - don't archive the _test.* mods
-pushd binaries/data/mods > /dev/null
+cd binaries/data/mods || die
 archives=""
 ONLY_MOD="${ONLY_MOD:=false}"
 if [ "${ONLY_MOD}" = true ]; then
 	archives="mod"
 else
-	for modname in [a-zA-Z0-9]*
-	do
+	for modname in [a-zA-Z0-9]*; do
 		archives="${archives} ${modname}"
 	done
 fi
-popd > /dev/null
+cd - || die
 
-for modname in $archives
-do
-	echo "\nBuilding archive for '${modname}'\n"
+for modname in $archives; do
+	echo "Building archive for '${modname}'..."
 	ARCHIVEBUILD_INPUT="binaries/data/mods/${modname}"
 	ARCHIVEBUILD_OUTPUT="archives/${modname}"
 
 	mkdir -p "${ARCHIVEBUILD_OUTPUT}"
 
 	(./binaries/system/pyrogenesis -mod=mod -archivebuild="${ARCHIVEBUILD_INPUT}" -archivebuild-output="${ARCHIVEBUILD_OUTPUT}/${modname}.zip") || die "Archive build for '${modname}' failed!"
-	cp "${ARCHIVEBUILD_INPUT}/mod.json" "${ARCHIVEBUILD_OUTPUT}" &> /dev/null || true
+	cp "${ARCHIVEBUILD_INPUT}/mod.json" "${ARCHIVEBUILD_OUTPUT}" >/dev/null 2>&1 || true
 done

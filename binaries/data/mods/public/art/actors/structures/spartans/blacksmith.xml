@@ -5,7 +5,7 @@
     <variant frequency="1" name="new">
       <mesh>structural/spart_blacksmith.dae</mesh>
       <props>
-        <prop actor="props/structures/decals/dirt_3x3.xml" attachpoint="root"/>
+        <prop actor="props/structures/decals/spart_forge.xml" attachpoint="root"/>
       </props>
       <textures>
         <texture file="structural/sparta_struct.png" name="baseTex"/>
@@ -29,7 +29,7 @@
     <variant frequency="1" name="ungarrisoned"/>
     <variant name="garrisoned">
       <props>
-        <prop actor="props/special/common/garrison_flag_hele.xml" attachpoint="garrisoned"/>
+        <prop actor="props/special/common/garrison_flag_hele.xml" attachpoint="garrisoned" selectable="false"/>
       </props>
     </variant>
   </group>

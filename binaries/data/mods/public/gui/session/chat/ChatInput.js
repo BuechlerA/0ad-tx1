@@ -3,15 +3,20 @@
  */
 class ChatInput
 {
-	constructor()
+	constructor(alignmentHelper)
 	{
 		this.selectedCommand = "";
 		this.chatSubmitHandlers = [];
 		this.chatSubmittedHandlers = [];
 
+		this.chatInputCaption = Engine.GetGUIObjectByName("chatInputCaption");
+		resizeGUIObjectToCaption(this.chatInputCaption, { "horizontal": "right" });
+
 		this.chatInput = Engine.GetGUIObjectByName("chatInput");
 		this.chatInput.onPress = this.submitChatInput.bind(this);
 		this.chatInput.onTab = this.autoComplete.bind(this);
+
+		alignmentHelper.setObject(this.chatInput, "left", this.chatInputCaption.size.right + this.InputMargin);
 
 		this.sendChat = Engine.GetGUIObjectByName("sendChat");
 		this.sendChat.onPress = this.submitChatInput.bind(this);
@@ -21,14 +26,14 @@ class ChatInput
 
 	onHotkeyChange()
 	{
-		let tooltip = this.getInputHotkeyTooltip() + this.getOpenHotkeyTooltip();
+		const tooltip = this.getInputHotkeyTooltip() + this.getOpenHotkeyTooltip();
 		this.chatInput.tooltip = tooltip;
 		this.sendChat.tooltip = tooltip;
 	}
 
 	getInputHotkeyTooltip()
 	{
-		 return translateWithContext("chat input", "Type the message to send.") + "\n" +
+		return translateWithContext("chat input", "Type the message to send.") + "\n" +
 			colorizeAutocompleteHotkey();
 	}
 
@@ -70,21 +75,21 @@ class ChatInput
 
 	autoComplete()
 	{
-		let playernames = [];
-		for (let player in g_PlayerAssignments)
+		const playernames = [];
+		for (const player in g_PlayerAssignments)
 			playernames.push(g_PlayerAssignments[player].name);
 		autoCompleteText(this.chatInput, playernames);
 	}
 
 	submitChatInput()
 	{
-		let text = this.chatInput.caption;
-		if (!text.length)
-			return;
+		const text = this.chatInput.caption;
+		if (text)
+			this.chatSubmitHandlers.some(handler => handler(text, this.selectedCommand));
 
-		this.chatSubmitHandlers.some(handler => handler(text, this.selectedCommand));
-
-		for (let handler of this.chatSubmittedHandlers)
+		for (const handler of this.chatSubmittedHandlers)
 			handler();
 	}
 }
+
+ChatInput.prototype.InputMargin = 5;

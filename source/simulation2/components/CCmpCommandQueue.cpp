@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,20 +17,33 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpCommandQueue.h"
 
+#include "lib/types.h"
 #include "ps/CLogger.h"
 #include "ps/Game.h"
-#include "ps/Profile.h"
+#include "ps/Profiler2.h"
 #include "scriptinterface/FunctionWrapper.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/ScriptRequest.h"
+#include "simulation2/helpers/Player.h"
+#include "simulation2/helpers/SimulationCommand.h"
+#include "simulation2/system/Component.h"
 #include "simulation2/system/TurnManager.h"
 
-class CCmpCommandQueue : public ICmpCommandQueue
+#include <cstddef>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <string>
+#include <vector>
+
+class ScriptInterface;
+
+class CCmpCommandQueue final : public ICmpCommandQueue
 {
 public:
-	static void ClassInit(CComponentManager& UNUSED(componentManager))
+	static void ClassInit(CComponentManager&)
 	{
 	}
 
@@ -43,15 +56,15 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
-	virtual void Serialize(ISerializer& serialize)
+	void Serialize(ISerializer& serialize) override
 	{
 		ScriptRequest rq(GetSimContext().GetScriptInterface());
 
@@ -63,7 +76,7 @@ public:
 		}
 	}
 
-	virtual void Deserialize(const CParamNode& UNUSED(paramNode), IDeserializer& deserialize)
+	void Deserialize(const CParamNode&, IDeserializer& deserialize) override
 	{
 		ScriptRequest rq(GetSimContext().GetScriptInterface());
 
@@ -79,13 +92,13 @@ public:
 		}
 	}
 
-	virtual void PushLocalCommand(player_id_t player, JS::HandleValue cmd)
+	void PushLocalCommand(player_id_t player, JS::HandleValue cmd) override
 	{
 		ScriptRequest rq(GetSimContext().GetScriptInterface());
 		m_LocalQueue.emplace_back(SimulationCommand(player, rq.cx, cmd));
 	}
 
-	virtual void PostNetworkCommand(JS::HandleValue cmd1)
+	void PostNetworkCommand(JS::HandleValue cmd1) override
 	{
 		ScriptRequest rq(GetSimContext().GetScriptInterface());
 
@@ -100,7 +113,7 @@ public:
 			g_Game->GetTurnManager()->PostCommand(cmd);
 	}
 
-	virtual void FlushTurn(const std::vector<SimulationCommand>& commands)
+	void FlushTurn(const std::vector<SimulationCommand>& commands) override
 	{
 		const ScriptInterface& scriptInterface = GetSimContext().GetScriptInterface();
 		ScriptRequest rq(scriptInterface);

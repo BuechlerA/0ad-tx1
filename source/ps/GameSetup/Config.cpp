@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,22 +19,18 @@
 
 #include "Config.h"
 
-#include "lib/timer.h"
-#include "ps/CConsole.h"
-#include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/ConfigDB.h"
 #include "ps/GameSetup/CmdLineArgs.h"
+#include "ps/Profiler2.h"
+
+#include <cstddef>
+#include <vector>
 
 // (these variables are documented in the header.)
-
-const wchar_t g_DefaultCursor[] = L"default-arrow";
-
-CStrW g_CursorName = g_DefaultCursor;
-
 bool g_PauseOnFocusLoss = false;
 
 int g_xres, g_yres;
-float g_GuiScale = 1.0f;
 
 bool g_Quickstart = false;
 bool g_DisableAudio = false;
@@ -46,11 +42,8 @@ bool g_DisableAudio = false;
 // Fill in the globals from the config files.
 static void LoadGlobals()
 {
-	CFG_GET_VAL("pauseonfocusloss", g_PauseOnFocusLoss);
-
-	CFG_GET_VAL("gui.scale", g_GuiScale);
+	g_PauseOnFocusLoss = g_ConfigDB.Get("pauseonfocusloss", g_PauseOnFocusLoss);
 }
-
 
 static void ProcessCommandLineArgs(const CmdLineArgs& args)
 {
@@ -107,7 +100,7 @@ static void ProcessCommandLineArgs(const CmdLineArgs& args)
 
 void CONFIG_Init(const CmdLineArgs& args)
 {
-	TIMER(L"CONFIG_Init");
+	PROFILE2("CONFIG_Init");
 
 	CConfigDB::Initialise();
 

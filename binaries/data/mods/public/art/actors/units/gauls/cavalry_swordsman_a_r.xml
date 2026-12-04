@@ -1,11 +1,12 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <actor version="1">
   <castshadow/>
   <group>
     <variant frequency="1" name="Base">
-      <mesh>skeletal/new/m_pants.dae</mesh>
+      <mesh>skeletal/new/m_armor_pants_tunic_short.dae</mesh>
       <props>
         <prop actor="props/units/heads/new/head_celt.xml" attachpoint="head"/>
+        <prop actor="props/units/weapons/sheath_celt_iron_e.xml" attachpoint="sheath_01_R"/>
         <prop actor="props/units/weapons/csword.xml" attachpoint="weapon_R"/>
       </props>
     </variant>
@@ -50,64 +51,39 @@
     </variant>
   </group>
   <group>
-    <variant frequency="1" name="clothing-01">
+    <variant frequency="1" name="Gallic-Tunic-Noble-01-01">
       <textures>
-        <texture file="skeletal/celt_isw_a_01.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_01_01.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="clothing-02">
+    <variant frequency="1" name="Gallic-Tunic-Noble-01-02">
       <textures>
-        <texture file="skeletal/celt_isw_a_02.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_01_02.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="clothing-03">
+    <variant frequency="1" name="Gallic-Tunic-Noble-01-03">
       <textures>
-        <texture file="skeletal/celt_isw_a_03.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_01_03.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="clothing-04">
+    <variant frequency="1" name="Gallic-Tunic-Noble-02-01">
       <textures>
-        <texture file="skeletal/celt_isw_a_04.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_02_01.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="clothing-05">
+    <variant frequency="1" name="Gallic-Tunic-Noble-02-02">
       <textures>
-        <texture file="skeletal/celt_isw_a_05.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_02_02.png" name="baseTex"/>
       </textures>
     </variant>
-    <variant frequency="1" name="clothing-06">
+    <variant frequency="1" name="Gallic-Tunic-Noble-02-03">
       <textures>
-        <texture file="skeletal/celt_isw_a_06.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="clothing-07">
-      <textures>
-        <texture file="skeletal/celt_isw_a_07.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="clothing-08">
-      <textures>
-        <texture file="skeletal/celt_isw_a_08.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="clothing-09">
-      <textures>
-        <texture file="skeletal/celt_isw_a_09.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="clothing-10">
-      <textures>
-        <texture file="skeletal/celt_isw_a_10.dds" name="baseTex"/>
-      </textures>
-    </variant>
-    <variant frequency="1" name="clothing-11">
-      <textures>
-        <texture file="skeletal/celt_isw_a_11.dds" name="baseTex"/>
+        <texture file="skeletal/gaul/tunic_noble_02_03.png" name="baseTex"/>
       </textures>
     </variant>
   </group>
   <group>
-    <variant file="biped/rider/cavalry/base_swordsman_relax_shield.xml" name="Swordsman-Relax-Shield" frequency="1"/>
+    <variant file="biped/rider/cavalry/base_swordsman_relax_shield.xml" frequency="1" name="Swordsman-Relax-Shield"/>
     <variant file="biped/rider/carry_meat.xml"/>
   </group>
   <group>
@@ -117,5 +93,13 @@
     <variant file="biped/gather_meat.xml"/>
     <variant file="biped/rider/death_shield.xml"/>
   </group>
-  <material>player_trans.xml</material>
+  <group>
+    <variant>
+      <textures>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
+    </variant>
+  </group>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

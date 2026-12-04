@@ -1,5 +1,5 @@
 /*
- * Slightly modified version by Wildfire Games, for 0 A.D to support macOS 10.13
+ * Slightly modified version by Wildfire Games, for 0 A.D.to support macOS 10.13
  */
 // tinygettext - A gettext replacement that works directly on .po files
 // Copyright (c) 2009 Ingo Ruhnke <grumbel@gmail.com>
@@ -24,7 +24,7 @@
 
 #include "tinygettext/unix_file_system.hpp"
 
-#include <boost/filesystem.hpp>
+#include <filesystem>
 #include <fstream>
 #include <stdlib.h>
 
@@ -38,7 +38,7 @@ std::vector<std::string>
 UnixFileSystem::open_directory(const std::string& pathname)
 {
   std::vector<std::string> files;
-  for(auto const& p : boost::filesystem::directory_iterator(pathname))
+  for(auto const& p : std::filesystem::directory_iterator(pathname))
   {
     files.push_back(p.path().filename().string());
   }

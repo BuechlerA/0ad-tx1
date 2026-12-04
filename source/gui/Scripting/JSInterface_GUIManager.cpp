@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -21,19 +21,26 @@
 
 #include "gui/CGUI.h"
 #include "gui/GUIManager.h"
-#include "gui/ObjectBases/IGUIObject.h"
-#include "ps/GameSetup/Config.h"
+#include "ps/CStr.h"
+#include "ps/VideoMode.h"
 #include "scriptinterface/FunctionWrapper.h"
 #include "scriptinterface/ScriptInterface.h"
 #include "scriptinterface/StructuredClone.h"
+#include "simulation2/system/Component.h"
+
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <string>
 
 namespace JSI_GUIManager
 {
 // Note that the initData argument may only contain clonable data.
 // Functions aren't supported for example!
-void PushGuiPage(const ScriptRequest& rq, const std::wstring& name, JS::HandleValue initData, JS::HandleValue callbackFunction)
+// It returns a promise.
+JS::Value OpenChildPage(const ScriptRequest& rq, const std::wstring& name, JS::HandleValue initData)
 {
-	g_GUI->PushPage(name, Script::WriteStructuredClone(rq, initData), callbackFunction);
+	return g_GUI->OpenChildPage(name, Script::WriteStructuredClone(rq, initData));
 }
 
 void SwitchGuiPage(const ScriptInterface& scriptInterface, const std::wstring& name, JS::HandleValue initData)
@@ -41,27 +48,14 @@ void SwitchGuiPage(const ScriptInterface& scriptInterface, const std::wstring& n
 	g_GUI->SwitchPage(name, &scriptInterface, initData);
 }
 
-void PopGuiPage(const ScriptRequest& rq, JS::HandleValue args)
+void SetCursor(const std::wstring& name)
 {
-	if (g_GUI->GetPageCount() < 2)
-	{
-		ScriptException::Raise(rq, "Can't pop GUI pages when less than two pages are opened!");
-		return;
-	}
-
-	g_GUI->PopPage(Script::WriteStructuredClone(rq, args));
-}
-
-std::wstring SetCursor(const std::wstring& name)
-{
-	std::wstring old = g_CursorName;
-	g_CursorName = name;
-	return old;
+	g_VideoMode.SetCursor(name);
 }
 
 void ResetCursor()
 {
-	g_CursorName = g_DefaultCursor;
+	g_VideoMode.ResetCursor();
 }
 
 bool TemplateExists(const std::string& templateName)
@@ -77,14 +71,14 @@ CParamNode GetTemplate(const std::string& templateName)
 
 void RegisterScriptFunctions(const ScriptRequest& rq)
 {
-	ScriptFunction::Register<&PushGuiPage>(rq, "PushGuiPage");
+	ScriptFunction::Register<&OpenChildPage>(rq, "OpenChildPage");
 	ScriptFunction::Register<&SwitchGuiPage>(rq, "SwitchGuiPage");
-	ScriptFunction::Register<&PopGuiPage>(rq, "PopGuiPage");
 	ScriptFunction::Register<&SetCursor>(rq, "SetCursor");
 	ScriptFunction::Register<&ResetCursor>(rq, "ResetCursor");
 	ScriptFunction::Register<&TemplateExists>(rq, "TemplateExists");
 	ScriptFunction::Register<&GetTemplate>(rq, "GetTemplate");
 
+	ScriptFunction::Register<&CGUI::TryFindObjectByName, &ScriptInterface::ObjectFromCBData<CGUI>>(rq, "TryGetGUIObjectByName");
 	ScriptFunction::Register<&CGUI::FindObjectByName, &ScriptInterface::ObjectFromCBData<CGUI>>(rq, "GetGUIObjectByName");
 	ScriptFunction::Register<&CGUI::SetGlobalHotkey, &ScriptInterface::ObjectFromCBData<CGUI>>(rq, "SetGlobalHotkey");
 	ScriptFunction::Register<&CGUI::UnsetGlobalHotkey, &ScriptInterface::ObjectFromCBData<CGUI>>(rq, "UnsetGlobalHotkey");

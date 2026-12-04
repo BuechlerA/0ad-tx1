@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,9 +18,18 @@
 #ifndef INCLUDED_JSI_GUISIZE
 #define INCLUDED_JSI_GUISIZE
 
+
+#include "lib/posix/posix_types.h"
+#include "lib/types.h"
 #include "ps/CStr.h"
-#include "scriptinterface/ScriptForward.h"
-#include "scriptinterface/ScriptTypes.h"
+
+class ScriptInterface;
+namespace JS { class Value; }
+struct JSClass;
+struct JSClassOps;
+struct JSContext;
+struct JSFunctionSpec;
+struct JSPropertySpec;
 
 namespace JSI_GUISize
 {

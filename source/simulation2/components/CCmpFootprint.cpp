@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,9 +17,12 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpFootprint.h"
 
+#include "lib/types.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector2D.h"
+#include "maths/FixedVector3D.h"
 #include "ps/Profile.h"
 #include "simulation2/components/ICmpObstruction.h"
 #include "simulation2/components/ICmpObstructionManager.h"
@@ -28,13 +31,20 @@
 #include "simulation2/components/ICmpRallyPoint.h"
 #include "simulation2/components/ICmpUnitMotion.h"
 #include "simulation2/helpers/Geometry.h"
-#include "simulation2/MessageTypes.h"
-#include "maths/FixedVector2D.h"
+#include "simulation2/helpers/Pathfinding.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
 
-class CCmpFootprint : public ICmpFootprint
+#include <algorithm>
+#include <string>
+#include <utility>
+#include <vector>
+
+class CCmpFootprint final : public ICmpFootprint
 {
 public:
-	static void ClassInit(CComponentManager& UNUSED(componentManager))
+	static void ClassInit(CComponentManager&)
 	{
 	}
 
@@ -63,26 +73,26 @@ public:
 			"</a:example>"
 			"<choice>"
 				"<element name='Square' a:help='Set the footprint to a square of the given size'>"
-					"<attribute name='width' a:help='Size of the footprint along the left/right direction (in metres)'>"
+					"<attribute name='width' a:help='Size of the footprint along the left/right direction (in meters)'>"
 						"<data type='decimal'>"
 							"<param name='minExclusive'>0.0</param>"
 						"</data>"
 					"</attribute>"
-					"<attribute name='depth' a:help='Size of the footprint along the front/back direction (in metres)'>"
+					"<attribute name='depth' a:help='Size of the footprint along the front/back direction (in meters)'>"
 						"<data type='decimal'>"
 							"<param name='minExclusive'>0.0</param>"
 						"</data>"
 					"</attribute>"
 				"</element>"
 				"<element name='Circle' a:help='Set the footprint to a circle of the given size'>"
-					"<attribute name='radius' a:help='Radius of the footprint (in metres)'>"
+					"<attribute name='radius' a:help='Radius of the footprint (in meters)'>"
 						"<data type='decimal'>"
 							"<param name='minExclusive'>0.0</param>"
 						"</data>"
 					"</attribute>"
 				"</element>"
 			"</choice>"
-			"<element name='Height' a:help='Vertical extent of the footprint (in metres)'>"
+			"<element name='Height' a:help='Vertical extent of the footprint (in meters)'>"
 				"<ref name='nonNegativeDecimal'/>"
 			"</element>"
 			"<optional>"
@@ -92,7 +102,7 @@ public:
 			"</optional>";
 	}
 
-	virtual void Init(const CParamNode& paramNode)
+	void Init(const CParamNode& paramNode) override
 	{
 		if (paramNode.GetChild("Square").IsOk())
 		{
@@ -121,21 +131,21 @@ public:
 			m_MaxSpawnDistance = entity_pos_t::FromInt(7);
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
-	virtual void Serialize(ISerializer& UNUSED(serialize))
+	void Serialize(ISerializer&) override
 	{
 		// No dynamic state to serialize
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& UNUSED(deserialize))
+	void Deserialize(const CParamNode& paramNode, IDeserializer&) override
 	{
 		Init(paramNode);
 	}
 
-	virtual void GetShape(EShape& shape, entity_pos_t& size0, entity_pos_t& size1, entity_pos_t& height) const
+	void GetShape(EShape& shape, entity_pos_t& size0, entity_pos_t& size1, entity_pos_t& height) const override
 	{
 		shape = m_Shape;
 		size0 = m_Size0;
@@ -143,7 +153,7 @@ public:
 		height = m_Height;
 	}
 
-	virtual CFixedVector3D PickSpawnPoint(entity_id_t spawned) const
+	CFixedVector3D PickSpawnPoint(entity_id_t spawned) const override
 	{
 		PROFILE3("PickSpawnPoint");
 
@@ -269,7 +279,7 @@ public:
 		return error;
 	}
 
-	virtual CFixedVector3D PickSpawnPointBothPass(entity_id_t spawned) const
+	CFixedVector3D PickSpawnPointBothPass(entity_id_t spawned) const override
 	{
 		PROFILE3("PickSpawnPointBothPass");
 

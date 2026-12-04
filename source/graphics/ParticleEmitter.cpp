@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,21 +19,35 @@
 
 #include "ParticleEmitter.h"
 
-#include "graphics/LightEnv.h"
 #include "graphics/LOSTexture.h"
+#include "graphics/LightEnv.h"
 #include "graphics/ParticleEmitterType.h"
 #include "graphics/ParticleManager.h"
-#include "graphics/ShaderProgram.h"
+#include "graphics/RenderableObject.h"
 #include "graphics/TextureManager.h"
+#include "lib/debug.h"
+#include "lib/types.h"
+#include "maths/Matrix3D.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
-
 #include "renderer/Renderer.h"
+#include "renderer/Scene.h"
+#include "renderer/SceneRenderer.h"
+#include "renderer/backend/Format.h"
+#include "renderer/backend/IBuffer.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
+
+#include <array>
+#include <cmath>
+#include <cstdint>
 
 CParticleEmitter::CParticleEmitter(const CParticleEmitterTypePtr& type) :
 	m_Type(type), m_Active(true), m_NextParticleIdx(0), m_EmissionRoundingError(0.f),
 	m_LastUpdateTime(type->m_Manager.GetCurrentTime()),
-	m_IndexArray(GL_STATIC_DRAW),
-	m_VertexArray(GL_DYNAMIC_DRAW),
+	m_IndexArray(Renderer::Backend::IBuffer::Usage::TRANSFER_DST),
+	m_VertexArray(Renderer::Backend::IBuffer::Type::VERTEX,
+		Renderer::Backend::IBuffer::Usage::DYNAMIC | Renderer::Backend::IBuffer::Usage::TRANSFER_DST),
 	m_LastFrameNumber(-1)
 {
 	// If we should start with particles fully emitted, pretend that we
@@ -48,26 +62,22 @@ CParticleEmitter::CParticleEmitter(const CParticleEmitterTypePtr& type) :
 
 	m_Particles.reserve(m_Type->m_MaxParticles);
 
-	m_AttributePos.type = GL_FLOAT;
-	m_AttributePos.elems = 3;
+	m_AttributePos.format = Renderer::Backend::Format::R32G32B32_SFLOAT;
 	m_VertexArray.AddAttribute(&m_AttributePos);
 
-	m_AttributeAxis.type = GL_FLOAT;
-	m_AttributeAxis.elems = 2;
+	m_AttributeAxis.format = Renderer::Backend::Format::R32G32_SFLOAT;
 	m_VertexArray.AddAttribute(&m_AttributeAxis);
 
-	m_AttributeUV.type = GL_FLOAT;
-	m_AttributeUV.elems = 2;
+	m_AttributeUV.format = Renderer::Backend::Format::R32G32_SFLOAT;
 	m_VertexArray.AddAttribute(&m_AttributeUV);
 
-	m_AttributeColor.type = GL_UNSIGNED_BYTE;
-	m_AttributeColor.elems = 4;
+	m_AttributeColor.format = Renderer::Backend::Format::R8G8B8A8_UNORM;
 	m_VertexArray.AddAttribute(&m_AttributeColor);
 
-	m_VertexArray.SetNumVertices(m_Type->m_MaxParticles * 4);
+	m_VertexArray.SetNumberOfVertices(m_Type->m_MaxParticles * 4);
 	m_VertexArray.Layout();
 
-	m_IndexArray.SetNumVertices(m_Type->m_MaxParticles * 6);
+	m_IndexArray.SetNumberOfVertices(m_Type->m_MaxParticles * 6);
 	m_IndexArray.Layout();
 	VertexArrayIterator<u16> index = m_IndexArray.GetIterator();
 	for (u16 i = 0; i < m_Type->m_MaxParticles; ++i)
@@ -81,6 +91,23 @@ CParticleEmitter::CParticleEmitter(const CParticleEmitterTypePtr& type) :
 	}
 	m_IndexArray.Upload();
 	m_IndexArray.FreeBackingStore();
+
+	const uint32_t stride = m_VertexArray.GetStride();
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 4> attributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			m_AttributePos.format, m_AttributePos.offset, stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::COLOR,
+			m_AttributeColor.format, m_AttributeColor.offset, stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV0,
+			m_AttributeUV.format, m_AttributeUV.offset, stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV1,
+			m_AttributeAxis.format, m_AttributeAxis.offset, stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+	}};
+	m_VertexInputLayout = g_Renderer.GetVertexInputLayout(attributes);
 }
 
 void CParticleEmitter::UpdateArrayData(int frameNumber)
@@ -154,7 +181,8 @@ void CParticleEmitter::UpdateArrayData(int frameNumber)
 
 		// Special case: If the blending depends on the source color, not the source alpha,
 		// then pre-multiply by the alpha. (This is kind of a hack.)
-		if (m_Type->m_BlendFuncDst == GL_ONE_MINUS_SRC_COLOR)
+		if (m_Type->m_BlendMode == CParticleEmitterType::BlendMode::OVERLAY ||
+			m_Type->m_BlendMode == CParticleEmitterType::BlendMode::MULTIPLY)
 		{
 			color.R = (color.R * color.A) / 255;
 			color.G = (color.G * color.A) / 255;
@@ -177,45 +205,47 @@ void CParticleEmitter::PrepareForRendering()
 	m_VertexArray.PrepareForRendering();
 }
 
-void CParticleEmitter::Bind(const CShaderProgramPtr& shader)
+void CParticleEmitter::UploadData(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
 {
-	CLOSTexture& los = g_Renderer.GetScene().GetLOSTexture();
-	shader->BindTexture(str_losTex, los.GetTextureSmooth());
-	shader->Uniform(str_losTransform, los.GetTextureMatrix()[0], los.GetTextureMatrix()[12], 0.f, 0.f);
-
-	const CLightEnv& lightEnv = g_Renderer.GetLightEnv();
-	shader->Uniform(str_sunColor, lightEnv.m_SunColor);
-	shader->Uniform(str_fogColor, lightEnv.m_FogColor);
-	shader->Uniform(str_fogParams, lightEnv.m_FogFactor, lightEnv.m_FogMax, 0.f, 0.f);
-
-	shader->BindTexture(str_baseTex, m_Type->m_Texture);
-	pglBlendEquationEXT(m_Type->m_BlendEquation);
-	glBlendFunc(m_Type->m_BlendFuncSrc, m_Type->m_BlendFuncDst);
+	m_VertexArray.UploadIfNeeded(deviceCommandContext);
 }
 
-void CParticleEmitter::RenderArray(const CShaderProgramPtr& shader)
+void CParticleEmitter::Bind(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IShaderProgram* shader)
 {
-	// Some drivers apparently don't like count=0 in glDrawArrays here,
-	// so skip all drawing in that case
+	m_Type->m_Texture->UploadBackendTextureIfNeeded(deviceCommandContext);
+
+	CLOSTexture& los = g_Renderer.GetSceneRenderer().GetScene().GetLOSTexture();
+	deviceCommandContext->SetTexture(
+		shader->GetBindingSlot(str_losTex), los.GetTextureSmooth());
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_losTransform),
+		los.GetTextureMatrix()[0], los.GetTextureMatrix()[12]);
+
+	g_Renderer.GetSceneRenderer().GetLightEnv().Bind(deviceCommandContext, shader);
+
+	deviceCommandContext->SetTexture(
+		shader->GetBindingSlot(str_baseTex), m_Type->m_Texture->GetBackendTexture());
+}
+
+void CParticleEmitter::RenderArray(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext)
+{
 	if (m_Particles.empty())
 		return;
 
-	u8* indexBase = m_IndexArray.Bind();
-	u8* base = m_VertexArray.Bind();
+	const uint32_t stride = m_VertexArray.GetStride();
+	const uint32_t firstVertexOffset = m_VertexArray.GetOffset() * stride;
 
-	GLsizei stride = (GLsizei)m_VertexArray.GetStride();
+	deviceCommandContext->SetVertexInputLayout(m_VertexInputLayout);
 
-	shader->VertexPointer(3, GL_FLOAT, stride, base + m_AttributePos.offset);
+	deviceCommandContext->SetVertexBuffer(
+		0, m_VertexArray.GetBuffer(), firstVertexOffset);
+	deviceCommandContext->SetIndexBuffer(m_IndexArray.GetBuffer());
 
-	// Pass the sin/cos axis components as texcoords for no particular reason
-	// other than that they fit. (Maybe this should be glVertexAttrib* instead?)
-	shader->TexCoordPointer(GL_TEXTURE0, 2, GL_FLOAT, stride, base + m_AttributeUV.offset);
-	shader->TexCoordPointer(GL_TEXTURE1, 2, GL_FLOAT, stride, base + m_AttributeAxis.offset);
-
-	shader->ColorPointer(4, GL_UNSIGNED_BYTE, stride, base + m_AttributeColor.offset);
-
-	shader->AssertPointersBound();
-	glDrawElements(GL_TRIANGLES, (GLsizei)(m_Particles.size() * 6), GL_UNSIGNED_SHORT, indexBase);
+	deviceCommandContext->DrawIndexed(m_IndexArray.GetOffset(), m_Particles.size() * 6, 0);
 
 	g_Renderer.GetStats().m_DrawCalls++;
 	g_Renderer.GetStats().m_Particles += m_Particles.size();
@@ -242,8 +272,6 @@ void CParticleEmitter::SetEntityVariable(const std::string& name, float value)
 	m_EntityVariables[name] = value;
 }
 
-
-
 CModelParticleEmitter::CModelParticleEmitter(const CParticleEmitterTypePtr& type) :
 	m_Type(type)
 {
@@ -260,9 +288,9 @@ void CModelParticleEmitter::SetEntityVariable(const std::string& name, float val
 	m_Emitter->SetEntityVariable(name, value);
 }
 
-CModelAbstract* CModelParticleEmitter::Clone() const
+std::unique_ptr<CModelAbstract> CModelParticleEmitter::Clone() const
 {
-	return new CModelParticleEmitter(m_Type);
+	return std::make_unique<CModelParticleEmitter>(m_Type);
 }
 
 void CModelParticleEmitter::CalcBounds()

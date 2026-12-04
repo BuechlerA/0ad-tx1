@@ -16,11 +16,12 @@ MenuButtons.prototype.Manual = class
 		this.pauseControl = pauseControl;
 	}
 
-	onPress()
+	async onPress()
 	{
 		closeOpenDialogs();
 		this.pauseControl.implicitPause();
-		Engine.PushGuiPage("page_manual.xml", {}, resumeGame);
+		await Engine.OpenChildPage("page_manual.xml");
+		resumeGame();
 	}
 };
 
@@ -54,18 +55,18 @@ MenuButtons.prototype.Save = class
 		this.pauseControl = pauseControl;
 	}
 
-	onPress()
+	async onPress()
 	{
 		closeOpenDialogs();
 		this.pauseControl.implicitPause();
 
-		Engine.PushGuiPage(
+		await Engine.OpenChildPage(
 			"page_loadgame.xml",
 			{
 				"savedGameData": getSavedGameData(),
 				"campaignRun": g_CampaignSession ? g_CampaignSession.run.filename : null
-			},
-			resumeGame);
+			});
+		resumeGame();
 	}
 };
 
@@ -92,17 +93,17 @@ MenuButtons.prototype.Summary = class
 		});
 	}
 
-	onPress()
+	async onPress()
 	{
 		if (Engine.IsAtlasRunning())
 			return;
 
 		closeOpenDialogs();
 		this.pauseControl.implicitPause();
-		 // Allows players to see their own summary.
+		// Allows players to see their own summary.
 		// If they have shared ally vision researched, they are able to see the summary of there allies too.
-		let simState = Engine.GuiInterfaceCall("GetExtendedSimulationState");
-		Engine.PushGuiPage(
+		const simState = Engine.GuiInterfaceCall("GetExtendedSimulationState");
+		const data = await Engine.OpenChildPage(
 			"page_summary.xml",
 			{
 				"sim": {
@@ -117,11 +118,10 @@ MenuButtons.prototype.Summary = class
 					"isInGame": true,
 					"summarySelection": this.summarySelection
 				},
-			},
-			data => {
-				this.summarySelection = data.summarySelection;
-				this.pauseControl.implicitResume();
 			});
+
+		this.summarySelection = data.summarySelection;
+		this.pauseControl.implicitResume();
 	}
 };
 
@@ -149,7 +149,7 @@ MenuButtons.prototype.Lobby = class
 		if (!Engine.HasXmppClient())
 			return;
 		closeOpenDialogs();
-		Engine.PushGuiPage("page_lobby.xml", { "dialog": true });
+		Engine.OpenChildPage("page_lobby.xml", { "dialog": true });
 	}
 };
 
@@ -162,18 +162,13 @@ MenuButtons.prototype.Options = class
 		this.pauseControl = pauseControl;
 	}
 
-	onPress()
+	async onPress()
 	{
 		closeOpenDialogs();
 		this.pauseControl.implicitPause();
 
-		Engine.PushGuiPage(
-			"page_options.xml",
-			{},
-			changes => {
-				fireConfigChangeHandlers(changes);
-				resumeGame();
-			});
+		fireConfigChangeHandlers(await Engine.OpenChildPage("page_options.xml"));
+		resumeGame();
 	}
 };
 
@@ -186,15 +181,13 @@ MenuButtons.prototype.Hotkeys = class
 		this.pauseControl = pauseControl;
 	}
 
-	onPress()
+	async onPress()
 	{
 		closeOpenDialogs();
 		this.pauseControl.implicitPause();
 
-		Engine.PushGuiPage(
-			"hotkeys/page_hotkeys.xml",
-			{},
-			() => { resumeGame(); });
+		await Engine.OpenChildPage("hotkeys/page_hotkeys.xml");
+		resumeGame();
 	}
 };
 
@@ -265,9 +258,9 @@ MenuButtons.prototype.Exit = class
 
 	onPress()
 	{
-		for (let name in QuitConfirmationMenu.prototype)
+		for (const name in QuitConfirmationMenu.prototype)
 		{
-			let quitConfirmation = new QuitConfirmationMenu.prototype[name]();
+			const quitConfirmation = new QuitConfirmationMenu.prototype[name]();
 			if (quitConfirmation.enabled())
 				quitConfirmation.display();
 		}

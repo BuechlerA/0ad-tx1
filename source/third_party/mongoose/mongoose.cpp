@@ -1,6 +1,6 @@
 // Slightly modified version of Mongoose, by Wildfire Games, for 0 A.D.
 // Diff against mongoose_original.c (from Hg rev 77615121d235) to see the changes.
-// 
+//
 // Motivation for changes:
 //  * For simplicity and consistency with the rest of the codebase, we compile
 //    as C++ instead of C, requiring a few compatibility fixes.
@@ -22,6 +22,8 @@
 # pragma warning(disable:4505) // unreferenced local function has been removed
 # pragma warning(disable:4365) // signed unsigned mismatch
 # pragma warning(disable:4191) // unsafe conversion
+# pragma warning(disable:4244) // narrowing
+# pragma warning(disable:4267) // narrowing
 # pragma warning(disable:4820) // incorrect padding
 # pragma warning(disable:4668) // macro error
 # pragma warning(disable:4710) // function not inlined
@@ -32,7 +34,15 @@
 #ifdef __GNUC__
 # pragma GCC diagnostic ignored "-Wunused-function"
 # ifndef __clang__
+#  pragma GCC diagnostic ignored "-Wcast-function-type"
+#  pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #  pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#  pragma GCC diagnostic ignored "-Wvolatile"
+# else
+#  pragma GCC diagnostic ignored "-Wdeprecated-volatile"
+#  if __clang_major__ >= 19
+#   pragma GCC diagnostic ignored "-Wcast-function-type-mismatch"
+#  endif
 # endif
 #endif
 
@@ -3855,10 +3865,7 @@ static void close_connection(struct mg_connection *conn) {
 }
 
 static void discard_current_request_from_buffer(struct mg_connection *conn) {
-  char *buffered;
   int buffered_len, body_len;
-
-  buffered = conn->buf + conn->request_len;
   buffered_len = conn->data_len - conn->request_len;
   assert(buffered_len >= 0);
 
@@ -3910,7 +3917,7 @@ static void handle_proxy_request(struct mg_connection *conn) {
     }
     conn->peer->client.is_ssl = is_ssl;
   }
-  
+
   // Forward client's request to the target
   mg_printf(conn->peer, "%s %s HTTP/%s\r\n", ri->request_method, ri->uri + len,
             ri->http_version);

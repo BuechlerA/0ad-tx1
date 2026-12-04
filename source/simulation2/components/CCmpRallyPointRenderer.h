@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
 * This file is part of 0 A.D.
 *
 * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,26 +18,26 @@
 #ifndef INCLUDED_CCMPRALLYPOINTRENDERER
 #define INCLUDED_CCMPRALLYPOINTRENDERER
 
-#include "ICmpRallyPointRenderer.h"
-
+#include "graphics/Color.h"
 #include "graphics/Overlay.h"
-#include "graphics/TextureManager.h"
-#include "ps/CLogger.h"
-#include "renderer/Renderer.h"
-#include "simulation2/MessageTypes.h"
-#include "simulation2/components/ICmpFootprint.h"
-#include "simulation2/components/ICmpObstructionManager.h"
-#include "simulation2/components/ICmpOwnership.h"
-#include "simulation2/components/ICmpPathfinder.h"
-#include "simulation2/components/ICmpPlayer.h"
-#include "simulation2/components/ICmpPlayerManager.h"
-#include "simulation2/components/ICmpPosition.h"
-#include "simulation2/components/ICmpTerrain.h"
-#include "simulation2/components/ICmpVisual.h"
-#include "simulation2/components/ICmpWaterManager.h"
-#include "simulation2/helpers/Render.h"
-#include "simulation2/helpers/Geometry.h"
+#include "graphics/Texture.h"
+#include "lib/types.h"
+#include "maths/FixedVector2D.h"
+#include "maths/Vector2D.h"
+#include "simulation2/components/ICmpRallyPointRenderer.h"
+#include "simulation2/helpers/Player.h"
 #include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+class CFrustum;
+class ICmpFootprint;
+class ICmpPathfinder;
+class ICmpPosition;
+class SceneCollector;
 
 struct SVisibilitySegment
 {
@@ -65,19 +65,19 @@ struct SVisibilitySegment
 	}
 };
 
-class CCmpRallyPointRenderer : public ICmpRallyPointRenderer
+class CCmpRallyPointRenderer final : public ICmpRallyPointRenderer
 {
 public:
 	static std::string GetSchema();
 	static void ClassInit(CComponentManager& componentManager);
 
-	virtual void Init(const CParamNode& paramNode);
-	virtual void Deinit();
+	void Init(const CParamNode& paramNode) override;
+	void Deinit() override;
 
-	virtual void Serialize(ISerializer& UNUSED(serialize));
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& UNUSED(deserialize));
+	void Serialize(ISerializer&) override;
+	void Deserialize(const CParamNode& paramNode, IDeserializer&) override;
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global));
+	void HandleMessage(const CMessage& msg, bool /*global*/) override;
 
 	/*
 	 * Must be called whenever m_Displayed or the size of m_RallyPoints change,
@@ -85,22 +85,22 @@ public:
 	 */
 	virtual void UpdateMessageSubscriptions();
 
-	virtual void AddPosition_wrapper(const CFixedVector2D& pos);
+	void AddPosition_wrapper(const CFixedVector2D& pos) override;
 
-	virtual void SetPosition(const CFixedVector2D& pos);
+	void SetPosition(const CFixedVector2D& pos) override;
 
-	virtual void UpdatePosition(u32 rallyPointId, const CFixedVector2D& pos);
+	void UpdatePosition(u32 rallyPointId, const CFixedVector2D& pos) override;
 
-	virtual void SetDisplayed(bool displayed);
+	void SetDisplayed(bool displayed) override;
 
-	virtual void Reset();
+	void Reset() override;
 
-	virtual void UpdateColor();
+	void UpdateColor() override;
 
 	/**
 	 * Returns true if at least one display rally point is set; i.e., if we have a point to render our marker/line at.
 	 */
-	virtual bool IsSet() const;
+	bool IsSet() const override;
 
 	DEFAULT_COMPONENT_ALLOCATOR(RallyPointRenderer)
 
@@ -192,6 +192,14 @@ private:
 	 * flag changes, or the ownership of the entity changes.
 	 */
 	void UpdateMarkers();
+
+	/**
+	 * @brief Creates a rally point marker entity for the specified index and owner.
+	 *
+	 * @param index The index in the rally point list for which to create a marker.
+	 * @param ownerId The ID of the player who currently owns the entity.
+	 */
+	void CreateMarkerEntity(size_t index, player_id_t ownerId);
 
 	/**
 	 * Recomputes all the full paths from this entity to the rally point and from the rally point to the next, and does all the necessary

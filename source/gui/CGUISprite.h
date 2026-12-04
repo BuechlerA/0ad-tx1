@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,17 +24,20 @@
 #define INCLUDED_CGUISPRITE
 
 #include "gui/GUIRenderer.h"
-#include "gui/SettingTypes/CGUISize.h"
 #include "gui/SettingTypes/CGUIColor.h"
-#include "lib/ogl.h"
+#include "gui/SettingTypes/CGUISize.h"
+#include "lib/code_annotation.h"
 #include "lib/file/vfs/vfs_path.h"
+#include "maths/Rect.h"
 #include "ps/CStr.h"
+#include "renderer/backend/Sampler.h"
 
 #include <map>
 #include <memory>
 #include <vector>
 
 class CCanvas2D;
+class CGUI;
 
 struct SGUIImageEffects
 {
@@ -55,7 +58,7 @@ public:
 	SGUIImage() :
 		m_FixedHAspectRatio(0.f),
 		m_RoundCoordinates(true),
-		m_WrapMode(GL_REPEAT),
+		m_AddressMode(Renderer::Backend::Sampler::AddressMode::REPEAT),
 		m_Effects(),
 		m_Size(CGUISize::Full()),
 		m_TextureSize(CGUISize::Full())
@@ -89,9 +92,9 @@ public:
 	bool m_RoundCoordinates;
 
 	/**
-	 * Texture wrapping mode (GL_REPEAT, GL_CLAMP_TO_EDGE, etc)
+	 * Texture address mode (REPEAT, CLAMP_TO_EDGE, etc).
 	 */
-	GLint m_WrapMode;
+	Renderer::Backend::Sampler::AddressMode m_AddressMode;
 
 	// Visual effects (e.g. color modulation)
 	std::shared_ptr<SGUIImageEffects> m_Effects;
@@ -138,6 +141,7 @@ public:
 
 	CGUISpriteInstance();
 	CGUISpriteInstance(const CStr& SpriteName);
+	CGUISpriteInstance(const CStr& SpriteName, const bool RoundCoordinates);
 
 	void Draw(CGUI& pGUI, CCanvas2D& canvas, const CRect& Size, std::map<CStr, std::unique_ptr<const CGUISprite>>& Sprites) const;
 
@@ -157,8 +161,16 @@ public:
 	 */
 	void SetName(const CStr& SpriteName);
 
+	/**
+	 * Sets the coordinates to be rounded to integer pixels.
+	 * This is useful for pixel art, icons in text, to avoid blurry filtering.
+	 * Use as rarely as possible, because it clears the draw cache.
+	 */
+	void SetRoundCoordinates(const bool RoundCoordinates);
 private:
 	CStr m_SpriteName;
+
+	bool m_RoundCoordinates;
 
 	// Stored drawing calls, for more efficient rendering
 	mutable GUIRenderer::DrawCalls m_DrawCallCache;

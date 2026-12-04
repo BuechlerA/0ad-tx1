@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,23 +19,46 @@
 
 #include "StdDeserializer.h"
 
+#include "lib/alignment.h"
 #include "lib/byte_order.h"
+#include "lib/debug.h"
 #include "lib/utf8.h"
-#include "ps/CLogger.h"
 #include "ps/CStr.h"
 #include "scriptinterface/FunctionWrapper.h"
-#include "scriptinterface/Object.h"
-#include "scriptinterface/ScriptConversions.h"
-#include "scriptinterface/ScriptExtraHeaders.h" // For typed arrays and ArrayBuffer
 #include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "simulation2/serialization/ISerializer.h"
 #include "simulation2/serialization/SerializedScriptTypes.h"
-#include "simulation2/serialization/StdSerializer.h" // for DEBUG_SERIALIZER_ANNOTATE
+#include "simulation2/serialization/StdSerializer.h"
+
+#include <cstdint>
+#include <cstdlib>
+#include <istream>
+#include <js/Array.h>
+#include <js/ArrayBuffer.h>
+#include <js/CallAndConstruct.h>
+#include <js/ComparisonOperators.h>
+#include <js/GCAPI.h>
+#include <js/MapAndSet.h>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/String.h>
+#include <js/TracingAPI.h>
+#include <js/ValueArray.h>
+#include <js/experimental/TypedData.h>
+#include <jsapi.h>
+#include <jspubtd.h>
+
+class JSObject;
 
 CStdDeserializer::CStdDeserializer(const ScriptInterface& scriptInterface, std::istream& stream) :
 	m_ScriptInterface(scriptInterface), m_Stream(stream)
 {
-	JS_AddExtraGCRootsTracer(ScriptRequest(scriptInterface).cx, CStdDeserializer::Trace, this);
+	ScriptRequest rq(m_ScriptInterface);
+	JS_AddExtraGCRootsTracer(rq.cx, CStdDeserializer::Trace, this);
+	m_SerializePropId = JS::PropertyKey::fromPinnedString(JS_AtomizeAndPinString(rq.cx, "Serialize"));
+	m_DeserializePropId = JS::PropertyKey::fromPinnedString(JS_AtomizeAndPinString(rq.cx, "Deserialize"));
+
 	// Insert a dummy object in front, as valid tags start at 1.
 	m_ScriptBackrefs.emplace_back(nullptr);
 }
@@ -56,7 +79,7 @@ void CStdDeserializer::TraceMember(JSTracer *trc)
 		JS::TraceEdge(trc, &backref, "StdDeserializer::m_ScriptBackrefs");
 }
 
-void CStdDeserializer::Get(const char* name, u8* data, size_t len)
+void CStdDeserializer::Get([[maybe_unused]] const char* name, u8* data, size_t len)
 {
 #if DEBUG_SERIALIZER_ANNOTATE
 	std::string strName;
@@ -71,8 +94,6 @@ void CStdDeserializer::Get(const char* name, u8* data, size_t len)
 			strName += c;
 	}
 	ENSURE(strName == name);
-#else
-	UNUSED2(name);
 #endif
 	m_Stream.read((char*)data, (std::streamsize)len);
 	if (!m_Stream.good())
@@ -117,7 +138,7 @@ void CStdDeserializer::GetScriptBackref(size_t tag, JS::MutableHandleObject ret)
 
 ////////////////////////////////////////////////////////////////
 
-JS::Value CStdDeserializer::ReadScriptVal(const char* UNUSED(name), JS::HandleObject preexistingObject)
+JS::Value CStdDeserializer::ReadScriptVal(const char* /*name*/, JS::HandleObject preexistingObject)
 {
 	ScriptRequest rq(m_ScriptInterface);
 
@@ -168,9 +189,9 @@ JS::Value CStdDeserializer::ReadScriptVal(const char* UNUSED(name), JS::HandleOb
 
 			JS::RootedObject prototype(rq.cx);
 			JS_GetPrototype(rq.cx, obj, &prototype);
-			SPrototypeSerialization info = GetPrototypeInfo(rq, prototype);
+			SPrototypeSerialization info = GetPrototypeInfo(rq, prototype, m_SerializePropId, m_DeserializePropId);
 
-			if (preexistingObject != nullptr && prototypeName != wstring_from_utf8(info.name))
+			if (preexistingObject != nullptr && prototypeName != info.name)
 				throw PSERROR_Deserialize_ScriptError("Deserializer failed: incorrect pre-existing object");
 
 
@@ -214,14 +235,14 @@ JS::Value CStdDeserializer::ReadScriptVal(const char* UNUSED(name), JS::HandleOb
 				ReadStringLatin1("prop name", propname);
 				JS::RootedValue propval(rq.cx, ReadScriptVal("prop value", nullptr));
 
-				utf16string prp(propname.begin(), propname.end());;
+				std::u16string prp(propname.begin(), propname.end());;
 // TODO: Should ask upstream about getting a variant of JS_SetProperty with a length param.
 				if (!JS_SetUCProperty(rq.cx, obj, (const char16_t*)prp.data(), prp.length(), propval))
 					throw PSERROR_Deserialize_ScriptError();
 			}
 			else
 			{
-				utf16string propname;
+				std::u16string propname;
 				ReadStringUTF16("prop name", propname);
 				JS::RootedValue propval(rq.cx, ReadScriptVal("prop value", nullptr));
 
@@ -278,9 +299,10 @@ JS::Value CStdDeserializer::ReadScriptVal(const char* UNUSED(name), JS::HandleOb
 		JS::RootedObject ctorobj(rq.cx);
 		if (!JS_GetClassObject(rq.cx, JSProto_Number, &ctorobj))
 			throw PSERROR_Deserialize_ScriptError("JS_GetClassObject failed");
+		JS::RootedValue protoval(rq.cx, JS::ObjectOrNullValue(ctorobj));
 
-		JS::RootedObject obj(rq.cx, JS_New(rq.cx, ctorobj, JS::HandleValueArray(val)));
-		if (!obj)
+		JS::RootedObject obj(rq.cx);
+		if (!JS::Construct(rq.cx, protoval, JS::HandleValueArray(val), &obj))
 			throw PSERROR_Deserialize_ScriptError("JS_New failed");
 		AddScriptBackref(obj);
 		return JS::ObjectValue(*obj);
@@ -296,9 +318,10 @@ JS::Value CStdDeserializer::ReadScriptVal(const char* UNUSED(name), JS::HandleOb
 		JS::RootedObject ctorobj(rq.cx);
 		if (!JS_GetClassObject(rq.cx, JSProto_String, &ctorobj))
 			throw PSERROR_Deserialize_ScriptError("JS_GetClassObject failed");
+		JS::RootedValue protoval(rq.cx, JS::ObjectOrNullValue(ctorobj));
 
-		JS::RootedObject obj(rq.cx, JS_New(rq.cx, ctorobj, JS::HandleValueArray(val)));
-		if (!obj)
+		JS::RootedObject obj(rq.cx);
+		if (!JS::Construct(rq.cx, protoval, JS::HandleValueArray(val), &obj))
 			throw PSERROR_Deserialize_ScriptError("JS_New failed");
 		AddScriptBackref(obj);
 		return JS::ObjectValue(*obj);
@@ -312,9 +335,10 @@ JS::Value CStdDeserializer::ReadScriptVal(const char* UNUSED(name), JS::HandleOb
 		JS::RootedObject ctorobj(rq.cx);
 		if (!JS_GetClassObject(rq.cx, JSProto_Boolean, &ctorobj))
 			throw PSERROR_Deserialize_ScriptError("JS_GetClassObject failed");
+		JS::RootedValue protoval(rq.cx, JS::ObjectOrNullValue(ctorobj));
 
-		JS::RootedObject obj(rq.cx, JS_New(rq.cx, ctorobj, JS::HandleValueArray(val)));
-		if (!obj)
+		JS::RootedObject obj(rq.cx);
+		if (!JS::Construct(rq.cx, protoval, JS::HandleValueArray(val), &obj))
 			throw PSERROR_Deserialize_ScriptError("JS_New failed");
 		AddScriptBackref(obj);
 		return JS::ObjectValue(*obj);
@@ -386,10 +410,12 @@ JS::Value CStdDeserializer::ReadScriptVal(const char* UNUSED(name), JS::HandleOb
 #if BYTE_ORDER != LITTLE_ENDIAN
 #error TODO: need to convert JS ArrayBuffer data from little-endian
 #endif
-		void* contents = malloc(length);
-		ENSURE(contents);
-		RawBytes("buffer data", (u8*)contents, length);
-		JS::RootedObject bufferObj(rq.cx, JS::NewArrayBufferWithContents(rq.cx, length, contents));
+		void* bufferData = js_malloc(length);
+		ENSURE(bufferData);
+		RawBytes("buffer data", (u8*)bufferData, length);
+
+		mozilla::UniquePtr<void, JS::FreePolicy> contents{ bufferData };
+		JS::RootedObject bufferObj(rq.cx, JS::NewArrayBufferWithContents(rq.cx, length, std::move(contents)));
 		AddScriptBackref(bufferObj);
 
 		return JS::ObjectValue(*bufferObj);
@@ -441,7 +467,7 @@ void CStdDeserializer::ReadStringLatin1(const char* name, std::vector<JS::Latin1
 	Get(name, (u8*)str.data(), len);
 }
 
-void CStdDeserializer::ReadStringUTF16(const char* name, utf16string& str)
+void CStdDeserializer::ReadStringUTF16(const char* name, std::u16string& str)
 {
 	uint32_t len;
 	NumberU32_Unbounded("string length", len);
@@ -471,7 +497,7 @@ void CStdDeserializer::ScriptString(const char* name, JS::MutableHandleString ou
 	}
 	else
 	{
-		utf16string str;
+		std::u16string str;
 		ReadStringUTF16(name, str);
 
 		out.set(JS_NewUCStringCopyN(rq.cx, (const char16_t*)str.data(), str.length()));

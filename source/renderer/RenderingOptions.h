@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -27,11 +27,14 @@
 #ifndef INCLUDED_RENDERINGOPTIONS
 #define INCLUDED_RENDERINGOPTIONS
 
-class CConfigDB;
-class CStr8;
-class CRenderer;
+#include "ps/CStr.h"
 
-enum RenderPath {
+#include <memory>
+
+class CStrIntern;
+
+enum RenderPath
+{
 	// If no rendering path is configured explicitly, the renderer
 	// will choose the path when Open() is called.
 	DEFAULT,
@@ -47,6 +50,20 @@ struct RenderPathEnum
 {
 	static RenderPath FromString(const CStr8& name);
 	static CStr8 ToString(RenderPath);
+};
+
+enum class RenderDebugMode
+{
+	NONE,
+	AO,
+	ALPHA,
+	CUSTOM
+};
+
+struct RenderDebugModeEnum
+{
+	static RenderDebugMode FromString(const CStr8& name);
+	static CStrIntern ToString(RenderDebugMode mode);
 };
 
 class CRenderingOptions
@@ -82,10 +99,11 @@ OPTION_CUSTOM_SETTER(NAME, TYPE); OPTION_GETTER(NAME, TYPE); OPTION_DEF(NAME, TY
 
 	OPTION_WITH_SIDE_EFFECT(Shadows, bool);
 	OPTION_WITH_SIDE_EFFECT(ShadowPCF, bool);
-	OPTION_WITH_SIDE_EFFECT(PreferGLSL, bool);
 	OPTION_WITH_SIDE_EFFECT(Fog, bool);
 
 	OPTION_WITH_SIDE_EFFECT(RenderPath, RenderPath);
+
+	OPTION_WITH_SIDE_EFFECT(RenderDebugMode, RenderDebugMode);
 
 	OPTION(WaterEffects, bool);
 	OPTION(WaterFancyEffects, bool);
@@ -94,9 +112,7 @@ OPTION_CUSTOM_SETTER(NAME, TYPE); OPTION_GETTER(NAME, TYPE); OPTION_DEF(NAME, TY
 	OPTION(WaterReflection, bool);
 
 	OPTION(ShadowAlphaFix, bool);
-	OPTION(ARBProgramShadow, bool);
 	OPTION(Particles, bool);
-	OPTION(ForceAlphaTest, bool);
 	OPTION(GPUSkinning, bool);
 	OPTION(Silhouettes, bool);
 	OPTION(SmoothLOS, bool);

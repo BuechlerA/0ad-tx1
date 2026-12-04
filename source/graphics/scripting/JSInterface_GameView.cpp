@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,12 +22,21 @@
 #include "graphics/Camera.h"
 #include "graphics/GameView.h"
 #include "graphics/Terrain.h"
+#include "maths/Fixed.h"
 #include "maths/FixedVector3D.h"
+#include "maths/Vector3D.h"
+#include "ps/CLogger.h"
 #include "ps/Game.h"
 #include "ps/World.h"
-#include "ps/CLogger.h"
 #include "scriptinterface/FunctionWrapper.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "simulation2/helpers/Position.h"
+#include "simulation2/system/Entity.h"
+
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
 
 namespace JSI_GameView
 {
@@ -72,15 +81,44 @@ void RegisterScriptFunctions_Settings(const ScriptRequest& rq)
 
 #undef REGISTER_BOOLEAN_SCRIPT_SETTING
 
+JS::Value GetCameraRotation(const ScriptRequest& rq)
+{
+	if (!g_Game || !g_Game->GetView())
+		return JS::UndefinedValue();
+
+	const CVector3D rotation = g_Game->GetView()->GetCameraRotation();
+	JS::RootedValue val(rq.cx);
+	Script::CreateObject(rq, &val, "x", rotation.X, "y", rotation.Y);
+	return val;
+}
+
+JS::Value GetCameraZoom()
+{
+	if (!g_Game || !g_Game->GetView())
+		return JS::UndefinedValue();
+	return JS::NumberValue(g_Game->GetView()->GetCameraZoom());
+}
+
 JS::Value GetCameraPivot(const ScriptRequest& rq)
 {
-	CVector3D pivot(-1, -1, -1);
-	if (g_Game && g_Game->GetView())
-		pivot = g_Game->GetView()->GetCameraPivot();
+	if (!g_Game || !g_Game->GetView())
+		return JS::UndefinedValue();
 
+	const CVector3D pivot = g_Game->GetView()->GetCameraPivot();
 	JS::RootedValue pivotValue(rq.cx);
 	Script::CreateObject(rq, &pivotValue, "x", pivot.X, "z", pivot.Z);
 	return pivotValue;
+}
+
+JS::Value GetCameraPosition(const ScriptRequest& rq)
+{
+	if (!g_Game || !g_Game->GetView())
+		return JS::UndefinedValue();
+
+	const CVector3D position = g_Game->GetView()->GetCameraPosition();
+	JS::RootedValue positionValue(rq.cx);
+	Script::CreateObject(rq, &positionValue, "x", position.X, "y", position.Y, "z", position.Z);
+	return positionValue;
 }
 
 /**
@@ -88,15 +126,15 @@ JS::Value GetCameraPivot(const ScriptRequest& rq)
  */
 void CameraMoveTo(entity_pos_t x, entity_pos_t z)
 {
-	if (!g_Game || !g_Game->GetWorld() || !g_Game->GetView() || !g_Game->GetWorld()->GetTerrain())
+	if (!g_Game || !g_Game->GetWorld() || !g_Game->GetView())
 		return;
 
-	CTerrain* terrain = g_Game->GetWorld()->GetTerrain();
+	const CTerrain& terrain = g_Game->GetWorld()->GetTerrain();
 
 	CVector3D target;
 	target.X = x.ToFloat();
 	target.Z = z.ToFloat();
-	target.Y = terrain->GetExactGroundLevel(target.X, target.Z);
+	target.Y = terrain.GetExactGroundLevel(target.X, target.Z);
 
 	g_Game->GetView()->MoveCameraTarget(target);
 }
@@ -166,7 +204,10 @@ void RegisterScriptFunctions(const ScriptRequest& rq)
 {
 	RegisterScriptFunctions_Settings(rq);
 
+	ScriptFunction::Register<&GetCameraRotation>(rq, "GetCameraRotation");
+	ScriptFunction::Register<&GetCameraZoom>(rq, "GetCameraZoom");
 	ScriptFunction::Register<&GetCameraPivot>(rq, "GetCameraPivot");
+	ScriptFunction::Register<&GetCameraPosition>(rq, "GetCameraPosition");
 	ScriptFunction::Register<&CameraMoveTo>(rq, "CameraMoveTo");
 	ScriptFunction::Register<&SetCameraTarget>(rq, "SetCameraTarget");
 	ScriptFunction::Register<&SetCameraData>(rq, "SetCameraData");

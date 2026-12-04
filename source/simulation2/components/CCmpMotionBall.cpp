@@ -1,4 +1,4 @@
-/* Copyright (C) 2012 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,15 +17,22 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpMotion.h"
 
-#include "ICmpPosition.h"
-#include "simulation2/MessageTypes.h"
-
 #include "graphics/Terrain.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector3D.h"
+#include "maths/Vector3D.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/components/ICmpPosition.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Message.h"
 
-class CCmpMotionBall : public ICmpMotion
+#include <cmath>
+#include <string>
+
+class CCmpMotionBall final : public ICmpMotion
 {
 public:
 	static void ClassInit(CComponentManager& componentManager)
@@ -43,30 +50,30 @@ public:
 		return "<a:component type='test'/><ref name='anything'/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 		m_SpeedX = 0;
 		m_SpeedZ = 0;
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
-	virtual void Serialize(ISerializer& serialize)
+	void Serialize(ISerializer& serialize) override
 	{
 		serialize.NumberFloat_Unbounded("speed x", m_SpeedX);
 		serialize.NumberFloat_Unbounded("speed z", m_SpeedZ);
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize)
+	void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize) override
 	{
 		Init(paramNode);
 		deserialize.NumberFloat_Unbounded("speed x", m_SpeedX);
 		deserialize.NumberFloat_Unbounded("speed z", m_SpeedZ);
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{

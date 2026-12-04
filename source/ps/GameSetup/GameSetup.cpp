@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,46 +17,46 @@
 
 #include "precompiled.h"
 
-#include "lib/app_hooks.h"
-#include "lib/config2.h"
-#include "lib/input.h"
-#include "lib/ogl.h"
-#include "lib/timer.h"
-#include "lib/external_libraries/libsdl.h"
-#include "lib/file/common/file_stats.h"
-#include "lib/res/h_mgr.h"
-#include "lib/res/graphics/cursor.h"
+#include "GameSetup.h"
 
-#include "graphics/CinemaManager.h"
-#include "graphics/Color.h"
 #include "graphics/GameView.h"
-#include "graphics/LightEnv.h"
-#include "graphics/MapReader.h"
-#include "graphics/ModelDef.h"
-#include "graphics/MaterialManager.h"
-#include "graphics/TerrainTextureManager.h"
 #include "gui/CGUI.h"
 #include "gui/GUIManager.h"
+#include "gui/Scripting/JSInterface_GUIManager.h"
 #include "i18n/L10n.h"
-#include "maths/MathUtil.h"
-#include "network/NetServer.h"
+#include "lib/app_hooks.h"
+#include "lib/code_annotation.h"
+#include "lib/code_generation.h"
+#include "lib/config2.h"
+#include "lib/debug.h"
+#include "lib/external_libraries/curl.h"
+#include "lib/file/common/file_stats.h"
+#include "lib/file/file_system.h"
+#include "lib/file/vfs/vfs.h"
+#include "lib/file/vfs/vfs_path.h"
+#include "lib/file/vfs/vfs_util.h"
+#include "lib/input.h"
+#include "lib/path.h"
+#include "lib/status.h"
+#include "lib/sysdep/os.h"
+#include "lib/timer.h"
+#include "lobby/IXmppClient.h"
 #include "network/NetClient.h"
+#include "network/NetHost.h"
 #include "network/NetMessage.h"
-#include "network/NetMessages.h"
-
+#include "network/NetServer.h"
+#include "network/scripting/JSInterface_Network.h"
 #include "ps/CConsole.h"
 #include "ps/CLogger.h"
 #include "ps/ConfigDB.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
 #include "ps/Game.h"
-#include "ps/GameSetup/Atlas.h"
-#include "ps/GameSetup/GameSetup.h"
-#include "ps/GameSetup/Paths.h"
-#include "ps/GameSetup/Config.h"
 #include "ps/GameSetup/CmdLineArgs.h"
+#include "ps/GameSetup/Config.h"
 #include "ps/GameSetup/HWDetect.h"
+#include "ps/GameSetup/Paths.h"
 #include "ps/Globals.h"
-#include "ps/GUID.h"
 #include "ps/Hotkey.h"
 #include "ps/Joystick.h"
 #include "ps/Loader.h"
@@ -66,29 +66,61 @@
 #include "ps/ProfileViewer.h"
 #include "ps/Profiler2.h"
 #include "ps/Pyrogenesis.h"	// psSetLogDir
-#include "ps/scripting/JSInterface_Console.h"
+#include "ps/TemplateLoader.h"
+#include "ps/ThreadUtil.h"
 #include "ps/TouchInput.h"
 #include "ps/UserReport.h"
-#include "ps/Util.h"
 #include "ps/VideoMode.h"
-#include "ps/VisualReplay.h"
 #include "ps/World.h"
-
+#include "ps/XMB/XMBData.h"
+#include "ps/XMB/XMBStorage.h"
+#include "ps/XML/Xeromyces.h"
+#include "ps/scripting/JSInterface_Game.h"
+#include "ps/scripting/JSInterface_Main.h"
+#include "ps/scripting/JSInterface_VFS.h"
 #include "renderer/Renderer.h"
-#include "renderer/VertexBufferManager.h"
-#include "renderer/ModelRenderer.h"
+#include "renderer/RenderingOptions.h"
+#include "renderer/SceneRenderer.h"
 #include "scriptinterface/FunctionWrapper.h"
-#include "scriptinterface/ScriptInterface.h"
-#include "scriptinterface/ScriptStats.h"
+#include "scriptinterface/Object.h"
 #include "scriptinterface/ScriptContext.h"
 #include "scriptinterface/ScriptConversions.h"
-#include "scriptinterface/JSON.h"
+#include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
+#include "scriptinterface/ScriptStats.h"
 #include "simulation2/Simulation2.h"
-#include "lobby/IXmppClient.h"
-#include "soundmanager/scripting/JSInterface_Sound.h"
+#include "simulation2/scripting/JSInterface_Simulation.h"
+#include "simulation2/system/Component.h"
 #include "soundmanager/ISoundManager.h"
-#include "tools/atlas/GameInterface/GameLoop.h"
-#include "tools/atlas/GameInterface/View.h"
+
+#include <SDL.h>
+#include <SDL_error.h>
+#include <SDL_hints.h>
+#include <SDL_keyboard.h>
+#include <SDL_version.h>
+#include <algorithm>
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/constants.hpp>
+#include <boost/algorithm/string/join.hpp>
+#include <boost/algorithm/string/split.hpp>
+#include <chrono>
+#include <cstdlib>
+#include <ctime>
+#include <fmt/format.h>
+#include <fstream>
+#include <js/CallArgs.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <locale>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <unordered_set>
+#include <utility>
+
 
 #if !(OS_WIN || OS_MACOSX || OS_ANDROID) // assume all other platforms use X11 for wxWidgets
 #define MUST_INIT_X11 1
@@ -99,258 +131,19 @@
 
 extern void RestartEngine();
 
-#include <fstream>
-#include <iostream>
-
-#include <boost/algorithm/string/classification.hpp>
-#include <boost/algorithm/string/join.hpp>
-#include <boost/algorithm/string/split.hpp>
+using namespace std::literals;
 
 ERROR_GROUP(System);
 ERROR_TYPE(System, SDLInitFailed);
 ERROR_TYPE(System, VmodeFailed);
 ERROR_TYPE(System, RequiredExtensionsMissing);
 
-bool g_DoRenderGui = true;
-bool g_DoRenderLogger = true;
-bool g_DoRenderCursor = true;
-
 thread_local std::shared_ptr<ScriptContext> g_ScriptContext;
-
-static const int SANE_TEX_QUALITY_DEFAULT = 5;	// keep in sync with code
-
-static const CStr g_EventNameGameLoadProgress = "GameLoadProgress";
 
 bool g_InDevelopmentCopy;
 bool g_CheckedIfInDevelopmentCopy = false;
 
-static void SetTextureQuality(int quality)
-{
-	int q_flags;
-	GLint filter;
-
-retry:
-	// keep this in sync with SANE_TEX_QUALITY_DEFAULT
-	switch(quality)
-	{
-		// worst quality
-	case 0:
-		q_flags = OGL_TEX_HALF_RES|OGL_TEX_HALF_BPP;
-		filter = GL_NEAREST;
-		break;
-		// [perf] add bilinear filtering
-	case 1:
-		q_flags = OGL_TEX_HALF_RES|OGL_TEX_HALF_BPP;
-		filter = GL_LINEAR;
-		break;
-		// [vmem] no longer reduce resolution
-	case 2:
-		q_flags = OGL_TEX_HALF_BPP;
-		filter = GL_LINEAR;
-		break;
-		// [vmem] add mipmaps
-	case 3:
-		q_flags = OGL_TEX_HALF_BPP;
-		filter = GL_NEAREST_MIPMAP_LINEAR;
-		break;
-		// [perf] better filtering
-	case 4:
-		q_flags = OGL_TEX_HALF_BPP;
-		filter = GL_LINEAR_MIPMAP_LINEAR;
-		break;
-		// [vmem] no longer reduce bpp
-	case SANE_TEX_QUALITY_DEFAULT:
-		q_flags = OGL_TEX_FULL_QUALITY;
-		filter = GL_LINEAR_MIPMAP_LINEAR;
-		break;
-		// [perf] add anisotropy
-	case 6:
-		// TODO: add anisotropic filtering
-		q_flags = OGL_TEX_FULL_QUALITY;
-		filter = GL_LINEAR_MIPMAP_LINEAR;
-		break;
-		// invalid
-	default:
-		debug_warn(L"SetTextureQuality: invalid quality");
-		quality = SANE_TEX_QUALITY_DEFAULT;
-		// careful: recursion doesn't work and we don't want to duplicate
-		// the "sane" default values.
-		goto retry;
-	}
-
-	ogl_tex_set_defaults(q_flags, filter);
-}
-
-
-//----------------------------------------------------------------------------
-// GUI integration
-//----------------------------------------------------------------------------
-
-// display progress / description in loading screen
-void GUI_DisplayLoadProgress(int percent, const wchar_t* pending_task)
-{
-	const ScriptInterface& scriptInterface = *(g_GUI->GetActiveGUI()->GetScriptInterface());
-	ScriptRequest rq(scriptInterface);
-
-	JS::RootedValueVector paramData(rq.cx);
-
-	ignore_result(paramData.append(JS::NumberValue(percent)));
-
-	JS::RootedValue valPendingTask(rq.cx);
-	Script::ToJSVal(rq, &valPendingTask, pending_task);
-	ignore_result(paramData.append(valPendingTask));
-
-	g_GUI->SendEventToAll(g_EventNameGameLoadProgress, paramData);
-}
-
-bool ShouldRender()
-{
-	return !g_app_minimized && (g_app_has_focus || !g_VideoMode.IsInFullscreen());
-}
-
-
-void Render()
-{
-	// Do not render if not focused while in fullscreen or minimised,
-	// as that triggers a difficult-to-reproduce crash on some graphic cards.
-	if (!ShouldRender())
-		return;
-
-	PROFILE3("render");
-
-	g_Profiler2.RecordGPUFrameStart();
-	ogl_WarnIfError();
-
-	// prepare before starting the renderer frame
-	if (g_Game && g_Game->IsGameStarted())
-		g_Game->GetView()->BeginFrame();
-
-	if (g_Game)
-		g_Renderer.SetSimulation(g_Game->GetSimulation2());
-
-	// start new frame
-	g_Renderer.BeginFrame();
-
-	ogl_WarnIfError();
-
-	if (g_Game && g_Game->IsGameStarted())
-	{
-		g_Game->GetView()->Render();
-		ogl_WarnIfError();
-	}
-
-	g_Renderer.RenderTextOverlays();
-
-	// If we're in Atlas game view, render special tools
-	if (g_AtlasGameLoop && g_AtlasGameLoop->view)
-	{
-		g_AtlasGameLoop->view->DrawCinemaPathTool();
-		ogl_WarnIfError();
-	}
-
-	if (g_Game && g_Game->IsGameStarted())
-	{
-		g_Game->GetView()->GetCinema()->Render();
-		ogl_WarnIfError();
-	}
-
-	glDisable(GL_DEPTH_TEST);
-
-	if (g_DoRenderGui)
-	{
-		// All GUI elements are drawn in Z order to render semi-transparent
-		// objects correctly.
-		g_GUI->Draw();
-		ogl_WarnIfError();
-	}
-
-	// If we're in Atlas game view, render special overlays (e.g. editor bandbox).
-	if (g_AtlasGameLoop && g_AtlasGameLoop->view)
-	{
-		g_AtlasGameLoop->view->DrawOverlays();
-		ogl_WarnIfError();
-	}
-
-	g_Console->Render();
-	ogl_WarnIfError();
-
-	if (g_DoRenderLogger)
-	{
-		g_Logger->Render();
-		ogl_WarnIfError();
-	}
-
-	// Profile information
-	g_ProfileViewer.RenderProfile();
-	ogl_WarnIfError();
-
-	// Draw the cursor (or set the Windows cursor, on Windows)
-	if (g_DoRenderCursor)
-	{
-		PROFILE3_GPU("cursor");
-		CStrW cursorName = g_CursorName;
-		if (cursorName.empty())
-		{
-			cursor_draw(g_VFS, NULL, g_mouse_x, g_yres-g_mouse_y, g_GuiScale, false);
-		}
-		else
-		{
-			bool forceGL = false;
-			CFG_GET_VAL("nohwcursor", forceGL);
-
-#if CONFIG2_GLES
-#warning TODO: implement cursors for GLES
-#else
-			// set up transform for GL cursor
-			glMatrixMode(GL_PROJECTION);
-			glPushMatrix();
-			glLoadIdentity();
-			glMatrixMode(GL_MODELVIEW);
-			glPushMatrix();
-			glLoadIdentity();
-			CMatrix3D transform;
-			transform.SetOrtho(0.f, (float)g_xres, 0.f, (float)g_yres, -1.f, 1000.f);
-			glLoadMatrixf(&transform._11);
-#endif
-
-#if OS_ANDROID
-#warning TODO: cursors for Android
-#else
-			if (cursor_draw(g_VFS, cursorName.c_str(), g_mouse_x, g_yres-g_mouse_y, g_GuiScale, forceGL) < 0)
-				LOGWARNING("Failed to draw cursor '%s'", utf8_from_wstring(cursorName));
-#endif
-
-#if CONFIG2_GLES
-#warning TODO: implement cursors for GLES
-#else
-			// restore transform
-			glMatrixMode(GL_PROJECTION);
-			glPopMatrix();
-			glMatrixMode(GL_MODELVIEW);
-			glPopMatrix();
-#endif
-		}
-	}
-
-	glEnable(GL_DEPTH_TEST);
-
-	g_Renderer.EndFrame();
-
-	PROFILE2_ATTR("draw calls: %d", (int)g_Renderer.GetStats().m_DrawCalls);
-	PROFILE2_ATTR("terrain tris: %d", (int)g_Renderer.GetStats().m_TerrainTris);
-	PROFILE2_ATTR("water tris: %d", (int)g_Renderer.GetStats().m_WaterTris);
-	PROFILE2_ATTR("model tris: %d", (int)g_Renderer.GetStats().m_ModelTris);
-	PROFILE2_ATTR("overlay tris: %d", (int)g_Renderer.GetStats().m_OverlayTris);
-	PROFILE2_ATTR("blend splats: %d", (int)g_Renderer.GetStats().m_BlendSplats);
-	PROFILE2_ATTR("particles: %d", (int)g_Renderer.GetStats().m_Particles);
-
-	ogl_WarnIfError();
-
-	g_Profiler2.RecordGPUFrameEnd();
-	ogl_WarnIfError();
-}
-
-ErrorReactionInternal psDisplayError(const wchar_t* UNUSED(text), size_t UNUSED(flags))
+ErrorReactionInternal psDisplayError(const wchar_t* /*text*/, size_t /*flags*/)
 {
 	// If we're fullscreen, then sometimes (at least on some particular drivers on Linux)
 	// displaying the error dialog hangs the desktop since the dialog box is behind the
@@ -389,17 +182,23 @@ void MountMods(const Paths& paths, const std::vector<CStr>& mods)
 			g_VFS->Mount(L"", modPath / modName / "", baseFlags, priority);
 		else
 			g_VFS->Mount(L"", modUserPath / modName / "", userFlags, priority);
+
+		// If mod have a config/<modName>.cfg, load the configuration.
+		VfsPath modConfigPath{fmt::format("config/{}.cfg", mods[i].c_str())};
+		if (!VfsFileExists(modConfigPath))
+			continue;
+
+		g_ConfigDB.SetConfigFile(CFG_MOD, modConfigPath);
+		g_ConfigDB.Reload(CFG_MOD);
 	}
 
 	// Mount the user mod last. In dev copy, mount it with a low priority. Otherwise, make it writable.
 	g_VFS->Mount(L"", modUserPath / "user" / "", userFlags, InDevelopmentCopy() ? 0 : priority + 1);
 }
 
-static void InitVfs(const CmdLineArgs& args, int flags)
+void InitVfs(const CmdLineArgs& args)
 {
-	TIMER(L"InitVfs");
-
-	const bool setup_error = (flags & INIT_HAVE_DISPLAY_ERROR) == 0;
+	PROFILE2("InitVfs");
 
 	const Paths paths(args);
 
@@ -409,12 +208,11 @@ static void InitVfs(const CmdLineArgs& args, int flags)
 	psSetLogDir(logs);
 	// desired location for crashlog is now known. update AppHooks ASAP
 	// (particularly before the following error-prone operations):
-	AppHooks hooks = {0};
-	hooks.bundle_logs = psBundleLogs;
-	hooks.get_log_dir = psLogDir;
-	if (setup_error)
-		hooks.display_error = psDisplayError;
-	app_hooks_update(&hooks);
+	app_hooks_update({
+		.get_log_dir = psLogDir,
+		.bundle_logs = psBundleLogs,
+		.display_error = psDisplayError
+	});
 
 	g_VFS = CreateVfs();
 
@@ -440,18 +238,8 @@ static void InitVfs(const CmdLineArgs& args, int flags)
 
 static void InitPs(bool setup_gui, const CStrW& gui_page, ScriptInterface* srcScriptInterface, JS::HandleValue initData)
 {
-	{
-		// console
-		TIMER(L"ps_console");
-
-		g_Console->Init();
-	}
-
-	// hotkeys
-	{
-		TIMER(L"ps_lang_hotkeys");
-		LoadHotkeys(g_ConfigDB);
-	}
+	g_Console->Init();
+	LoadHotkeys(g_ConfigDB);
 
 	if (!setup_gui)
 	{
@@ -464,34 +252,6 @@ static void InitPs(bool setup_gui, const CStrW& gui_page, ScriptInterface* srcSc
 	// GUI uses VFS, so this must come after VFS init.
 	g_GUI->SwitchPage(gui_page, srcScriptInterface, initData);
 }
-
-void InitPsAutostart(bool networked, JS::HandleValue attrs)
-{
-	// The GUI has not been initialized yet, so use the simulation scriptinterface for this variable
-	ScriptInterface& scriptInterface = g_Game->GetSimulation2()->GetScriptInterface();
-	ScriptRequest rq(scriptInterface);
-
-	JS::RootedValue playerAssignments(rq.cx);
-	Script::CreateObject(rq, &playerAssignments);
-
-	if (!networked)
-	{
-		JS::RootedValue localPlayer(rq.cx);
-		Script::CreateObject(rq, &localPlayer, "player", g_Game->GetPlayerID());
-		Script::SetProperty(rq, playerAssignments, "local", localPlayer);
-	}
-
-	JS::RootedValue sessionInitData(rq.cx);
-
-	Script::CreateObject(
-		rq,
-		&sessionInitData,
-		"attribs", attrs,
-		"playerAssignments", playerAssignments);
-
-	InitPs(true, L"page_loading.xml", &scriptInterface, sessionInitData);
-}
-
 
 void InitInput()
 {
@@ -539,40 +299,6 @@ static void ShutdownPs()
 	SAFE_DELETE(g_GUI);
 
 	UnloadHotkeys();
-
-	// disable the special Windows cursor, or free textures for OGL cursors
-	cursor_draw(g_VFS, 0, g_mouse_x, g_yres-g_mouse_y, 1.0, false);
-}
-
-
-static void InitRenderer()
-{
-	TIMER(L"InitRenderer");
-
-	// create renderer
-	new CRenderer;
-
-	// create terrain related stuff
-	new CTerrainTextureManager;
-
-	g_Renderer.Open(g_xres, g_yres);
-
-	// Setup lighting environment. Since the Renderer accesses the
-	// lighting environment through a pointer, this has to be done before
-	// the first Frame.
-	g_Renderer.SetLightEnv(&g_LightEnv);
-
-	// I haven't seen the camera affecting GUI rendering and such, but the
-	// viewport has to be updated according to the video mode
-	SViewPort vp;
-	vp.m_X = 0;
-	vp.m_Y = 0;
-	vp.m_Width = g_xres;
-	vp.m_Height = g_yres;
-	g_Renderer.SetViewport(vp);
-	ModelDefActivateFastImpl();
-	ColorActivateFastImpl();
-	ModelRenderer::Init();
 }
 
 static void InitSDL()
@@ -602,17 +328,25 @@ static void InitSDL()
 	SDL_SetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_RADIUS, "1");
 #endif
 
+#if SDL_VERSION_ATLEAST(2, 0, 14) && OS_WIN
+	// SDL2 >= 2.0.14 Before SDL 2.0.14, this defaulted to true. In 2.0.14 they switched to false
+	// breaking the behavior on Windows.
+	// https://github.com/libsdl-org/SDL/commit/1947ca7028ab165cc3e6cbdb0b4b7c4db68d1710
+	// https://github.com/libsdl-org/SDL/issues/5033
+	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "1");
+#endif
+
 #if OS_MACOSX
 	// Some Mac mice only have one button, so they can't right-click
 	// but SDL2 can emulate that with Ctrl+Click
-	bool macMouse = false;
-	CFG_GET_VAL("macmouse", macMouse);
-	SDL_SetHint(SDL_HINT_MAC_CTRL_CLICK_EMULATE_RIGHT_CLICK, macMouse ? "1" : "0");
+	SDL_SetHint(SDL_HINT_MAC_CTRL_CLICK_EMULATE_RIGHT_CLICK,
+		g_ConfigDB.Get("macmouse", false) ? "1" : "0");
 #endif
 }
 
 static void ShutdownSDL()
 {
+	PROFILE2("ShutdownSDL");
 	SDL_Quit();
 }
 
@@ -626,16 +360,13 @@ void EndGame()
 	if (CRenderer::IsInitialised())
 	{
 		ISoundManager::CloseGame();
-		g_Renderer.ResetState();
+		g_Renderer.GetSceneRenderer().ResetState();
 	}
 }
 
-void Shutdown(int flags)
+void ShutdownNetworkAndUI()
 {
 	const bool hasRenderer = CRenderer::IsInitialised();
-
-	if ((flags & SHUTDOWN_FROM_CONFIG))
-		goto from_config;
 
 	EndGame();
 
@@ -645,45 +376,28 @@ void Shutdown(int flags)
 
 	ShutdownPs();
 
-	TIMER_BEGIN(L"shutdown TexMan");
-	delete &g_TexMan;
-	TIMER_END(L"shutdown TexMan");
-
 	if (hasRenderer)
-	{
-		TIMER_BEGIN(L"shutdown Renderer");
-		g_Renderer.~CRenderer();
-		g_VBMan.Shutdown();
-		TIMER_END(L"shutdown Renderer");
-	}
+		delete &g_Renderer;
 
 	g_RenderingOptions.ClearHooks();
 
 	g_Profiler2.ShutdownGPU();
 
-	// Free cursors before shutting down SDL, as they may depend on SDL.
-	cursor_shutdown();
-
-	TIMER_BEGIN(L"shutdown SDL");
-	ShutdownSDL();
-	TIMER_END(L"shutdown SDL");
-
 	if (hasRenderer)
 		g_VideoMode.Shutdown();
 
-	TIMER_BEGIN(L"shutdown UserReporter");
+	ShutdownSDL();
 	g_UserReporter.Deinitialize();
-	TIMER_END(L"shutdown UserReporter");
 
 	// Cleanup curl now that g_ModIo and g_UserReporter have been shutdown.
 	curl_global_cleanup();
 
 	delete &g_L10n;
+}
 
-from_config:
-	TIMER_BEGIN(L"shutdown ConfigDB");
+void ShutdownConfigAndSubsequent()
+{
 	CConfigDB::Shutdown();
-	TIMER_END(L"shutdown ConfigDB");
 
 	SAFE_DELETE(g_Console);
 
@@ -693,32 +407,26 @@ from_config:
 
 	// resource
 	// first shut down all resource owners, and then the handle manager.
-	TIMER_BEGIN(L"resource modules");
+	{
+		PROFILE2("resource modules");
 
 		ISoundManager::SetEnabled(false);
 
 		g_VFS.reset();
 
-		// this forcibly frees all open handles (thus preventing real leaks),
-		// and makes further access to h_mgr impossible.
-		h_mgr_shutdown();
-
 		file_stats_dump();
+	}
 
-	TIMER_END(L"resource modules");
+	PROFILE2("shutdown misc");
+	timer_DisplayClientTotals();
 
-	TIMER_BEGIN(L"shutdown misc");
-		timer_DisplayClientTotals();
+	CNetHost::Deinitialize();
 
-		CNetHost::Deinitialize();
+	// Should be destroyed last, since the above uses them.
+	delete &g_Profiler;
+	delete &g_ProfileViewer;
 
-		// should be last, since the above use them
-		SAFE_DELETE(g_Logger);
-		delete &g_Profiler;
-		delete &g_ProfileViewer;
-
-		SAFE_DELETE(g_ScriptStatsTable);
-	TIMER_END(L"shutdown misc");
+	SAFE_DELETE(g_ScriptStatsTable);
 }
 
 #if OS_UNIX
@@ -794,7 +502,7 @@ void EarlyInit()
 
 	debug_SetThreadName("main");
 	// add all debug_printf "tags" that we are interested in:
-	debug_filter_add("TIMER");
+	debug_filter_add("FILES");
 
 	timer_Init();
 
@@ -828,17 +536,6 @@ bool AutostartVisualReplay(const std::string& replayFile);
 
 bool Init(const CmdLineArgs& args, int flags)
 {
-	h_mgr_init();
-
-	// Do this as soon as possible, because it chdirs
-	// and will mess up the error reporting if anything
-	// crashes before the working directory is set.
-	InitVfs(args, flags);
-
-	// This must come after VFS init, which sets the current directory
-	// (required for finding our output log files).
-	g_Logger = new CLogger;
-
 	new CProfileViewer;
 	new CProfileManager;	// before any script code
 
@@ -856,7 +553,7 @@ bool Init(const CmdLineArgs& args, int flags)
 	// Using a global object for the context is a workaround until Simulation and AI use
 	// their own threads and also their own contexts.
 	const int contextSize = 384 * 1024 * 1024;
-	const int heapGrowthBytesGCTrigger = 20 * 1024 * 1024;
+	const int heapGrowthBytesGCTrigger = 12 * 1024 * 1024;
 	g_ScriptContext = ScriptContext::CreateContext(contextSize, heapGrowthBytesGCTrigger);
 
 	// On the first Init (INIT_MODS), check for command-line arguments
@@ -872,9 +569,8 @@ bool Init(const CmdLineArgs& args, int flags)
 			mods = args.GetMultiple("mod");
 		else
 		{
-			CStr modsStr;
-			CFG_GET_VAL("mod.enabledmods", modsStr);
-			boost::split(mods, modsStr, boost::algorithm::is_space(), boost::token_compress_on);
+			boost::split(mods, g_ConfigDB.Get("mod.enabledmods", std::string{}),
+				boost::algorithm::is_space(), boost::token_compress_on);
 		}
 
 		if (!g_Mods.EnableMods(mods, flags & INIT_MODS_PUBLIC))
@@ -898,12 +594,19 @@ bool Init(const CmdLineArgs& args, int flags)
 	// on anything else.)
 	if (args.Has("dumpSchema"))
 	{
-		CSimulation2 sim(NULL, g_ScriptContext, NULL);
-		sim.LoadDefaultScripts();
-		std::ofstream f("entity.rng", std::ios_base::out | std::ios_base::trunc);
-		f << sim.GenerateSchema();
-		std::cout << "Generated entity.rng\n";
-		exit(0);
+		try
+		{
+			CSimulation2 sim{NULL, *g_ScriptContext, NULL};
+			sim.LoadDefaultScripts();
+			std::ofstream f("entity.rng", std::ios_base::out | std::ios_base::trunc);
+			f << sim.GenerateSchema();
+			debug_printf("Generated entity.rng\n");
+		}
+		catch (const CSimulation2::LoadScriptError& e)
+		{
+			LOGERROR("%s", e.what());
+		}
+		return false;
 	}
 
 	CNetHost::Initialize();
@@ -917,9 +620,7 @@ bool Init(const CmdLineArgs& args, int flags)
 
 	// Optionally start profiler HTTP output automatically
 	// (By default it's only enabled by a hotkey, for security/performance)
-	bool profilerHTTPEnable = false;
-	CFG_GET_VAL("profiler2.autoenable", profilerHTTPEnable);
-	if (profilerHTTPEnable)
+	if (g_ConfigDB.Get("profiler2.autoenable", false))
 		g_Profiler2.EnableHTTP();
 
 	// Initialise everything except Win32 sockets (because our networking
@@ -933,7 +634,8 @@ bool Init(const CmdLineArgs& args, int flags)
 	return true;
 }
 
-void InitGraphics(const CmdLineArgs& args, int flags, const std::vector<CStr>& installedMods)
+void InitGraphics(const CmdLineArgs& args, int flags, const std::vector<CStr>& installedMods,
+	ScriptContext& scriptContext, ScriptInterface& scriptInterface)
 {
 	const bool setup_vmode = (flags & INIT_HAVE_VMODE) == 0;
 
@@ -945,45 +647,20 @@ void InitGraphics(const CmdLineArgs& args, int flags, const std::vector<CStr>& i
 			throw PSERROR_System_VmodeFailed(); // abort startup
 	}
 
-	RunHardwareDetection();
-
-	if (g_AtlasGameLoop && g_AtlasGameLoop->view)
-		SetTextureQuality(SANE_TEX_QUALITY_DEFAULT);
-	else
-	{
-		int textureQuality = SANE_TEX_QUALITY_DEFAULT;
-		CFG_GET_VAL("texturequality", textureQuality);
-		SetTextureQuality(textureQuality);
-	}
-
-	ogl_WarnIfError();
+	RunHardwareDetection(!g_Quickstart, g_VideoMode.GetBackendDevice());
 
 	// Optionally start profiler GPU timings automatically
 	// (By default it's only enabled by a hotkey, for performance/compatibility)
-	bool profilerGPUEnable = false;
-	CFG_GET_VAL("profiler2.autoenable", profilerGPUEnable);
-	if (profilerGPUEnable)
+	if (g_ConfigDB.Get("profiler2.autoenable", false))
 		g_Profiler2.EnableGPU();
-
-	if(!g_Quickstart)
-	{
-		WriteSystemInfo();
-		// note: no longer vfs_display here. it's dog-slow due to unbuffered
-		// file output and very rarely needed.
-	}
 
 	if(g_DisableAudio)
 		ISoundManager::SetEnabled(false);
 
-	g_GUI = new CGUIManager();
+	g_GUI = new CGUIManager{scriptContext, scriptInterface};
 
-	// (must come after SetVideoMode, since it calls ogl_Init)
-	CStr8 renderPath = "default";
-	CFG_GET_VAL("renderpath", renderPath);
-	if ((ogl_HaveExtensions(0, "GL_ARB_vertex_program", "GL_ARB_fragment_program", NULL) != 0 // ARB
-		&& ogl_HaveExtensions(0, "GL_ARB_vertex_shader", "GL_ARB_fragment_shader", NULL) != 0) // GLSL
-		|| !ogl_HaveExtension("GL_ARB_vertex_buffer_object") // VBO
-		|| RenderPathEnum::FromString(renderPath) == FIXED)
+
+	if (RenderPathEnum::FromString(g_ConfigDB.Get("renderpath", "default"s)) == FIXED)
 	{
 		// It doesn't make sense to continue working here, because we're not
 		// able to display anything.
@@ -995,64 +672,29 @@ void InitGraphics(const CmdLineArgs& args, int flags, const std::vector<CStr>& i
 		);
 	}
 
-	const char* missing = ogl_HaveExtensions(0,
-		"GL_ARB_multitexture",
-		"GL_EXT_draw_range_elements",
-		"GL_ARB_texture_env_combine",
-		"GL_ARB_texture_env_dot3",
-		NULL);
-	if(missing)
-	{
-		wchar_t buf[500];
-		swprintf_s(buf, ARRAY_SIZE(buf),
-			L"The %hs extension doesn't appear to be available on your computer."
-			L" The game may still work, though - you are welcome to try at your own risk."
-			L" If not or it doesn't look right, upgrade your graphics card.",
-			missing
-		);
-		DEBUG_DISPLAY_ERROR(buf);
-		// TODO: i18n
-	}
-
-	if (!ogl_HaveExtension("GL_ARB_texture_env_crossbar"))
-	{
-		DEBUG_DISPLAY_ERROR(
-			L"The GL_ARB_texture_env_crossbar extension doesn't appear to be available on your computer."
-			L" Shadows are not available and overall graphics quality might suffer."
-			L" You are advised to try installing newer drivers and/or upgrade your graphics card.");
-		g_ConfigDB.SetValueBool(CFG_HWDETECT, "shadows", false);
-	}
-
-	ogl_WarnIfError();
-
 	g_RenderingOptions.ReadConfigAndSetupHooks();
 
-	InitRenderer();
+	// create renderer
+	new CRenderer(g_VideoMode.GetBackendDevice());
 
 	InitInput();
 
-	ogl_WarnIfError();
-
 	// TODO: Is this the best place for this?
 	if (VfsDirectoryExists(L"maps/"))
-		CXeromyces::AddValidator(g_VFS, "map", "maps/scenario.rng");
+		g_Xeromyces.AddValidator(g_VFS, "map", "maps/scenario.rng");
 
 	try
 	{
 		if (!AutostartVisualReplay(args.Get("replay-visual")) && !Autostart(args))
 		{
 			const bool setup_gui = ((flags & INIT_NO_GUI) == 0);
-			// We only want to display the splash screen at startup
-			std::shared_ptr<ScriptInterface> scriptInterface = g_GUI->GetScriptInterface();
-			ScriptRequest rq(scriptInterface);
+
+			ScriptRequest rq{g_GUI->GetScriptInterface()};
 			JS::RootedValue data(rq.cx);
-			if (g_GUI)
-			{
-				Script::CreateObject(rq, &data, "isStartup", true);
-				if (!installedMods.empty())
-					Script::SetProperty(rq, data, "installedMods", installedMods);
-			}
-			InitPs(setup_gui, installedMods.empty() ? L"page_pregame.xml" : L"page_modmod.xml", g_GUI->GetScriptInterface().get(), data);
+			Script::CreateObject(rq, &data, "isStartup", true);
+			if (!installedMods.empty())
+				Script::SetProperty(rq, data, "installedMods", installedMods);
+			InitPs(setup_gui, installedMods.empty() ? L"page_pregame.xml" : L"page_modmod.xml", &g_GUI->GetScriptInterface(), data);
 		}
 	}
 	catch (PSERROR_Game_World_MapLoadFailed& e)
@@ -1068,28 +710,9 @@ void InitGraphics(const CmdLineArgs& args, int flags, const std::vector<CStr>& i
 	}
 }
 
-void InitNonVisual(const CmdLineArgs& args)
+bool InitNonVisual(const CmdLineArgs& args)
 {
-	// Need some stuff for terrain movement costs:
-	// (TODO: this ought to be independent of any graphics code)
-	new CTerrainTextureManager;
-	g_TexMan.LoadTerrainTextures();
-	Autostart(args);
-}
-
-void RenderGui(bool RenderingState)
-{
-	g_DoRenderGui = RenderingState;
-}
-
-void RenderLogger(bool RenderingState)
-{
-	g_DoRenderLogger = RenderingState;
-}
-
-void RenderCursor(bool RenderingState)
-{
-	g_DoRenderCursor = RenderingState;
+	return Autostart(args);
 }
 
 /**
@@ -1137,450 +760,117 @@ CStr8 LoadSettingsOfScenarioMap(const VfsPath &mapPath)
 	return mapElement.GetText();
 }
 
-/*
- * Command line options for autostart
- * (keep synchronized with binaries/system/readme.txt):
- *
- * -autostart="TYPEDIR/MAPNAME"    enables autostart and sets MAPNAME;
- *                                 TYPEDIR is skirmishes, scenarios, or random
- * -autostart-seed=SEED            sets randomization seed value (default 0, use -1 for random)
- * -autostart-ai=PLAYER:AI         sets the AI for PLAYER (e.g. 2:petra)
- * -autostart-aidiff=PLAYER:DIFF   sets the DIFFiculty of PLAYER's AI
- *                                 (0: sandbox, 5: very hard)
- * -autostart-aiseed=AISEED        sets the seed used for the AI random
- *                                 generator (default 0, use -1 for random)
- * -autostart-player=NUMBER        sets the playerID in non-networked games (default 1, use -1 for observer)
- * -autostart-civ=PLAYER:CIV       sets PLAYER's civilisation to CIV
- *                                 (skirmish and random maps only)
- * -autostart-team=PLAYER:TEAM     sets the team for PLAYER (e.g. 2:2).
- * -autostart-ceasefire=NUM        sets a ceasefire duration NUM
- *                                 (default 0 minutes)
- * -autostart-nonvisual            disable any graphics and sounds
- * -autostart-victory=SCRIPTNAME   sets the victory conditions with SCRIPTNAME
- *                                 located in simulation/data/settings/victory_conditions/
- *                                 (default conquest). When the first given SCRIPTNAME is
- *                                 "endless", no victory conditions will apply.
- * -autostart-wonderduration=NUM   sets the victory duration NUM for wonder victory condition
- *                                 (default 10 minutes)
- * -autostart-relicduration=NUM    sets the victory duration NUM for relic victory condition
- *                                 (default 10 minutes)
- * -autostart-reliccount=NUM       sets the number of relics for relic victory condition
- *                                 (default 2 relics)
- * -autostart-disable-replay       disable saving of replays
- *
- * Multiplayer:
- * -autostart-playername=NAME      sets local player NAME (default 'anonymous')
- * -autostart-host                 sets multiplayer host mode
- * -autostart-host-players=NUMBER  sets NUMBER of human players for multiplayer
- *                                 game (default 2)
- * -autostart-client=IP            sets multiplayer client to join host at
- *                                 given IP address
- * Random maps only:
- * -autostart-size=TILES           sets random map size in TILES (default 192)
- * -autostart-players=NUMBER       sets NUMBER of players on random map
- *                                 (default 2)
- *
- * Examples:
- * 1) "Bob" will host a 2 player game on the Arcadia map:
- * -autostart="scenarios/Arcadia" -autostart-host -autostart-host-players=2 -autostart-playername="Bob"
- *  "Alice" joins the match as player 2:
- * -autostart="scenarios/Arcadia" -autostart-client=127.0.0.1 -autostart-playername="Alice"
- * The players use the developer overlay to control players.
- *
- * 2) Load Alpine Lakes random map with random seed, 2 players (Athens and Britons), and player 2 is PetraBot:
- * -autostart="random/alpine_lakes" -autostart-seed=-1 -autostart-players=2 -autostart-civ=1:athen -autostart-civ=2:brit -autostart-ai=2:petra
- *
- * 3) Observe the PetraBot on a triggerscript map:
- * -autostart="random/jebel_barkal" -autostart-seed=-1 -autostart-players=2 -autostart-civ=1:athen -autostart-civ=2:brit -autostart-ai=1:petra -autostart-ai=2:petra -autostart-player=-1
+/**
+ * Autostart arguments are parsed in javascript for convenience and moddability.
+ * This C++ part only handles the following arguments:
+ * -autostart=MAP		to enable regular autostart / host mode autostart
+ * -autostart-client=IP	to enable 'MP client' autostart.
+ * -autostart-host		to enable 'MP host' autostart.
+ * -autostart-nonvisual	to start in non-visual mode.
+ *  TODO: it might be nice to move these to JS too.
  */
 bool Autostart(const CmdLineArgs& args)
 {
-	CStr autoStartName = args.Get("autostart");
-
-	if (autoStartName.empty())
+	if (!args.Has("autostart-client") && !args.Has("autostart"))
 		return false;
 
-	g_Game = new CGame(!args.Has("autostart-disable-replay"));
-
-	ScriptInterface& scriptInterface = g_Game->GetSimulation2()->GetScriptInterface();
+	// Create some scriptinterface to store the js values for the settings.
+	ScriptInterface scriptInterface("Engine", "Game Setup", g_ScriptContext);
 	ScriptRequest rq(scriptInterface);
 
-	JS::RootedValue attrs(rq.cx);
-	JS::RootedValue settings(rq.cx);
-	JS::RootedValue playerData(rq.cx);
+	// We use the javascript gameSettings to handle options, but that requires running JS.
+	// Since we don't want to use the full Gui manager, we load an entrypoint script
+	// that can run the priviledged "LoadScript" function, and then call the appropriate function.
 
-	Script::CreateObject(rq, &attrs);
-	Script::CreateObject(rq, &settings);
-	Script::CreateArray(rq, &playerData);
-
-	// The directory in front of the actual map name indicates which type
-	// of map is being loaded. Drawback of this approach is the association
-	// of map types and folders is hard-coded, but benefits are:
-	// - No need to pass the map type via command line separately
-	// - Prevents mixing up of scenarios and skirmish maps to some degree
-	Path mapPath = Path(autoStartName);
-	std::wstring mapDirectory = mapPath.Parent().Filename().string();
-	std::string mapType;
-
-	if (mapDirectory == L"random")
+	// TODO: this essentially duplicates the CGUI logic to load directory or scripts.
+	std::unordered_set<VfsPath> templateCache;
+	const auto autostartLoadScript = [&templateCache](const ScriptInterface& scriptInterface,
+		const VfsPath& path)
 	{
-		// Random map definition will be loaded from JSON file, so we need to parse it
-		std::wstring scriptPath = L"maps/" + autoStartName.FromUTF8() + L".json";
-		JS::RootedValue scriptData(rq.cx);
-		Script::ReadJSONFile(rq, scriptPath, &scriptData);
-		if (!scriptData.isUndefined() && Script::GetProperty(rq, scriptData, "settings", &settings))
+		if (!std::get<1>(templateCache.insert(path)))
+			return;
+
+		if (path.IsDirectory())
 		{
-			// JSON loaded ok - copy script name over to game attributes
-			std::wstring scriptFile;
-			if (!Script::GetProperty(rq, settings, "Script", scriptFile))
-			{
-				LOGERROR("Autostart: random map '%s' data has no 'Script' property.", utf8_from_wstring(scriptPath));
-				throw PSERROR_Game_World_MapLoadFailed("Error reading random map script.\nCheck application log for details.");
-			}
-			Script::SetProperty(rq, attrs, "script", scriptFile);				// RMS filename
+			VfsPaths pathnames;
+			vfs::GetPathnames(g_VFS, path, L"*.js", pathnames);
+			for (const VfsPath& file : pathnames)
+				scriptInterface.LoadGlobalScriptFile(file);
 		}
 		else
-		{
-			// Problem with JSON file
-			LOGERROR("Autostart: Error reading random map script '%s'", utf8_from_wstring(scriptPath));
-			throw PSERROR_Game_World_MapLoadFailed("Error reading random map script.\nCheck application log for details.");
+			scriptInterface.LoadGlobalScriptFile(path);
+	};
+
+	const auto loadScriptCallback = ScriptFunction::Register(rq, "LoadScript", autostartLoadScript);
+	// Load the entire folder to allow mods to extend the entrypoint without copying the whole file.
+	autostartLoadScript(scriptInterface, VfsPath(L"autostart/"));
+
+	// Provide some required functions to the script.
+
+	struct GetTemplate
+	{
+		CTemplateLoader templateLoader;
+
+		CParamNode operator()(const std::string& templateName){
+			// TODO: this essentially duplicates the CGUI function
+			const CParamNode& templateRoot{
+				templateLoader.GetTemplateFileData(templateName).GetOnlyChild()};
+			if (!templateRoot.IsOk())
+				LOGERROR("Invalid template found for '%s'", templateName.c_str());
+
+			return templateRoot;
 		}
+	};
 
-		// Get optional map size argument (default 192)
-		uint mapSize = 192;
-		if (args.Has("autostart-size"))
-		{
-			CStr size = args.Get("autostart-size");
-			mapSize = size.ToUInt();
-		}
-
-		Script::SetProperty(rq, settings, "Size", mapSize);		// Random map size (in patches)
-
-		// Get optional number of players (default 2)
-		size_t numPlayers = 2;
-		if (args.Has("autostart-players"))
-		{
-			CStr num = args.Get("autostart-players");
-			numPlayers = num.ToUInt();
-		}
-
-		// Set up player data
-		for (size_t i = 0; i < numPlayers; ++i)
-		{
-			JS::RootedValue player(rq.cx);
-
-			// We could load player_defaults.json here, but that would complicate the logic
-			// even more and autostart is only intended for developers anyway
-			Script::CreateObject(rq, &player, "Civ", "athen");
-
-			Script::SetPropertyInt(rq, playerData, i, player);
-		}
-		mapType = "random";
+	std::optional<ScriptFunction::StatefulCallback<GetTemplate>> getTemplateCallback;
+	if (args.Has("autostart-nonvisual"))
+		getTemplateCallback.emplace(rq, "GetTemplate", GetTemplate{});
+	else
+	{
+		JSI_GUIManager::RegisterScriptFunctions(rq);
+		// TODO: this loads pregame, which is hardcoded to exist by various code paths. That ought be changed.
+		InitPs(false, L"page_pregame.xml", &g_GUI->GetScriptInterface(), JS::UndefinedHandleValue);
 	}
-	else if (mapDirectory == L"scenarios" || mapDirectory == L"skirmishes")
+
+	JSI_Game::RegisterScriptFunctions(rq);
+	JSI_Main::RegisterScriptFunctions(rq);
+	JSI_Simulation::RegisterScriptFunctions(rq);
+	JSI_VFS::RegisterScriptFunctions_ReadWriteAnywhere(rq);
+	JSI_Network::RegisterScriptFunctions(rq);
+
+	JS::RootedValue cmdLineArgs(rq.cx);
+	Script::ToJSVal(rq, &cmdLineArgs, args);
+
+	if (args.Has("autostart-client") || args.Has("autostart-host"))
 	{
-		// Initialize general settings from the map data so some values
-		// (e.g. name of map) are always present, even when autostart is
-		// partially configured
-		CStr8 mapSettingsJSON = LoadSettingsOfScenarioMap("maps/" + autoStartName + ".xml");
-		Script::ParseJSON(rq, mapSettingsJSON, &settings);
+		// Pass the default port if undefined, to avoid duplicating it in JS.
+		if (!Script::HasProperty(rq, cmdLineArgs, "autostart-port"))
+			Script::SetProperty(rq, cmdLineArgs, "autostart-port", PS_DEFAULT_PORT);
 
-		// Initialize the playerData array being modified by autostart
-		// with the real map data, so sensible values are present:
-		Script::GetProperty(rq, settings, "PlayerData", &playerData);
+		JS::RootedValue global(rq.cx, rq.globalValue());
+		if (!ScriptFunction::CallVoid(rq, global, args.Has("autostart-client") ? "autostartClient" : "autostartHost", cmdLineArgs, true))
+			return false;
 
-		if (mapDirectory == L"scenarios")
-			mapType = "scenario";
-		else
-			mapType = "skirmish";
+		bool shouldQuit = false;
+		while (!shouldQuit)
+		{
+			g_NetClient->Poll();
+			if (!ScriptFunction::Call(rq, global, "onTick", shouldQuit))
+				return false;
+			std::this_thread::sleep_for(std::chrono::microseconds(200));
+		}
 	}
 	else
 	{
-		LOGERROR("Autostart: Unrecognized map type '%s'", utf8_from_wstring(mapDirectory));
-		throw PSERROR_Game_World_MapLoadFailed("Unrecognized map type.\nConsult readme.txt for the currently supported types.");
+		JS::RootedValue global(rq.cx, rq.globalValue());
+		if (!ScriptFunction::CallVoid(rq, global, "autostartHost", cmdLineArgs, false))
+			return false;
 	}
 
-	Script::SetProperty(rq, attrs, "mapType", mapType);
-	Script::SetProperty(rq, attrs, "map", "maps/" + autoStartName);
-	Script::SetProperty(rq, settings, "mapType", mapType);
-	Script::SetProperty(rq, settings, "CheatsEnabled", true);
-
-	// The seed is used for both random map generation and simulation
-	u32 seed = 0;
-	if (args.Has("autostart-seed"))
+	if (args.Has("autostart-nonvisual"))
 	{
-		CStr seedArg = args.Get("autostart-seed");
-		if (seedArg == "-1")
-			seed = rand();
-		else
-			seed = seedArg.ToULong();
-	}
-	Script::SetProperty(rq, settings, "Seed", seed);
-
-	// Set seed for AIs
-	u32 aiseed = 0;
-	if (args.Has("autostart-aiseed"))
-	{
-		CStr seedArg = args.Get("autostart-aiseed");
-		if (seedArg == "-1")
-			aiseed = rand();
-		else
-			aiseed = seedArg.ToULong();
-	}
-	Script::SetProperty(rq, settings, "AISeed", aiseed);
-
-	// Set player data for AIs
-	//		attrs.settings = { PlayerData: [ { AI: ... }, ... ] }
-	//		            or = { PlayerData: [ null, { AI: ... }, ... ] } when gaia set
-	int offset = 1;
-	JS::RootedValue player(rq.cx);
-	if (Script::GetPropertyInt(rq, playerData, 0, &player) && player.isNull())
-		offset = 0;
-
-	// Set teams
-	if (args.Has("autostart-team"))
-	{
-		std::vector<CStr> civArgs = args.GetMultiple("autostart-team");
-		for (size_t i = 0; i < civArgs.size(); ++i)
-		{
-			int playerID = civArgs[i].BeforeFirst(":").ToInt();
-
-			// Instead of overwriting existing player data, modify the array
-			JS::RootedValue currentPlayer(rq.cx);
-			if (!Script::GetPropertyInt(rq, playerData, playerID-offset, &currentPlayer) || currentPlayer.isUndefined())
-			{
-				if (mapDirectory == L"skirmishes")
-				{
-					// playerID is certainly bigger than this map player number
-					LOGWARNING("Autostart: Invalid player %d in autostart-team option", playerID);
-					continue;
-				}
-				Script::CreateObject(rq, &currentPlayer);
-			}
-
-			int teamID = civArgs[i].AfterFirst(":").ToInt() - 1;
-			Script::SetProperty(rq, currentPlayer, "Team", teamID);
-			Script::SetPropertyInt(rq, playerData, playerID-offset, currentPlayer);
-		}
-	}
-
-	int ceasefire = 0;
-	if (args.Has("autostart-ceasefire"))
-		ceasefire = args.Get("autostart-ceasefire").ToInt();
-	Script::SetProperty(rq, settings, "Ceasefire", ceasefire);
-
-	if (args.Has("autostart-ai"))
-	{
-		std::vector<CStr> aiArgs = args.GetMultiple("autostart-ai");
-		for (size_t i = 0; i < aiArgs.size(); ++i)
-		{
-			int playerID = aiArgs[i].BeforeFirst(":").ToInt();
-
-			// Instead of overwriting existing player data, modify the array
-			JS::RootedValue currentPlayer(rq.cx);
-			if (!Script::GetPropertyInt(rq, playerData, playerID-offset, &currentPlayer) || currentPlayer.isUndefined())
-			{
-				if (mapDirectory == L"scenarios" || mapDirectory == L"skirmishes")
-				{
-					// playerID is certainly bigger than this map player number
-					LOGWARNING("Autostart: Invalid player %d in autostart-ai option", playerID);
-					continue;
-				}
-				Script::CreateObject(rq, &currentPlayer);
-			}
-
-			Script::SetProperty(rq, currentPlayer, "AI", aiArgs[i].AfterFirst(":"));
-			Script::SetProperty(rq, currentPlayer, "AIDiff", 3);
-			Script::SetProperty(rq, currentPlayer, "AIBehavior", "balanced");
-			Script::SetPropertyInt(rq, playerData, playerID-offset, currentPlayer);
-		}
-	}
-	// Set AI difficulty
-	if (args.Has("autostart-aidiff"))
-	{
-		std::vector<CStr> civArgs = args.GetMultiple("autostart-aidiff");
-		for (size_t i = 0; i < civArgs.size(); ++i)
-		{
-			int playerID = civArgs[i].BeforeFirst(":").ToInt();
-
-			// Instead of overwriting existing player data, modify the array
-			JS::RootedValue currentPlayer(rq.cx);
-			if (!Script::GetPropertyInt(rq, playerData, playerID-offset, &currentPlayer) || currentPlayer.isUndefined())
-			{
-				if (mapDirectory == L"scenarios" || mapDirectory == L"skirmishes")
-				{
-					// playerID is certainly bigger than this map player number
-					LOGWARNING("Autostart: Invalid player %d in autostart-aidiff option", playerID);
-					continue;
-				}
-				Script::CreateObject(rq, &currentPlayer);
-			}
-
-			Script::SetProperty(rq, currentPlayer, "AIDiff", civArgs[i].AfterFirst(":").ToInt());
-			Script::SetPropertyInt(rq, playerData, playerID-offset, currentPlayer);
-		}
-	}
-	// Set player data for Civs
-	if (args.Has("autostart-civ"))
-	{
-		if (mapDirectory != L"scenarios")
-		{
-			std::vector<CStr> civArgs = args.GetMultiple("autostart-civ");
-			for (size_t i = 0; i < civArgs.size(); ++i)
-			{
-				int playerID = civArgs[i].BeforeFirst(":").ToInt();
-
-				// Instead of overwriting existing player data, modify the array
-				JS::RootedValue currentPlayer(rq.cx);
-				if (!Script::GetPropertyInt(rq, playerData, playerID-offset, &currentPlayer) || currentPlayer.isUndefined())
-				{
-					if (mapDirectory == L"skirmishes")
-					{
-						// playerID is certainly bigger than this map player number
-						LOGWARNING("Autostart: Invalid player %d in autostart-civ option", playerID);
-						continue;
-					}
-					Script::CreateObject(rq, &currentPlayer);
-				}
-
-				Script::SetProperty(rq, currentPlayer, "Civ", civArgs[i].AfterFirst(":"));
-				Script::SetPropertyInt(rq, playerData, playerID-offset, currentPlayer);
-			}
-		}
-		else
-			LOGWARNING("Autostart: Option 'autostart-civ' is invalid for scenarios");
-	}
-
-	// Add player data to map settings
-	Script::SetProperty(rq, settings, "PlayerData", playerData);
-
-	// Add map settings to game attributes
-	Script::SetProperty(rq, attrs, "settings", settings);
-
-	// Get optional playername
-	CStrW userName = L"anonymous";
-	if (args.Has("autostart-playername"))
-		userName = args.Get("autostart-playername").FromUTF8();
-
-	// Add additional scripts to the TriggerScripts property
-	std::vector<CStrW> triggerScriptsVector;
-	JS::RootedValue triggerScripts(rq.cx);
-
-	if (Script::HasProperty(rq, settings, "TriggerScripts"))
-	{
-		Script::GetProperty(rq, settings, "TriggerScripts", &triggerScripts);
-		Script::FromJSVal(rq, triggerScripts, triggerScriptsVector);
-	}
-
-	if (!CRenderer::IsInitialised())
-	{
-		CStr nonVisualScript = "scripts/NonVisualTrigger.js";
-		triggerScriptsVector.push_back(nonVisualScript.FromUTF8());
-	}
-
-	std::vector<CStr> victoryConditions(1, "conquest");
-	if (args.Has("autostart-victory"))
-		victoryConditions = args.GetMultiple("autostart-victory");
-
-	if (victoryConditions.size() == 1 && victoryConditions[0] == "endless")
-		victoryConditions.clear();
-
-	Script::SetProperty(rq, settings, "VictoryConditions", victoryConditions);
-
-	for (const CStr& victory : victoryConditions)
-	{
-		JS::RootedValue scriptData(rq.cx);
-		JS::RootedValue data(rq.cx);
-		JS::RootedValue victoryScripts(rq.cx);
-
-		CStrW scriptPath = L"simulation/data/settings/victory_conditions/" + victory.FromUTF8() + L".json";
-		Script::ReadJSONFile(rq, scriptPath, &scriptData);
-		if (!scriptData.isUndefined() && Script::GetProperty(rq, scriptData, "Data", &data) && !data.isUndefined()
-			&& Script::GetProperty(rq, data, "Scripts", &victoryScripts) && !victoryScripts.isUndefined())
-		{
-			std::vector<CStrW> victoryScriptsVector;
-			Script::FromJSVal(rq, victoryScripts, victoryScriptsVector);
-			triggerScriptsVector.insert(triggerScriptsVector.end(), victoryScriptsVector.begin(), victoryScriptsVector.end());
-		}
-		else
-		{
-			LOGERROR("Autostart: Error reading victory script '%s'", utf8_from_wstring(scriptPath));
-			throw PSERROR_Game_World_MapLoadFailed("Error reading victory script.\nCheck application log for details.");
-		}
-	}
-
-	Script::ToJSVal(rq, &triggerScripts, triggerScriptsVector);
-	Script::SetProperty(rq, settings, "TriggerScripts", triggerScripts);
-
-	int wonderDuration = 10;
-	if (args.Has("autostart-wonderduration"))
-		wonderDuration = args.Get("autostart-wonderduration").ToInt();
-	Script::SetProperty(rq, settings, "WonderDuration", wonderDuration);
-
-	int relicDuration = 10;
-	if (args.Has("autostart-relicduration"))
-		relicDuration = args.Get("autostart-relicduration").ToInt();
-	Script::SetProperty(rq, settings, "RelicDuration", relicDuration);
-
-	int relicCount = 2;
-	if (args.Has("autostart-reliccount"))
-		relicCount = args.Get("autostart-reliccount").ToInt();
-	Script::SetProperty(rq, settings, "RelicCount", relicCount);
-
-	if (args.Has("autostart-host"))
-	{
-		InitPsAutostart(true, attrs);
-
-		size_t maxPlayers = 2;
-		if (args.Has("autostart-host-players"))
-			maxPlayers = args.Get("autostart-host-players").ToUInt();
-
-		// Generate a secret to identify the host client.
-		std::string secret = ps_generate_guid();
-
-		g_NetServer = new CNetServer(false, maxPlayers);
-		g_NetServer->SetControllerSecret(secret);
-		g_NetServer->UpdateInitAttributes(&attrs, scriptInterface);
-
-		bool ok = g_NetServer->SetupConnection(PS_DEFAULT_PORT);
-		ENSURE(ok);
-
-		g_NetClient = new CNetClient(g_Game);
-		g_NetClient->SetUserName(userName);
-		g_NetClient->SetupServerData("127.0.0.1", PS_DEFAULT_PORT, false);
-		g_NetClient->SetControllerSecret(secret);
-		g_NetClient->SetupConnection(nullptr);
-	}
-	else if (args.Has("autostart-client"))
-	{
-		InitPsAutostart(true, attrs);
-
-		g_NetClient = new CNetClient(g_Game);
-		g_NetClient->SetUserName(userName);
-
-		CStr ip = args.Get("autostart-client");
-		if (ip.empty())
-			ip = "127.0.0.1";
-
-		g_NetClient->SetupServerData(ip, PS_DEFAULT_PORT, false);
-		ENSURE(g_NetClient->SetupConnection(nullptr));
-	}
-	else
-	{
-		g_Game->SetPlayerID(args.Has("autostart-player") ? args.Get("autostart-player").ToInt() : 1);
-
-		g_Game->StartGame(&attrs, "");
-
-		if (CRenderer::IsInitialised())
-		{
-			InitPsAutostart(false, attrs);
-		}
-		else
-		{
-			// TODO: Non progressive load can fail - need a decent way to handle this
-			LDR_NonprogressiveLoad();
-			ENSURE(g_Game->ReallyStartGame() == PSRETURN_OK);
-		}
+		LDR_NonprogressiveLoad();
+		g_Game->ReallyStartGame();
 	}
 
 	return true;
@@ -1599,7 +889,21 @@ bool AutostartVisualReplay(const std::string& replayFile)
 	ScriptRequest rq(scriptInterface);
 	JS::RootedValue attrs(rq.cx, g_Game->GetSimulation2()->GetInitAttributes());
 
-	InitPsAutostart(false, attrs);
+	JS::RootedValue playerAssignments(rq.cx);
+	Script::CreateObject(rq, &playerAssignments);
+	JS::RootedValue localPlayer(rq.cx);
+	Script::CreateObject(rq, &localPlayer, "player", g_Game->GetPlayerID());
+	Script::SetProperty(rq, playerAssignments, "local", localPlayer);
+
+	JS::RootedValue sessionInitData(rq.cx);
+
+	Script::CreateObject(
+		rq,
+		&sessionInitData,
+		"attribs", attrs,
+		"playerAssignments", playerAssignments);
+
+	InitPs(true, L"page_loading.xml", &scriptInterface, sessionInitData);
 
 	return true;
 }

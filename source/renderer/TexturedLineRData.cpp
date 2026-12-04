@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,51 +19,85 @@
 
 #include "TexturedLineRData.h"
 
-#include "graphics/ShaderProgram.h"
+#include "graphics/Color.h"
 #include "graphics/Terrain.h"
+#include "graphics/TextureManager.h"
+#include "lib/debug.h"
 #include "maths/Frustum.h"
 #include "maths/MathUtil.h"
 #include "maths/Quaternion.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
 #include "renderer/OverlayRenderer.h"
 #include "renderer/Renderer.h"
-#include "simulation2/Simulation2.h"
-#include "simulation2/system/SimContext.h"
+#include "renderer/VertexBuffer.h"
+#include "renderer/backend/Format.h"
+#include "renderer/backend/IBuffer.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
 #include "simulation2/components/ICmpWaterManager.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
 
-/* Note: this implementation uses g_VBMan directly rather than access it through the nicer VertexArray interface,
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+/* Note: this implementation uses CVertexBufferManager directly rather than access it through the nicer VertexArray interface,
  * because it allows you to work with variable amounts of vertices and indices more easily. New code should prefer
  * to use VertexArray where possible, though. */
 
-void CTexturedLineRData::Render(const SOverlayTexturedLine& line, const CShaderProgramPtr& shader)
+// static
+Renderer::Backend::IVertexInputLayout* CTexturedLineRData::GetVertexInputLayout()
+{
+	const uint32_t stride = sizeof(CTexturedLineRData::SVertex);
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 3> attributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			Renderer::Backend::Format::R32G32B32_SFLOAT,
+			offsetof(CTexturedLineRData::SVertex, m_Position), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV0,
+			Renderer::Backend::Format::R32G32_SFLOAT,
+			offsetof(CTexturedLineRData::SVertex, m_UV), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV1,
+			Renderer::Backend::Format::R32G32_SFLOAT,
+			offsetof(CTexturedLineRData::SVertex, m_UV), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+	}};
+	return g_Renderer.GetVertexInputLayout(attributes);
+}
+
+void CTexturedLineRData::Render(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IVertexInputLayout* vertexInputLayout,
+	const SOverlayTexturedLine& line, Renderer::Backend::IShaderProgram* shader)
 {
 	if (!m_VB || !m_VBIndices)
 		return; // might have failed to allocate
 
 	// -- render main line quad strip ----------------------
 
-	const int streamFlags = shader->GetStreamFlags();
+	line.m_TextureBase->UploadBackendTextureIfNeeded(deviceCommandContext);
+	line.m_TextureMask->UploadBackendTextureIfNeeded(deviceCommandContext);
 
-	shader->BindTexture(str_baseTex, line.m_TextureBase->GetHandle());
-	shader->BindTexture(str_maskTex, line.m_TextureMask->GetHandle());
-	shader->Uniform(str_objectColor, line.m_Color);
+	ENSURE(!m_VB->m_Owner->GetBuffer()->IsDynamic());
+	ENSURE(!m_VBIndices->m_Owner->GetBuffer()->IsDynamic());
 
-	GLsizei stride = sizeof(CTexturedLineRData::SVertex);
-	CTexturedLineRData::SVertex* vertexBase = reinterpret_cast<CTexturedLineRData::SVertex*>(m_VB->m_Owner->Bind());
+	deviceCommandContext->SetTexture(
+		shader->GetBindingSlot(str_baseTex), line.m_TextureBase->GetBackendTexture());
+	deviceCommandContext->SetTexture(
+		shader->GetBindingSlot(str_maskTex), line.m_TextureMask->GetBackendTexture());
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_objectColor), line.m_Color.AsFloatArray());
 
-	if (streamFlags & STREAM_POS)
-		shader->VertexPointer(3, GL_FLOAT, stride, &vertexBase->m_Position[0]);
+	deviceCommandContext->SetVertexInputLayout(vertexInputLayout);
 
-	if (streamFlags & STREAM_UV0)
-		shader->TexCoordPointer(GL_TEXTURE0, 2, GL_FLOAT, stride, &vertexBase->m_UVs[0]);
+	deviceCommandContext->SetVertexBuffer(0, m_VB->m_Owner->GetBuffer(), 0);
 
-	if (streamFlags & STREAM_UV1)
-		shader->TexCoordPointer(GL_TEXTURE1, 2, GL_FLOAT, stride, &vertexBase->m_UVs[0]);
-
-	u8* indexBase = m_VBIndices->m_Owner->Bind();
-
-	shader->AssertPointersBound();
-	glDrawElements(GL_TRIANGLES, m_VBIndices->m_Count, GL_UNSIGNED_SHORT, indexBase + sizeof(u16)*m_VBIndices->m_Index);
+	deviceCommandContext->SetIndexBuffer(m_VBIndices->m_Owner->GetBuffer());
+	deviceCommandContext->DrawIndexed(m_VBIndices->m_Index, m_VBIndices->m_Count, 0);
 
 	g_Renderer.GetStats().m_DrawCalls++;
 	g_Renderer.GetStats().m_OverlayTris += m_VBIndices->m_Count/3;
@@ -71,16 +105,8 @@ void CTexturedLineRData::Render(const SOverlayTexturedLine& line, const CShaderP
 
 void CTexturedLineRData::Update(const SOverlayTexturedLine& line)
 {
-	if (m_VB)
-	{
-		g_VBMan.Release(m_VB);
-		m_VB = NULL;
-	}
-	if (m_VBIndices)
-	{
-		g_VBMan.Release(m_VBIndices);
-		m_VBIndices = NULL;
-	}
+	m_VBIndices.Reset();
+	m_VB.Reset();
 
 	if (!line.m_SimContext)
 	{
@@ -164,8 +190,8 @@ void CTexturedLineRData::Update(const SOverlayTexturedLine& line)
 
 		// Push vertices and indices for each quad in GL_TRIANGLES order. The two triangles of each quad are indexed using
 		// the winding orders (BR, BL, TR) and (TR, BL, TL) (where BR is bottom-right of this iteration's quad, TR top-right etc).
-		SVertex vertex1(p1 + b + norm*OverlayRenderer::OVERLAY_VOFFSET, 0.f, v);
-		SVertex vertex2(p1 - b + norm*OverlayRenderer::OVERLAY_VOFFSET, 1.f, v);
+		SVertex vertex1(p1 + b + norm * OverlayRenderer::OVERLAY_VOFFSET, CVector2D(0.f, v));
+		SVertex vertex2(p1 - b + norm * OverlayRenderer::OVERLAY_VOFFSET, CVector2D(1.f, v));
 		vertices.push_back(vertex1);
 		vertices.push_back(vertex2);
 
@@ -242,8 +268,8 @@ void CTexturedLineRData::Update(const SOverlayTexturedLine& line)
 		else
 		{
 			// add two vertices to have the good UVs for the last quad
-			SVertex vertex1(vertices[0].m_Position, 0.f, 1.f);
-			SVertex vertex2(vertices[1].m_Position, 1.f, 1.f);
+			SVertex vertex1(vertices[0].m_Position, CVector2D(0.f, 1.f));
+			SVertex vertex2(vertices[1].m_Position, CVector2D(1.f, 1.f));
 			vertices.push_back(vertex1);
 			vertices.push_back(vertex2);
 
@@ -307,23 +333,33 @@ void CTexturedLineRData::Update(const SOverlayTexturedLine& line)
 		indices.insert(indices.end(), capIndices.begin(), capIndices.end());
 	}
 
-	ENSURE(indices.size() % 3 == 0); // GL_TRIANGLES indices, so must be multiple of 3
+	if (vertices.empty() || indices.empty())
+		return;
+
+	// Indices for triangles, so must be multiple of 3.
+	ENSURE(indices.size() % 3 == 0);
 
 	m_BoundingBox = CBoundingBoxAligned();
 	for (const SVertex& vertex : vertices)
 		m_BoundingBox += vertex.m_Position;
 
-	m_VB = g_VBMan.Allocate(sizeof(SVertex), vertices.size(), GL_STATIC_DRAW, GL_ARRAY_BUFFER);
-	if (m_VB) // allocation might fail (e.g. due to too many vertices)
+	m_VB = g_Renderer.GetVertexBufferManager().AllocateChunk(
+		sizeof(SVertex), vertices.size(), Renderer::Backend::IBuffer::Type::VERTEX,
+		Renderer::Backend::IBuffer::Usage::TRANSFER_DST);
+	// Allocation might fail (e.g. due to too many vertices).
+	if (m_VB)
 	{
-		m_VB->m_Owner->UpdateChunkVertices(m_VB, &vertices[0]); // copy data into VBO
+		// Copy data into backend buffer.
+		m_VB->m_Owner->UpdateChunkVertices(m_VB.Get(), &vertices[0]);
 
 		for (size_t k = 0; k < indices.size(); ++k)
 			indices[k] += static_cast<u16>(m_VB->m_Index);
 
-		m_VBIndices = g_VBMan.Allocate(sizeof(u16), indices.size(), GL_STATIC_DRAW, GL_ELEMENT_ARRAY_BUFFER);
+		m_VBIndices = g_Renderer.GetVertexBufferManager().AllocateChunk(
+			sizeof(u16), indices.size(), Renderer::Backend::IBuffer::Type::INDEX,
+			Renderer::Backend::IBuffer::Usage::TRANSFER_DST);
 		if (m_VBIndices)
-			m_VBIndices->m_Owner->UpdateChunkVertices(m_VBIndices, &indices[0]);
+			m_VBIndices->m_Owner->UpdateChunkVertices(m_VBIndices.Get(), &indices[0]);
 	}
 
 }
@@ -351,7 +387,7 @@ void CTexturedLineRData::CreateLineCap(const SOverlayTexturedLine& line, const C
 	float radius = line.m_Thickness;
 
 	CVector3D centerPoint = (corner1 + corner2) * 0.5f;
-	SVertex centerVertex(centerPoint, 0.5f, 0.5f);
+	SVertex centerVertex(centerPoint, CVector2D(0.5f, 0.5f));
 	u16 indexOffset = static_cast<u16>(verticesOut.size()); // index offset in verticesOut from where we start adding our vertices
 
 	switch (endCapType)
@@ -360,9 +396,9 @@ void CTexturedLineRData::CreateLineCap(const SOverlayTexturedLine& line, const C
 		{
 			roundCapPoints = 3; // creates only one point directly ahead
 			radius *= 1.5f; // make it a bit sharper (note that we don't use the radius for the butt-end corner points so it should be ok)
-			centerVertex.m_UVs[0] = 0.480f; // slight visual correction to make the texture match up better at the corner points
+			centerVertex.m_UV.X = 0.480f; // slight visual correction to make the texture match up better at the corner points
 		}
-		FALLTHROUGH;
+		[[fallthrough]];
 	case SOverlayTexturedLine::LINECAP_ROUND:
 		{
 			// Draw a rounded line cap in the 3D plane of the line specified by the two corner points and the normal vector of the
@@ -380,7 +416,7 @@ void CTexturedLineRData::CreateLineCap(const SOverlayTexturedLine& line, const C
 			// Note that we're manually adding the corner vertices instead of having them be generated by the rotating vector.
 			// This is because we want to support an overly large radius to make the sharp line ending look sharper.
 			verticesOut.push_back(centerVertex);
-			verticesOut.push_back(SVertex(corner2, 0.f, 0.f));
+			verticesOut.push_back(SVertex(corner2, CVector2D()));
 
 			// Get the base vector that we will incrementally rotate in the cap plane to produce the radial sample points.
 			// Normally corner2 - centerPoint would suffice for this since it is of radius length, but we want to support custom
@@ -403,11 +439,11 @@ void CTexturedLineRData::CreateLineCap(const SOverlayTexturedLine& line, const C
 				// of the texture around the edge of the semicircle)
 				float u = 0.f;
 				float v = Clamp((i / static_cast<float>(roundCapPoints - 1)), 0.f, 1.f); // pos, u, v
-				verticesOut.push_back(SVertex(worldPos3D, u, v));
+				verticesOut.push_back(SVertex(worldPos3D, CVector2D(u, v)));
 			}
 
 			// connect back to the other butt-end corner point to complete the semicircle
-			verticesOut.push_back(SVertex(corner1, 0.f, 1.f));
+			verticesOut.push_back(SVertex(corner1, CVector2D(0.f, 1.f)));
 
 			// now push indices in GL_TRIANGLES order; vertices[indexOffset] is the center vertex, vertices[indexOffset + 1] is the
 			// first corner point, then a bunch of radial samples, and then at the end we have the other corner point again. So:
@@ -427,10 +463,10 @@ void CTexturedLineRData::CreateLineCap(const SOverlayTexturedLine& line, const C
 			// NOTE: The order in which the vertices are pushed out determines the visibility, as they
 			// are rendered only one-sided; the wrong order of vertices will make the cap visible only from the bottom.
 			verticesOut.push_back(centerVertex);
-			verticesOut.push_back(SVertex(corner2, 0.f, 0.f));
-			verticesOut.push_back(SVertex(corner2 + (lineDirectionNormal * (line.m_Thickness)), 0.f, 0.33333f)); // extend butt corner point 2 along the normal vector
-			verticesOut.push_back(SVertex(corner1 + (lineDirectionNormal * (line.m_Thickness)), 0.f, 0.66666f)); // extend butt corner point 1 along the normal vector
-			verticesOut.push_back(SVertex(corner1, 0.f, 1.0f)); // push butt corner point 1
+			verticesOut.push_back(SVertex(corner2, CVector2D()));
+			verticesOut.push_back(SVertex(corner2 + (lineDirectionNormal * (line.m_Thickness)), CVector2D(0.f, 0.33333f))); // extend butt corner point 2 along the normal vector
+			verticesOut.push_back(SVertex(corner1 + (lineDirectionNormal * (line.m_Thickness)), CVector2D(0.f, 0.66666f))); // extend butt corner point 1 along the normal vector
+			verticesOut.push_back(SVertex(corner1, CVector2D(0.f, 1.0f))); // push butt corner point 1
 
 			for (int i=1; i < 4; ++i)
 			{

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -15,92 +15,58 @@
  * along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-/*
- * Mesh object with texture and skinning information
- */
-
 #include "precompiled.h"
 
 #include "Model.h"
 
-#include "Decal.h"
-#include "ModelDef.h"
-#include "maths/Quaternion.h"
-#include "maths/BoundingBoxAligned.h"
-#include "SkeletonAnim.h"
-#include "SkeletonAnimDef.h"
-#include "SkeletonAnimManager.h"
-#include "MeshManager.h"
-#include "ObjectEntry.h"
-#include "lib/res/graphics/ogl_tex.h"
-#include "lib/res/h_mgr.h"
+#include "graphics/Decal.h"
+#include "graphics/MeshManager.h"
+#include "graphics/ModelDef.h"
+#include "graphics/RenderableObject.h"
+#include "graphics/SkeletonAnim.h"
+#include "graphics/SkeletonAnimDef.h"
 #include "lib/sysdep/rtl.h"
+#include "maths/BoundingBoxAligned.h"
+#include "maths/Matrix3D.h"
+#include "maths/Vector3D.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
-#include "ps/Profile.h"
+#include "ps/Profiler2.h"
 #include "renderer/RenderingOptions.h"
-#include "simulation2/Simulation2.h"
 #include "simulation2/components/ICmpTerrain.h"
 #include "simulation2/components/ICmpWaterManager.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
 
+#include <algorithm>
+#include <utility>
 
-/////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// Constructor
-CModel::CModel(CSkeletonAnimManager& skeletonAnimManager, CSimulation2& simulation)
-	: m_Flags(0), m_Anim(NULL), m_AnimTime(0), m_Simulation(simulation),
-	m_BoneMatrices(NULL), m_AmmoPropPoint(NULL), m_AmmoLoadedProp(0),
-	m_SkeletonAnimManager(skeletonAnimManager)
+CModel::CModel(const CSimulation2& simulation, const CMaterial& material, const CModelDefPtr& modeldef)
+	: m_Simulation{simulation}, m_Material{material}, m_pModelDef{modeldef}
 {
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// Destructor
-CModel::~CModel()
-{
-	ReleaseData();
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// ReleaseData: delete anything allocated by the model
-void CModel::ReleaseData()
-{
-	rtl_FreeAligned(m_BoneMatrices);
-
-	for (size_t i = 0; i < m_Props.size(); ++i)
-		delete m_Props[i].m_Model;
-	m_Props.clear();
-
-	m_pModelDef = CModelDefPtr();
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// InitModel: setup model from given geometry
-bool CModel::InitModel(const CModelDefPtr& modeldef)
-{
-	// clean up any existing data first
-	ReleaseData();
-
-	m_pModelDef = modeldef;
-
-	size_t numBones = modeldef->GetNumBones();
-	if (numBones != 0)
+	const size_t numberOfBones = modeldef->GetNumBones();
+	if (numberOfBones != 0)
 	{
-		size_t numBlends = modeldef->GetNumBlends();
+		const size_t numberOfBlends = modeldef->GetNumBlends();
 
 		// allocate matrices for bone transformations
 		// (one extra matrix is used for the special case of bind-shape relative weighting)
-		m_BoneMatrices = (CMatrix3D*)rtl_AllocateAligned(sizeof(CMatrix3D) * (numBones + 1 + numBlends), 16);
-		for (size_t i = 0; i < numBones + 1 + numBlends; ++i)
+		m_BoneMatrices = (CMatrix3D*)rtl_AllocateAligned(sizeof(CMatrix3D) * (numberOfBones + 1 + numberOfBlends), 16);
+		for (size_t i = 0; i < numberOfBones + 1 + numberOfBlends; ++i)
 		{
 			m_BoneMatrices[i].SetIdentity();
 		}
 	}
 
 	m_PositionValid = true;
-
-	return true;
 }
 
+CModel::~CModel()
+{
+	rtl_FreeAligned(m_BoneMatrices);
+}
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // CalcBound: calculate the world space bounds of this model
@@ -132,7 +98,7 @@ void CModel::CalcBounds()
 void CModel::CalcStaticObjectBounds()
 {
 	PROFILE2("CalcStaticObjectBounds");
-	m_pModelDef->GetMaxBounds(nullptr, !(m_Flags & MODELFLAG_NOLOOPANIMATION), m_ObjectBounds);
+	m_pModelDef->GetMaxBounds(nullptr, !(m_Flags & ModelFlag::NO_LOOP_ANIMATION), m_ObjectBounds);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -140,7 +106,7 @@ void CModel::CalcStaticObjectBounds()
 void CModel::CalcAnimatedObjectBounds(CSkeletonAnimDef* anim, CBoundingBoxAligned& result)
 {
 	PROFILE2("CalcAnimatedObjectBounds");
-	m_pModelDef->GetMaxBounds(anim, !(m_Flags & MODELFLAG_NOLOOPANIMATION), result);
+	m_pModelDef->GetMaxBounds(anim, !(m_Flags & ModelFlag::NO_LOOP_ANIMATION), result);
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -205,43 +171,6 @@ const CBoundingBoxAligned CModel::GetObjectSelectionBoundsRec()
 }
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// BuildAnimation: load raw animation frame animation from given file, and build a
-// animation specific to this model
-CSkeletonAnim* CModel::BuildAnimation(const VfsPath& pathname, const CStr& name, const CStr& ID, int frequency, float speed, float actionpos, float actionpos2, float soundpos)
-{
-	CSkeletonAnimDef* def = m_SkeletonAnimManager.GetAnimation(pathname);
-	if (!def)
-		return NULL;
-
-	CSkeletonAnim* anim = new CSkeletonAnim();
-	anim->m_Name = name;
-	anim->m_ID = ID;
-	anim->m_Frequency = frequency;
-	anim->m_AnimDef = def;
-	anim->m_Speed = speed;
-
-	if (actionpos == -1.f)
-		anim->m_ActionPos = -1.f;
-	else
-		anim->m_ActionPos = actionpos * anim->m_AnimDef->GetDuration();
-
-	if (actionpos2 == -1.f)
-		anim->m_ActionPos2 = -1.f;
-	else
-		anim->m_ActionPos2 = actionpos2 * anim->m_AnimDef->GetDuration();
-
-	if (soundpos == -1.f)
-		anim->m_SoundPos = -1.f;
-	else
-		anim->m_SoundPos = soundpos * anim->m_AnimDef->GetDuration();
-
-	anim->m_ObjectBounds.SetEmpty();
-	InvalidateBounds();
-
-	return anim;
-}
-
-/////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Update: update this model to the given time, in msec
 void CModel::UpdateTo(float time)
 {
@@ -295,7 +224,7 @@ void CModel::ValidatePosition()
 
 		ENSURE(m_pModelDef->GetNumBones() == m_Anim->m_AnimDef->GetNumKeys());
 
-		m_Anim->m_AnimDef->BuildBoneMatrices(m_AnimTime, m_BoneMatrices, !(m_Flags & MODELFLAG_NOLOOPANIMATION));
+		m_Anim->m_AnimDef->BuildBoneMatrices(m_AnimTime, m_BoneMatrices, !(m_Flags & ModelFlag::NO_LOOP_ANIMATION));
 	}
 	else if (m_BoneMatrices)
 	{
@@ -313,13 +242,10 @@ void CModel::ValidatePosition()
 	// For CPU skinning, we precompute as much as possible so that the only
 	// per-vertex work is a single matrix*vec multiplication.
 	// For GPU skinning, we try to minimise CPU work by doing most computation
-	// in the vertex shader instead.
-	// Using g_RenderingOptions to detect CPU vs GPU is a bit hacky,
-	// and this doesn't allow the setting to change at runtime, but there isn't
-	// an obvious cleaner way to determine what data needs to be computed,
-	// and GPU skinning is a rarely-used experimental feature anyway.
-	bool worldSpaceBoneMatrices = !g_RenderingOptions.GetGPUSkinning();
-	bool computeBlendMatrices = !g_RenderingOptions.GetGPUSkinning();
+	// in the compute shader instead.
+	const bool isGPUSkinningEnabled{g_RenderingOptions.GetGPUSkinning()};
+	const bool worldSpaceBoneMatrices{!isGPUSkinningEnabled};
+	const bool computeBlendMatrices{!isGPUSkinningEnabled};
 
 	if (m_BoneMatrices && worldSpaceBoneMatrices)
 	{
@@ -342,12 +268,15 @@ void CModel::ValidatePosition()
 		objectHeight = cmpTerrain->GetExactGroundLevel(objTranslation.X, objTranslation.Z);
 
 	// Object height is incorrect for floating objects. We use water height instead.
-	CmpPtr<ICmpWaterManager> cmpWaterManager(m_Simulation, SYSTEM_ENTITY);
-	if (cmpWaterManager)
+	if (m_Flags & ModelFlag::FLOAT_ON_WATER)
 	{
-		float waterHeight = cmpWaterManager->GetExactWaterLevel(objTranslation.X, objTranslation.Z);
-		if (waterHeight >= objectHeight && m_Flags & MODELFLAG_FLOATONWATER)
-			objectHeight = waterHeight;
+		CmpPtr<ICmpWaterManager> cmpWaterManager(m_Simulation, SYSTEM_ENTITY);
+		if (cmpWaterManager)
+		{
+			const float waterHeight = cmpWaterManager->GetExactWaterLevel(objTranslation.X, objTranslation.Z);
+			if (waterHeight >= objectHeight)
+				objectHeight = waterHeight;
+		}
 	}
 
 	// re-position and validate all props
@@ -393,7 +322,7 @@ void CModel::ValidatePosition()
 		//	which we indicate with the blending bone ID set to the total number
 		//	of bones. But since we're skinning in world space, we use the model's
 		//	world space transform and store that matrix in this special index.
-		//	(see http://trac.wildfiregames.com/ticket/1012)
+		//	(see https://gitea.wildfiregames.com/0ad/0ad/issues/1012)
 		m_BoneMatrices[m_pModelDef->GetNumBones()] = m_Transform;
 
 		if (computeBlendMatrices)
@@ -411,10 +340,10 @@ bool CModel::SetAnimation(CSkeletonAnim* anim, bool once)
 
 	if (anim)
 	{
-		m_Flags &= ~MODELFLAG_NOLOOPANIMATION;
+		m_Flags &= ~ModelFlag::NO_LOOP_ANIMATION;
 
 		if (once)
-			m_Flags |= MODELFLAG_NOLOOPANIMATION;
+			m_Flags |= ModelFlag::NO_LOOP_ANIMATION;
 
 		// Not rigged or animation is not valid.
 		if (!m_BoneMatrices || !anim->m_AnimDef)
@@ -424,7 +353,7 @@ bool CModel::SetAnimation(CSkeletonAnim* anim, bool once)
 		{
 			LOGERROR("Mismatch between model's skeleton and animation's skeleton (%s.dae has %lu model bones while the animation %s has %lu animation keys.)",
 				m_pModelDef->GetName().string8().c_str() ,
-				static_cast<unsigned long>(m_pModelDef->GetNumBones()), 
+				static_cast<unsigned long>(m_pModelDef->GetNumBones()),
 				anim->m_Name.c_str(),
 				static_cast<unsigned long>(anim->m_AnimDef->GetNumKeys()));
 			return false;
@@ -456,7 +385,7 @@ void CModel::CopyAnimationFrom(CModel* source)
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // AddProp: add a prop to the model on the given point
-void CModel::AddProp(const SPropPoint* point, CModelAbstract* model, CObjectEntry* objectentry, float minHeight, float maxHeight, bool selectable)
+void CModel::AddProp(const SPropPoint* point, std::unique_ptr<CModelAbstract> model, CObjectEntry* objectentry, float minHeight, float maxHeight, bool selectable)
 {
 	// position model according to prop point position
 
@@ -466,17 +395,17 @@ void CModel::AddProp(const SPropPoint* point, CModelAbstract* model, CObjectEntr
 
 	Prop prop;
 	prop.m_Point = point;
-	prop.m_Model = model;
+	prop.m_Model = std::move(model);
 	prop.m_ObjectEntry = objectentry;
 	prop.m_MinHeight = minHeight;
 	prop.m_MaxHeight = maxHeight;
 	prop.m_Selectable = selectable;
-	m_Props.push_back(prop);
+	m_Props.push_back(std::move(prop));
 }
 
-void CModel::AddAmmoProp(const SPropPoint* point, CModelAbstract* model, CObjectEntry* objectentry)
+void CModel::AddAmmoProp(const SPropPoint* point, std::unique_ptr<CModelAbstract> model, CObjectEntry* objectentry)
 {
-	AddProp(point, model, objectentry);
+	AddProp(point, std::move(model), objectentry);
 	m_AmmoPropPoint = point;
 	m_AmmoLoadedProp = m_Props.size() - 1;
 	m_Props[m_AmmoLoadedProp].m_Hidden = true;
@@ -519,7 +448,7 @@ void CModel::HideAmmoProp()
 CModelAbstract* CModel::FindFirstAmmoProp()
 {
 	if (m_AmmoPropPoint)
-		return m_Props[m_AmmoLoadedProp].m_Model;
+		return m_Props[m_AmmoLoadedProp].m_Model.get();
 
 	for (size_t i = 0; i < m_Props.size(); ++i)
 	{
@@ -537,12 +466,10 @@ CModelAbstract* CModel::FindFirstAmmoProp()
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Clone: return a clone of this model
-CModelAbstract* CModel::Clone() const
+std::unique_ptr<CModelAbstract> CModel::Clone() const
 {
-	CModel* clone = new CModel(m_SkeletonAnimManager, m_Simulation);
+	std::unique_ptr<CModel> clone = std::make_unique<CModel>(m_Simulation, m_Material, m_pModelDef);
 	clone->m_ObjectBounds = m_ObjectBounds;
-	clone->InitModel(m_pModelDef);
-	clone->SetMaterial(m_Material);
 	clone->SetAnimation(m_Anim);
 	clone->SetFlags(m_Flags);
 
@@ -574,36 +501,34 @@ void CModel::AddFlagsRec(int flags)
 {
 	m_Flags |= flags;
 
-	if (flags & MODELFLAG_IGNORE_LOS)
-	{
+	if (flags & ModelFlag::IGNORE_LOS)
 		m_Material.AddShaderDefine(str_IGNORE_LOS, str_1);
-		m_Material.RecomputeCombinedShaderDefines();
-	}
 
 	for (size_t i = 0; i < m_Props.size(); ++i)
 		if (m_Props[i].m_Model->ToCModel())
 			m_Props[i].m_Model->ToCModel()->AddFlagsRec(flags);
 }
 
-void CModel::RemoveShadowsRec()
+void CModel::RemoveShadowsCast()
 {
-	m_Flags &= ~MODELFLAG_CASTSHADOWS;
-
-	m_Material.AddShaderDefine(str_DISABLE_RECEIVE_SHADOWS, str_1);
-	m_Material.RecomputeCombinedShaderDefines();
-
+	m_Flags &= ~ModelFlag::CAST_SHADOWS;
 	for (size_t i = 0; i < m_Props.size(); ++i)
 	{
 		if (m_Props[i].m_Model->ToCModel())
-			m_Props[i].m_Model->ToCModel()->RemoveShadowsRec();
-		else if (m_Props[i].m_Model->ToCModelDecal())
-			m_Props[i].m_Model->ToCModelDecal()->RemoveShadows();
+			m_Props[i].m_Model->ToCModel()->RemoveShadowsCast();
 	}
 }
 
-void CModel::SetMaterial(const CMaterial &material)
+void CModel::RemoveShadowsReceive()
 {
-	m_Material = material;
+	m_Material.AddShaderDefine(str_DISABLE_RECEIVE_SHADOWS, str_1);
+	for (size_t i = 0; i < m_Props.size(); ++i)
+	{
+		if (m_Props[i].m_Model->ToCModel())
+			m_Props[i].m_Model->ToCModel()->RemoveShadowsReceive();
+		else if (m_Props[i].m_Model->ToCModelDecal())
+			m_Props[i].m_Model->ToCModelDecal()->RemoveShadowsReceive();
+	}
 }
 
 void CModel::SetPlayerID(player_id_t id)

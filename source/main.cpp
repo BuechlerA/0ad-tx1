@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -31,21 +31,40 @@ that of Atlas depending on commandline parameters.
 #define MINIMAL_PCH 2
 #include "lib/precompiled.h"
 
+#include "dapinterface/DapInterface.h"
+#include "graphics/GameView.h"
+#include "graphics/TextureManager.h"
+#include "gui/GUIManager.h"
+#include "lib/code_annotation.h"
+#include "lib/config2.h"
 #include "lib/debug.h"
-#include "lib/status.h"
-#include "lib/secure_crt.h"
+#include "lib/external_libraries/libsdl.h"
+#include "lib/file/file_system.h"
+#include "lib/file/vfs/vfs.h"
 #include "lib/frequency_filter.h"
 #include "lib/input.h"
-#include "lib/ogl.h"
+#include "lib/path.h"
+#include "lib/posix/posix_types.h"
+#include "lib/secure_crt.h"
+#include "lib/status.h"
+#include "lib/sysdep/compiler.h"
+#include "lib/sysdep/os.h"
 #include "lib/timer.h"
-#include "lib/external_libraries/libsdl.h"
-
+#include "lib/types.h"
+#include "lobby/IXmppClient.h"
+#include "network/NetClient.h"
 #include "ps/ArchiveBuilder.h"
 #include "ps/CConsole.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/ConfigDB.h"
 #include "ps/Filesystem.h"
 #include "ps/Game.h"
+#include "ps/GameSetup/Atlas.h"
+#include "ps/GameSetup/CmdLineArgs.h"
+#include "ps/GameSetup/Config.h"
+#include "ps/GameSetup/GameSetup.h"
+#include "ps/GameSetup/Paths.h"
 #include "ps/Globals.h"
 #include "ps/Hotkey.h"
 #include "ps/Loader.h"
@@ -55,35 +74,41 @@ that of Atlas depending on commandline parameters.
 #include "ps/Profiler2.h"
 #include "ps/Pyrogenesis.h"
 #include "ps/Replay.h"
+#include "ps/TaskManager.h"
 #include "ps/TouchInput.h"
 #include "ps/UserReport.h"
-#include "ps/Util.h"
 #include "ps/VideoMode.h"
-#include "ps/TaskManager.h"
-#include "ps/World.h"
-#include "ps/GameSetup/GameSetup.h"
-#include "ps/GameSetup/Atlas.h"
-#include "ps/GameSetup/Config.h"
-#include "ps/GameSetup/CmdLineArgs.h"
-#include "ps/GameSetup/Paths.h"
 #include "ps/XML/Xeromyces.h"
-#include "network/NetClient.h"
-#include "network/NetServer.h"
-#include "network/NetSession.h"
-#include "lobby/IXmppClient.h"
-#include "graphics/Camera.h"
-#include "graphics/GameView.h"
-#include "graphics/TextureManager.h"
-#include "gui/GUIManager.h"
 #include "renderer/Renderer.h"
+#include "renderer/backend/IDevice.h"
 #include "rlinterface/RLInterface.h"
+#include "scriptinterface/JSON.h"
 #include "scriptinterface/ScriptContext.h"
+#include "scriptinterface/ScriptConversions.h"
 #include "scriptinterface/ScriptEngine.h"
 #include "scriptinterface/ScriptInterface.h"
-#include "scriptinterface/JSON.h"
-#include "simulation2/Simulation2.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "simulation2/system/TurnManager.h"
 #include "soundmanager/ISoundManager.h"
+
+#include <SDL_events.h>
+#include <SDL_stdinc.h>
+#include <SDL_timer.h>
+#include <SDL_video.h>
+#include <chrono>
+#include <cstdlib>
+#include <ctime>
+#include <exception>
+#include <thread>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
 
 #if OS_UNIX
 #include <iostream>
@@ -99,13 +124,32 @@ that of Atlas depending on commandline parameters.
 #define getpid _getpid // Use the non-deprecated function name
 #endif
 
-#include <chrono>
-#include <thread>
+#if OS_WIN
+// Forward declarations to avoid including Windows dependent headers.
+Status waio_Shutdown();
+Status wdir_watch_Init();
+Status wdir_watch_Shutdown();
+Status wutil_Init();
+Status wutil_Shutdown();
+
+// We don't want to include Windows.h as it might mess up the rest
+// of the file so we just define DWORD as done in Windef.h.
+#ifndef DWORD
+typedef unsigned long DWORD;
+#endif // !DWORD
+// Request the high performance GPU on Windows by default if no system override is specified.
+// See:
+// - https://github.com/supertuxkart/stk-code/pull/4693/commits/0a99c667ef513b2ce0f5755729a6e05df8aac48a
+// - https://docs.nvidia.com/gameworks/content/technologies/desktop/optimus.htm
+// - https://gpuopen.com/learn/amdpowerxpressrequesthighperformance/
+extern "C"
+{
+	__declspec(dllexport) DWORD NvOptimusEnablement = 0x00000001;
+	__declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
+}
+#endif
 
 extern CStrW g_UniqueLogPostfix;
-
-// Marks terrain as modified so the minimap can repaint (is there a cleaner way of handling this?)
-bool g_GameRestarted = false;
 
 // Determines the lifetime of the mainloop
 enum ShutdownType
@@ -124,6 +168,7 @@ enum ShutdownType
 };
 
 static ShutdownType g_Shutdown = ShutdownType::None;
+static int g_ExitStatus{EXIT_SUCCESS};
 
 // to avoid redundant and/or recursive resizing, we save the new
 // size after VIDEORESIZE messages and only update the video mode
@@ -140,19 +185,15 @@ bool IsQuitRequested()
 	return g_Shutdown == ShutdownType::Quit;
 }
 
-void QuitEngine()
+void QuitEngine(int exitStatus)
 {
 	g_Shutdown = ShutdownType::Quit;
+	g_ExitStatus = exitStatus;
 }
 
 void RestartEngine()
 {
 	g_Shutdown = ShutdownType::Restart;
-}
-
-void StartAtlas()
-{
-	g_Shutdown = ShutdownType::RestartAsAtlas;
 }
 
 // main app message handler
@@ -163,12 +204,6 @@ static InReaction MainInputHandler(const SDL_Event_* ev)
 	case SDL_WINDOWEVENT:
 		switch(ev->ev.window.event)
 		{
-		case SDL_WINDOWEVENT_ENTER:
-			RenderCursor(true);
-			break;
-		case SDL_WINDOWEVENT_LEAVE:
-			RenderCursor(false);
-			break;
 		case SDL_WINDOWEVENT_RESIZED:
 			g_ResizedW = ev->ev.window.data1;
 			g_ResizedH = ev->ev.window.data2;
@@ -179,7 +214,7 @@ static InReaction MainInputHandler(const SDL_Event_* ev)
 		break;
 
 	case SDL_QUIT:
-		QuitEngine();
+		QuitEngine(EXIT_SUCCESS);
 		break;
 
 	case SDL_DROPFILE:
@@ -205,24 +240,17 @@ static InReaction MainInputHandler(const SDL_Event_* ev)
 		std::string hotkey = static_cast<const char*>(ev->ev.user.data1);
 		if (hotkey == "exit")
 		{
-			QuitEngine();
+			QuitEngine(EXIT_SUCCESS);
 			return IN_HANDLED;
 		}
 		else if (hotkey == "screenshot")
 		{
-			WriteScreenshot(L".png");
+			g_Renderer.MakeScreenShotOnNextFrame(CRenderer::ScreenShotType::DEFAULT);
 			return IN_HANDLED;
 		}
 		else if (hotkey == "bigscreenshot")
 		{
-			int tiles = 4, tileWidth = 256, tileHeight = 256;
-			CFG_GET_VAL("screenshot.tiles", tiles);
-			CFG_GET_VAL("screenshot.tilewidth", tileWidth);
-			CFG_GET_VAL("screenshot.tileheight", tileHeight);
-			if (tiles > 0 && tileWidth > 0 && tileHeight > 0)
-				WriteBigScreenshot(L".bmp", tiles, tileWidth, tileHeight);
-			else
-				LOGWARNING("Invalid big screenshot size: tiles=%d tileWidth=%d tileHeight=%d", tiles, tileWidth, tileHeight);
+			g_Renderer.MakeScreenShotOnNextFrame(CRenderer::ScreenShotType::BIG);
 			return IN_HANDLED;
 		}
 		else if (hotkey == "togglefullscreen")
@@ -234,6 +262,12 @@ static InReaction MainInputHandler(const SDL_Event_* ev)
 		{
 			g_Profiler2.Toggle();
 			return IN_HANDLED;
+		}
+		else if (hotkey == "mousegrabtoggle")
+		{
+			SDL_Window* const window{g_VideoMode.GetWindow()};
+			const SDL_bool willGrabMouse{SDL_GetWindowGrab(window) ? SDL_FALSE : SDL_TRUE};
+			SDL_SetWindowGrab(window, willGrabMouse);
 		}
 		break;
 	}
@@ -275,11 +309,11 @@ inline static void LimitFPS()
 	if (g_VideoMode.IsVSyncEnabled())
 		return;
 
-	double fpsLimit = 0.0;
-	CFG_GET_VAL(g_Game && g_Game->IsGameStarted() ? "adaptivefps.session" : "adaptivefps.menu", fpsLimit);
+	const double fpsLimit{
+		g_ConfigDB.Get(g_Game && g_Game->IsGameStarted() ? "adaptivefps.session" : "adaptivefps.menu", 0.0)};
 
 	// Keep in sync with options.json
-	if (fpsLimit < 20.0 || fpsLimit >= 100.0)
+	if (fpsLimit < 20.0 || fpsLimit >= 360.0)
 		return;
 
 	double wait = 1000.0 / fpsLimit -
@@ -395,23 +429,24 @@ static void PaceFrame()
 	static unsigned int target = 0;
 	static u64 frames = 0, late = 0, close = 0;
 	struct Stats { u64 frames = 0, late = 0, close = 0; double sum = 0.0, max = 0.0; };
-	static Stats stats[32];
+	static Stats stats[64];
 	static std::unique_ptr<DisplayLog> displayLog;
 
 	if (refreshes < 0)
 	{
-		refreshes = 0;
-		CFG_GET_VAL("pacing.refreshes", refreshes);
-		CFG_GET_VAL("pacing.log", log);
-		if (refreshes > 0 && g_VideoMode.IsVSyncEnabled())
+		refreshes = g_ConfigDB.Get("pacing.refreshes", 0);
+		log = g_ConfigDB.Get("pacing.log", false);
+		// Only the OpenGL backend presents with a GLX swap, which the refresh counter paces.
+		const bool gl = g_VideoMode.GetBackendDevice() &&
+			g_VideoMode.GetBackendDevice()->GetBackend() == Renderer::Backend::Backend::GL;
+		if (refreshes > 0 && gl && g_VideoMode.IsVSyncEnabled())
 			getVideoSync = reinterpret_cast<int (*)(unsigned int*)>(SDL_GL_GetProcAddress("glXGetVideoSyncSGI"));
 		SDL_DisplayMode mode;
 		if (g_VideoMode.GetWindow() && SDL_GetWindowDisplayMode(g_VideoMode.GetWindow(), &mode) == 0 && mode.refresh_rate > 0)
 			period = 1.0 / mode.refresh_rate;
 		if (!getVideoSync)
 			refreshes = 0;
-		std::string displayLogPath;
-		CFG_GET_VAL("pacing.displaylog", displayLogPath);
+		const std::string displayLogPath = g_ConfigDB.Get("pacing.displaylog", std::string{});
 		if (refreshes && !displayLogPath.empty())
 		{
 			displayLog = std::make_unique<DisplayLog>();
@@ -432,7 +467,7 @@ static void PaceFrame()
 	if (getVideoSync(&count) != 0)
 		return;
 
-	const int work = g_Game && g_Game->IsGameStarted() ? (g_Game->GetFrameWork() & 31) : 0;
+	const int work = g_Game && g_Game->IsGameStarted() ? (g_Game->GetFrameWork() & 63) : 0;
 	const double workTime = (timer_Time() - g_FrameStartTime) * 1000.0;
 	Stats& st = stats[work];
 	++frames;
@@ -466,7 +501,7 @@ static void PaceFrame()
 	if (log && frames % 1800 == 0)
 	{
 		debug_printf("pacing: %llu frames, %llu late, %llu close. By update: ", (unsigned long long)frames, (unsigned long long)late, (unsigned long long)close);
-		for (int i = 0; i < 32; ++i)
+		for (int i = 0; i < 64; ++i)
 			if (stats[i].frames)
 				debug_printf("[%d] %llu frames avg %.1f max %.1f ms, %llu late %llu close; ", i, (unsigned long long)stats[i].frames,
 					stats[i].sum / stats[i].frames, stats[i].max, (unsigned long long)stats[i].late, (unsigned long long)stats[i].close);
@@ -525,7 +560,7 @@ static int ProgressiveLoad()
 			break;
 		}
 	}
-	catch (PSERROR_Game_World_MapLoadFailed& e)
+	catch (std::exception& e)
 	{
 		// Map loading failed
 
@@ -534,7 +569,7 @@ static int ProgressiveLoad()
 		CancelLoad(CStr(e.what()).FromUTF8());
 	}
 
-	GUI_DisplayLoadProgress(progress_percent, description);
+	g_GUI->DisplayLoadProgress(progress_percent, description);
 	return 0;
 }
 
@@ -553,15 +588,17 @@ static void RendererIncrementalLoad()
 	while (more && timer_Time() - startTime < maxTime);
 }
 
-static void Frame()
+#if CONFIG2_DAP_INTERFACE
+static void Frame(RL::Interface* rlInterface, const int fixedFrameFrequency, DAP::Interface* dapInterface)
+#else
+static void Frame(RL::Interface* rlInterface, const int fixedFrameFrequency)
+#endif // CONFIG2_DAP_INTERFACE
 {
 	g_FrameStartTime = timer_Time();   // tx1-mainline: for the frame pacer's log
 	g_Profiler2.RecordFrameStart();
 	PROFILE2("frame");
 	g_Profiler2.IncrementFrameNumber();
 	PROFILE2_ATTR("%d", g_Profiler2.GetFrameNumber());
-
-	ogl_WarnIfError();
 
 	// get elapsed time
 	const double time = timer_Time();
@@ -576,20 +613,20 @@ static void Frame()
 
 	// .. new method - filtered and more smooth, but errors may accumulate
 #else
-	const float realTimeSinceLastFrame = 1.0 / g_frequencyFilter->SmoothedFrequency();
+	const float realTimeSinceLastFrame{static_cast<float>(
+		1.0 / (fixedFrameFrequency > 0 ? fixedFrameFrequency : g_frequencyFilter->SmoothedFrequency()))};
 #endif
 	ENSURE(realTimeSinceLastFrame > 0.0f);
 
 	// Decide if update is necessary
-	bool need_update = true;
+	const bool needUpdate{g_app_has_focus || g_NetClient || !g_PauseOnFocusLoss};
 
 	// If we are not running a multiplayer game, disable updates when the game is
 	// minimized or out of focus and relinquish the CPU a bit, in order to make
 	// debugging easier.
-	if (g_PauseOnFocusLoss && !g_NetClient && !g_app_has_focus)
+	if (!needUpdate)
 	{
 		PROFILE3("non-focus delay");
-		need_update = false;
 		// don't use SDL_WaitEvent: don't want the main loop to freeze until app focus is restored
 		SDL_Delay(10);
 	}
@@ -620,18 +657,21 @@ static void Frame()
 	if (g_NetClient)
 		g_NetClient->Poll();
 
-	ogl_WarnIfError();
+#if CONFIG2_DAP_INTERFACE
+	if (dapInterface)
+		dapInterface->TryHandleMessage();
+#endif // CONFIG2_DAP_INTERFACE
 
-	g_GUI->TickObjects();
+	std::optional<bool> completionCommand{g_GUI->TickObjects()};
+	if (completionCommand.has_value())
+		g_Shutdown = completionCommand.value() ? ShutdownType::RestartAsAtlas : ShutdownType::Quit;
 
-	ogl_WarnIfError();
+	if (rlInterface)
+		rlInterface->TryApplyMessage();
 
-	if (g_RLInterface)
-		g_RLInterface->TryApplyMessage();
-
-	if (g_Game && g_Game->IsGameStarted() && need_update)
+	if (g_Game && g_Game->IsGameStarted() && needUpdate)
 	{
-		if (!g_RLInterface)
+		if (!rlInterface)
 			g_Game->Update(realTimeSinceLastFrame);
 
 		g_Game->GetView()->Update(float(realTimeSinceLastFrame));
@@ -644,28 +684,14 @@ static void Frame()
 	g_UserReporter.Update();
 
 	g_Console->Update(realTimeSinceLastFrame);
-	ogl_WarnIfError();
 
 	if (g_SoundManager)
 		g_SoundManager->IdleTask();
 
-	if (ShouldRender())
-	{
-		Render();
-
-		{
-			PaceFrame();
-			PROFILE3("swap buffers");
-			SDL_GL_SwapWindow(g_VideoMode.GetWindow());
-			ogl_WarnIfError();
-		}
-
-		g_Renderer.OnSwapBuffers();
-	}
+	g_Renderer.SetBeforePresentCallback(PaceFrame);   // tx1-mainline: frame pacing, just before the swap
+	g_Renderer.RenderFrame(true);
 
 	g_Profiler.Frame();
-
-	g_GameRestarted = false;
 
 	LimitFPS();
 }
@@ -677,15 +703,18 @@ static void NonVisualFrame()
 	g_Profiler2.IncrementFrameNumber();
 	PROFILE2_ATTR("%d", g_Profiler2.GetFrameNumber());
 
-	static u32 turn = 0;
-	debug_printf("Turn %u (%u)...\n", turn++, DEFAULT_TURN_LENGTH);
+	if (g_NetClient)
+		g_NetClient->Poll();
 
-	g_Game->GetSimulation2()->Update(DEFAULT_TURN_LENGTH);
+	static u32 turn = 0;
+	if (g_Game && g_Game->IsGameStarted() && g_Game->GetTurnManager())
+		if (g_Game->GetTurnManager()->Update(DEFAULT_TURN_LENGTH, 1))
+			debug_printf("Turn %u (%u)...\n", turn++, DEFAULT_TURN_LENGTH);
 
 	g_Profiler.Frame();
 
 	if (g_Game->IsGameFinished())
-		QuitEngine();
+		QuitEngine(EXIT_SUCCESS);
 }
 
 static void MainControllerInit()
@@ -701,35 +730,54 @@ static void MainControllerShutdown()
 	in_reset_handlers();
 }
 
-static void StartRLInterface(CmdLineArgs args)
+static std::optional<RL::Interface> CreateRLInterface(const CmdLineArgs& args)
 {
-	std::string server_address;
-	CFG_GET_VAL("rlinterface.address", server_address);
+	if (!args.Has("rl-interface"))
+		return std::nullopt;
 
-	if (!args.Get("rl-interface").empty())
-		server_address = args.Get("rl-interface");
+	const std::string server_address{args.Get("rl-interface").empty() ?
+		g_ConfigDB.Get("rlinterface.address", std::string{}) : args.Get("rl-interface")};
 
-	g_RLInterface = std::make_unique<RL::Interface>(server_address.c_str());
 	debug_printf("RL interface listening on %s\n", server_address.c_str());
+	return std::make_optional<RL::Interface>(server_address.c_str());
 }
+
+#if CONFIG2_DAP_INTERFACE
+static std::optional<DAP::Interface> CreateDAPInterface(const CmdLineArgs& args)
+{
+	if (!args.Has("dap-interface"))
+		return std::nullopt;
+
+	const std::string server_address{args.Get("dapinterface.address").empty() ?
+		g_ConfigDB.Get("dapinterface.address", std::string{}) : args.Get("dapinterface.address")};
+
+	const int port{args.Get("dapinterface.port").empty() ?
+		g_ConfigDB.Get("dapinterface.port", int{}) : args.Get("dapinterface.port").ToInt()};
+
+	debug_printf("DAP interface listening on %s:%d\n", server_address.c_str(), port);
+	return std::make_optional<DAP::Interface>(server_address, port, *g_ScriptContext);
+}
+#endif // CONFIG2_DAP_INTERFACE
 
 // moved into a helper function to ensure args is destroyed before
 // exit(), which may result in a memory leak.
-static void RunGameOrAtlas(int argc, const char* argv[])
+static void RunGameOrAtlas(const std::span<const char* const> argv)
 {
-	CmdLineArgs args(argc, argv);
+	const CmdLineArgs args(argv);
 
 	g_CmdLineArgs = args;
 
 	if (args.Has("version"))
 	{
-		debug_printf("Pyrogenesis %s\n", engine_version);
+		debug_printf("Pyrogenesis %s\n", PS_VERSION);
+		if (std::strcmp(PS_VERSION, PS_SERIALIZATION_VERSION) != 0)
+			debug_printf("Compatible down to patch %s\n", PS_SERIALIZATION_VERSION);
 		return;
 	}
 
-	if (args.Has("autostart-nonvisual") && args.Get("autostart").empty() && !args.Has("rl-interface"))
+	if (args.Has("autostart-nonvisual") && args.Get("autostart").empty() && !args.Has("rl-interface") && !args.Has("autostart-client"))
 	{
-		LOGERROR("-autostart-nonvisual cant be used alone. A map with -autostart=\"TYPEDIR/MAPNAME\" is needed.");
+		LOGERROR("-autostart-nonvisual can't be used alone. A map with -autostart=\"TYPEDIR/MAPNAME\" is needed.");
 		return;
 	}
 
@@ -738,8 +786,10 @@ static void RunGameOrAtlas(int argc, const char* argv[])
 
 	const bool isVisualReplay = args.Has("replay-visual");
 	const bool isNonVisualReplay = args.Has("replay");
-	const bool isNonVisual = args.Has("autostart-nonvisual");
-	const bool isUsingRLInterface = args.Has("rl-interface");
+	const bool isVisual = !args.Has("autostart-nonvisual");
+
+	const int fixedFrameFrequency{args.Has("fixed-frame-frequency")
+		? args.Get("fixed-frame-frequency").ToInt() : 0};
 
 	const OsPath replayFile(
 		isVisualReplay ? args.Get("replay-visual") :
@@ -784,16 +834,13 @@ static void RunGameOrAtlas(int argc, const char* argv[])
 	// We need to initialize SpiderMonkey and libxml2 in the main thread before
 	// any thread uses them. So initialize them here before we might run Atlas.
 	ScriptEngine scriptEngine;
-	CXeromyces::Startup();
+	CXeromycesEngine xeromycesEngine;
 
 	// Initialise the global task manager at this point (JS & Profiler2 are set up).
-	Threading::TaskManager::Initialise();
+	Threading::TaskManager taskManager;
 
 	if (ATLAS_RunIfOnCmdLine(args, false))
-	{
-		CXeromyces::Terminate();
 		return;
-	}
 
 	if (isNonVisualReplay)
 	{
@@ -814,8 +861,6 @@ static void RunGameOrAtlas(int argc, const char* argv[])
 		}
 
 		g_VFS.reset();
-
-		CXeromyces::Terminate();
 		return;
 	}
 
@@ -840,8 +885,6 @@ static void RunGameOrAtlas(int argc, const char* argv[])
 			builder.AddBaseMod(paths.RData()/"mods"/mods[i]);
 
 		builder.Build(zip, args.Has("archivebuild-compress"));
-
-		CXeromyces::Terminate();
 		return;
 	}
 
@@ -849,15 +892,23 @@ static void RunGameOrAtlas(int argc, const char* argv[])
 	g_frequencyFilter = CreateFrequencyFilter(res, 30.0);
 
 	// run the game
-	int flags = INIT_MODS;
+	bool rlInterfaceError{false};
+	bool firstIteration{true};
 	do
 	{
 		g_Shutdown = ShutdownType::None;
 
-		if (!Init(args, flags))
+		// Do this as soon as possible, because it chdirs and will mess up the error reporting if
+		// anything crashes before the working directory is set.
+		InitVfs(args);
+
+		// This must come after VFS init, which sets the current directory (required for finding our
+		// output log files).
+		FileLogger logger;
+
+		if (!Init(args, std::exchange(firstIteration, false) ? INIT_MODS : 0))
 		{
-			flags &= ~INIT_MODS;
-			Shutdown(SHUTDOWN_FROM_CONFIG);
+			ShutdownConfigAndSubsequent();
 			continue;
 		}
 
@@ -868,7 +919,8 @@ static void RunGameOrAtlas(int argc, const char* argv[])
 			CModInstaller installer(paths.UserData() / "mods", paths.Cache());
 
 			// Install the mods without deleting the pyromod files
-			for (const OsPath& modPath : modsToInstall)
+			// `modsToInstall` is cleared so we don't intstall the mods again on restart.
+			for (const OsPath& modPath : std::exchange(modsToInstall, {}))
 			{
 				CModInstaller::ModInstallationResult result = installer.Install(modPath, g_ScriptContext, true);
 				if (result != CModInstaller::ModInstallationResult::SUCCESS)
@@ -881,38 +933,66 @@ static void RunGameOrAtlas(int argc, const char* argv[])
 			g_Mods.UpdateAvailableMods(modInterface);
 		}
 
-		if (isNonVisual)
+#if CONFIG2_DAP_INTERFACE
+		std::optional<DAP::Interface> dapInterface{CreateDAPInterface(args)};
+#endif // CONFIG2_DAP_INTERFACE
+
+		std::optional<ScriptInterface> guiScriptInterface;
+
+		if (isVisual)
 		{
-			InitNonVisual(args);
-			if (isUsingRLInterface)
-				StartRLInterface(args);
+			guiScriptInterface.emplace("Engine", "gui", *g_ScriptContext);
+			InitGraphics(args, 0, installedMods, *g_ScriptContext, *guiScriptInterface);
+			MainControllerInit();
+		}
+		else if (!InitNonVisual(args))
+			g_Shutdown = ShutdownType::Quit;
+
+		try
+		{
+			// MSVC doesn't support copy elision in ternary expressions. So we use a lambda instead.
+			std::optional<RL::Interface> rlInterface{[&]() -> std::optional<RL::Interface>
+				{
+					if (g_Shutdown == ShutdownType::None)
+						return CreateRLInterface(args);
+					else
+						return std::nullopt;
+				}()};
 
 			while (g_Shutdown == ShutdownType::None)
 			{
-				if (isUsingRLInterface)
-					g_RLInterface->TryApplyMessage();
+				if (isVisual)
+#if CONFIG2_DAP_INTERFACE
+				Frame(rlInterface ? &*rlInterface : nullptr, fixedFrameFrequency, dapInterface ? &*dapInterface : nullptr);
+#else
+					Frame(rlInterface ? &*rlInterface : nullptr, fixedFrameFrequency);
+#endif
+				else if(rlInterface)
+					rlInterface->TryApplyMessage();
 				else
 					NonVisualFrame();
 			}
+
 		}
-		else
+		catch (const RL::SetupError&)
 		{
-			InitGraphics(args, 0, installedMods);
-			MainControllerInit();
-			if (isUsingRLInterface)
-				StartRLInterface(args);
-			while (g_Shutdown == ShutdownType::None)
-				Frame();
+		      rlInterfaceError = true;
 		}
 
-		// Do not install mods again in case of restart (typically from the mod selector)
-		modsToInstall.clear();
+		ShutdownNetworkAndUI();
+		guiScriptInterface.reset();
 
-		Shutdown(0);
+#if CONFIG2_DAP_INTERFACE
+		dapInterface.reset();
+#endif // CONFIG2_DAP_INTERFACE
+
+		ShutdownConfigAndSubsequent();
 		MainControllerShutdown();
-		flags &= ~INIT_MODS;
 
 	} while (g_Shutdown == ShutdownType::Restart);
+
+	if (rlInterfaceError)
+	      throw RL::SetupError{};
 
 #if OS_MACOSX
 	if (g_Shutdown == ShutdownType::RestartAsAtlas)
@@ -921,20 +1001,15 @@ static void RunGameOrAtlas(int argc, const char* argv[])
 	if (g_Shutdown == ShutdownType::RestartAsAtlas)
 		ATLAS_RunIfOnCmdLine(args, true);
 #endif
-
-	Threading::TaskManager::Instance().ClearQueue();
-	CXeromyces::Terminate();
 }
 
 #if OS_ANDROID
 // In Android we compile the engine as a shared library, not an executable,
 // so rename main() to a different symbol that the wrapper library can load
-#undef main
-#define main pyrogenesis_main
-extern "C" __attribute__((visibility ("default"))) int main(int argc, char* argv[]);
+extern "C" __attribute__((visibility ("default"))) int pyrogenesis_main(int argc, char* argv[])
+#else
+int main(int argc, char* argv[])
 #endif
-
-extern "C" int main(int argc, char* argv[])
 {
 #if OS_UNIX
 	// Don't allow people to run the game with root permissions,
@@ -952,12 +1027,33 @@ extern "C" int main(int argc, char* argv[])
 	}
 #endif // OS_UNIX
 
+#if OS_WIN
+	wutil_Init();
+	wdir_watch_Init();
+#endif
+
 	EarlyInit();	// must come at beginning of main
 
-	RunGameOrAtlas(argc, const_cast<const char**>(argv));
+	try
+	{
+		// static_cast is ok, argc is never negative.
+		RunGameOrAtlas({argv, static_cast<std::size_t>(argc)});
+	}
+	catch (const RL::SetupError&)
+	{
+		g_ExitStatus = EXIT_FAILURE;
+	}
 
 	// Shut down profiler initialised by EarlyInit
 	g_Profiler2.Shutdown();
 
-	return EXIT_SUCCESS;
+#if OS_WIN
+	// All calls to Windows specific functions have to happen before the following
+	// shutdowns.
+	wdir_watch_Shutdown();
+	waio_Shutdown();
+	wutil_Shutdown();
+#endif
+
+	return g_ExitStatus;
 }

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,30 +17,40 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpPosition.h"
 
-#include "simulation2/MessageTypes.h"
-#include "simulation2/serialization/SerializedTypes.h"
-
-#include "ICmpTerrain.h"
-#include "ICmpTerritoryManager.h"
-#include "ICmpVisual.h"
-#include "ICmpWaterManager.h"
-
-#include "graphics/Terrain.h"
-#include "lib/rand.h"
+#include "maths/BoundingBoxOriented.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector2D.h"
+#include "maths/FixedVector3D.h"
 #include "maths/MathUtil.h"
 #include "maths/Matrix3D.h"
-#include "maths/Vector3D.h"
 #include "maths/Vector2D.h"
+#include "maths/Vector3D.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/Profile.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/components/ICmpTerrain.h"
+#include "simulation2/components/ICmpVisual.h"
+#include "simulation2/components/ICmpWaterManager.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/serialization/SerializeTemplates.h"
+#include "simulation2/serialization/SerializedTypes.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
+#include "simulation2/system/Message.h"
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+#include <string>
+#include <utility>
 
 /**
  * Basic ICmpPosition implementation.
  */
-class CCmpPosition : public ICmpPosition
+class CCmpPosition final : public ICmpPosition
 {
 public:
 	static void ClassInit(CComponentManager& componentManager)
@@ -60,13 +70,16 @@ public:
 
 	// Template state:
 
-	enum
+	enum class AnchorType
 	{
+		UNDEFINED = -1, // Used for m_ActorAnchorType only since it's optional.
 		UPRIGHT = 0,
 		PITCH = 1,
 		PITCH_ROLL = 2,
 		ROLL = 3,
-	} m_AnchorType;
+	};
+
+	AnchorType m_AnchorType;
 
 	bool m_Floating;
 	entity_pos_t m_FloatDepth;
@@ -90,13 +103,12 @@ public:
 	// relative to the parent entity
 	entity_angle_t m_RotX, m_RotY, m_RotZ;
 
-	player_id_t m_Territory;
-
 	entity_id_t m_TurretParent;
 	CFixedVector3D m_TurretPosition;
 	std::set<entity_id_t> m_Turrets;
 
 	// Not serialized:
+	AnchorType m_ActorAnchorType;
 	float m_InterpolatedRotX, m_InterpolatedRotY, m_InterpolatedRotZ;
 	float m_LastInterpolatedRotX, m_LastInterpolatedRotZ;
 	bool m_ActorFloating;
@@ -122,7 +134,7 @@ public:
 					"<value a:help='Rotate in all directions to follow the terrain (e.g. carts)'>pitch-roll</value>"
 				"</choice>"
 			"</element>"
-			"<element name='Altitude' a:help='Height above terrain in metres'>"
+			"<element name='Altitude' a:help='Height above terrain in meters'>"
 				"<data type='decimal'/>"
 			"</element>"
 			"<element name='Floating' a:help='Whether the entity floats on water'>"
@@ -136,17 +148,10 @@ public:
 			"</element>";
 	}
 
-	virtual void Init(const CParamNode& paramNode)
+	void Init(const CParamNode& paramNode) override
 	{
-		const std::string& anchor = paramNode.GetChild("Anchor").ToString();
-		if (anchor == "pitch")
-			m_AnchorType = PITCH;
-		else if (anchor == "pitch-roll")
-			m_AnchorType = PITCH_ROLL;
-		else if (anchor == "roll")
-			m_AnchorType = ROLL;
-		else
-			m_AnchorType = UPRIGHT;
+		m_AnchorType = ParseAnchorString(paramNode.GetChild("Anchor").ToString());
+		m_ActorAnchorType = AnchorType::UNDEFINED;
 
 		m_InWorld = false;
 
@@ -161,7 +166,6 @@ public:
 		m_RotX = m_RotY = m_RotZ = entity_angle_t::FromInt(0);
 		m_InterpolatedRotX = m_InterpolatedRotY = m_InterpolatedRotZ = 0.f;
 		m_LastInterpolatedRotX = m_LastInterpolatedRotZ = 0.f;
-		m_Territory = INVALID_PLAYER;
 
 		m_TurretParent = INVALID_ENTITY;
 		m_TurretPosition = CFixedVector3D();
@@ -171,11 +175,11 @@ public:
 		m_EnabledMessageInterpolate = false;
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
-	virtual void Serialize(ISerializer& serialize)
+	void Serialize(ISerializer& serialize) override
 	{
 		serialize.Bool("in world", m_InWorld);
 		if (m_InWorld)
@@ -187,7 +191,7 @@ public:
 			serialize.NumberFixed_Unbounded("last y diff", m_LastYDifference);
 			serialize.NumberFixed_Unbounded("last z", m_LastZ);
 		}
-		serialize.NumberI32_Unbounded("territory", m_Territory);
+
 		serialize.NumberFixed_Unbounded("rot x", m_RotX);
 		serialize.NumberFixed_Unbounded("rot y", m_RotY);
 		serialize.NumberFixed_Unbounded("rot z", m_RotZ);
@@ -203,19 +207,19 @@ public:
 			const char* anchor = "???";
 			switch (m_AnchorType)
 			{
-			case PITCH:
+			case AnchorType::PITCH:
 				anchor = "pitch";
 				break;
 
-			case PITCH_ROLL:
+			case AnchorType::PITCH_ROLL:
 				anchor = "pitch-roll";
 				break;
 
-			case ROLL:
+			case AnchorType::ROLL:
 				anchor = "roll";
 				break;
 
-			case UPRIGHT: // upright is the default
+			case AnchorType::UPRIGHT: // upright is the default
 			default:
 				anchor = "upright";
 				break;
@@ -232,7 +236,7 @@ public:
 		Serializer(serialize, "turrets", m_Turrets);
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize)
+	void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize) override
 	{
 		Init(paramNode);
 
@@ -246,7 +250,7 @@ public:
 			deserialize.NumberFixed_Unbounded("last y diff", m_LastYDifference);
 			deserialize.NumberFixed_Unbounded("last z", m_LastZ);
 		}
-		deserialize.NumberI32_Unbounded("territory", m_Territory);
+
 		deserialize.NumberFixed_Unbounded("rot x", m_RotX);
 		deserialize.NumberFixed_Unbounded("rot y", m_RotY);
 		deserialize.NumberFixed_Unbounded("rot z", m_RotZ);
@@ -280,7 +284,7 @@ public:
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual void UpdateTurretPosition()
+	void UpdateTurretPosition() override
 	{
 		if (m_TurretParent == INVALID_ENTITY)
 			return;
@@ -308,12 +312,12 @@ public:
 		}
 	}
 
-	virtual std::set<entity_id_t>* GetTurrets()
+	std::set<entity_id_t>* GetTurrets() override
 	{
 		return &m_Turrets;
 	}
 
-	virtual void SetTurretParent(entity_id_t id, const CFixedVector3D& offset)
+	void SetTurretParent(entity_id_t id, const CFixedVector3D& offset) override
 	{
 		entity_angle_t angle = GetRotation().Y;
 		if (m_TurretParent != INVALID_ENTITY)
@@ -336,17 +340,17 @@ public:
 		UpdateTurretPosition();
 	}
 
-	virtual entity_id_t GetTurretParent() const
+	entity_id_t GetTurretParent() const override
 	{
 		return m_TurretParent;
 	}
 
-	virtual bool IsInWorld() const
+	bool IsInWorld() const override
 	{
 		return m_InWorld;
 	}
 
-	virtual void MoveOutOfWorld()
+	void MoveOutOfWorld() override
 	{
 		m_InWorld = false;
 
@@ -354,7 +358,7 @@ public:
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual void MoveTo(entity_pos_t x, entity_pos_t z)
+	void MoveTo(entity_pos_t x, entity_pos_t z) override
 	{
 		m_X = x;
 		m_Z = z;
@@ -371,7 +375,7 @@ public:
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual void MoveAndTurnTo(entity_pos_t x, entity_pos_t z, entity_angle_t ry)
+	void MoveAndTurnTo(entity_pos_t x, entity_pos_t z, entity_angle_t ry) override
 	{
 		m_X = x;
 		m_Z = z;
@@ -390,7 +394,7 @@ public:
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual void JumpTo(entity_pos_t x, entity_pos_t z)
+	void JumpTo(entity_pos_t x, entity_pos_t z) override
 	{
 		m_LastX = m_PrevX = m_X = x;
 		m_LastZ = m_PrevZ = m_Z = z;
@@ -405,7 +409,7 @@ public:
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual void SetHeightOffset(entity_pos_t dy)
+	void SetHeightOffset(entity_pos_t dy) override
 	{
 		// subtract the offset and replace with a new offset
 		m_LastYDifference = dy - GetHeightOffset();
@@ -413,7 +417,7 @@ public:
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual entity_pos_t GetHeightOffset() const
+	entity_pos_t GetHeightOffset() const override
 	{
 		if (m_RelativeToGround)
 			return m_Y;
@@ -433,7 +437,7 @@ public:
 		return m_Y - baseY;
 	}
 
-	virtual void SetHeightFixed(entity_pos_t y)
+	void SetHeightFixed(entity_pos_t y) override
 	{
 		// subtract the absolute height and replace it with a new absolute height
 		m_LastYDifference = y - GetHeightFixed();
@@ -441,12 +445,12 @@ public:
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual entity_pos_t GetHeightFixed() const
+	entity_pos_t GetHeightFixed() const override
 	{
 		return GetHeightAtFixed(m_X, m_Z);
 	}
 
-	virtual entity_pos_t GetHeightAtFixed(entity_pos_t x, entity_pos_t z) const
+	entity_pos_t GetHeightAtFixed(entity_pos_t x, entity_pos_t z) const override
 	{
 		if (!m_RelativeToGround)
 			return m_Y;
@@ -466,12 +470,12 @@ public:
 		return m_Y + baseY;
 	}
 
-	virtual bool IsHeightRelative() const
+	bool IsHeightRelative() const override
 	{
 		return m_RelativeToGround;
 	}
 
-	virtual void SetHeightRelative(bool relative)
+	void SetHeightRelative(bool relative) override
 	{
 		// move y to use the right offset (from terrain or from map origin)
 		m_Y = relative ? GetHeightOffset() : GetHeightFixed();
@@ -480,30 +484,35 @@ public:
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual bool CanFloat() const
+	bool CanFloat() const override
 	{
 		return m_Floating;
 	}
 
-	virtual void SetFloating(bool flag)
+	void SetFloating(bool flag) override
 	{
 		m_Floating = flag;
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual void SetActorFloating(bool flag)
+	void SetActorFloating(bool flag) override
 	{
 		m_ActorFloating = flag;
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual void SetConstructionProgress(fixed progress)
+	void SetActorAnchor(const CStr& anchor) override
+	{
+		m_ActorAnchorType = ParseAnchorString(anchor);
+	}
+
+	void SetConstructionProgress(fixed progress) override
 	{
 		m_ConstructionProgress = progress;
 		AdvertiseInterpolatedPositionChanges();
 	}
 
-	virtual CFixedVector3D GetPosition() const
+	CFixedVector3D GetPosition() const override
 	{
 		if (!m_InWorld)
 		{
@@ -514,7 +523,7 @@ public:
 		return CFixedVector3D(m_X, GetHeightFixed(), m_Z);
 	}
 
-	virtual CFixedVector2D GetPosition2D() const
+	CFixedVector2D GetPosition2D() const override
 	{
 		if (!m_InWorld)
 		{
@@ -525,7 +534,7 @@ public:
 		return CFixedVector2D(m_X, m_Z);
 	}
 
-	virtual CFixedVector3D GetPreviousPosition() const
+	CFixedVector3D GetPreviousPosition() const override
 	{
 		if (!m_InWorld)
 		{
@@ -536,7 +545,7 @@ public:
 		return CFixedVector3D(m_PrevX, GetHeightAtFixed(m_PrevX, m_PrevZ), m_PrevZ);
 	}
 
-	virtual CFixedVector2D GetPreviousPosition2D() const
+	CFixedVector2D GetPreviousPosition2D() const override
 	{
 		if (!m_InWorld)
 		{
@@ -547,12 +556,12 @@ public:
 		return CFixedVector2D(m_PrevX, m_PrevZ);
 	}
 
-	virtual fixed GetTurnRate() const
+	fixed GetTurnRate() const override
 	{
 		return m_RotYSpeed;
 	}
 
-	virtual void TurnTo(entity_angle_t y)
+	void TurnTo(entity_angle_t y) override
 	{
 		if (m_TurretParent != INVALID_ENTITY)
 		{
@@ -560,13 +569,14 @@ public:
 			if (cmpPosition)
 				y -= cmpPosition->GetRotation().Y;
 		}
+
 		m_RotY = y;
 
 		AdvertisePositionChanges();
 		UpdateMessageSubscriptions();
 	}
 
-	virtual void SetYRotation(entity_angle_t y)
+	void SetYRotation(entity_angle_t y) override
 	{
 		if (m_TurretParent != INVALID_ENTITY)
 		{
@@ -589,7 +599,7 @@ public:
 		UpdateMessageSubscriptions();
 	}
 
-	virtual void SetXZRotation(entity_angle_t x, entity_angle_t z)
+	void SetXZRotation(entity_angle_t x, entity_angle_t z) override
 	{
 		m_RotX = x;
 		m_RotZ = z;
@@ -603,7 +613,7 @@ public:
 		}
 	}
 
-	virtual CFixedVector3D GetRotation() const
+	CFixedVector3D GetRotation() const override
 	{
 		entity_angle_t y = m_RotY;
 		if (m_TurretParent != INVALID_ENTITY)
@@ -615,7 +625,7 @@ public:
 		return CFixedVector3D(m_RotX, y, m_RotZ);
 	}
 
-	virtual fixed GetDistanceTravelled() const
+	fixed GetDistanceTravelled() const override
 	{
 		if (!m_InWorld)
 		{
@@ -656,7 +666,7 @@ public:
 		return (m_ConstructionProgress.ToFloat() - 1.0f) * dy;
 	}
 
-	virtual void GetInterpolatedPosition2D(float frameOffset, float& x, float& z, float& rotY) const
+	void GetInterpolatedPosition2D(float frameOffset, float& x, float& z, float& rotY) const override
 	{
 		if (!m_InWorld)
 		{
@@ -670,7 +680,7 @@ public:
 		rotY = m_InterpolatedRotY;
 	}
 
-	virtual CMatrix3D GetInterpolatedTransform(float frameOffset) const
+	CMatrix3D GetInterpolatedTransform(float frameOffset) const override
 	{
 		if (m_TurretParent != INVALID_ENTITY)
 		{
@@ -706,7 +716,7 @@ public:
 			return m;
 		}
 
-		float x, z, rotY;
+		float x{0.0f}, z{0.0f}, rotY{0.0f};
 		GetInterpolatedPosition2D(frameOffset, x, z, rotY);
 
 
@@ -782,7 +792,7 @@ public:
 		pos1.Y += GetConstructionProgressOffset(pos1);
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{
@@ -839,29 +849,6 @@ public:
 			m_LastZ = m_Z;
 			m_LastYDifference = entity_pos_t::Zero();
 
-
-			// warn when a position change also causes a territory change under the entity
-			if (m_InWorld)
-			{
-				player_id_t newTerritory;
-				CmpPtr<ICmpTerritoryManager> cmpTerritoryManager(GetSystemEntity());
-				if (cmpTerritoryManager)
-					newTerritory = cmpTerritoryManager->GetOwner(m_X, m_Z);
-				else
-					newTerritory = INVALID_PLAYER;
-				if (newTerritory != m_Territory)
-				{
-					m_Territory = newTerritory;
-					CMessageTerritoryPositionChanged posMsg(GetEntityId(), m_Territory);
-					GetSimContext().GetComponentManager().PostMessage(GetEntityId(), posMsg);
-				}
-			}
-			else if (m_Territory != INVALID_PLAYER)
-			{
-				m_Territory = INVALID_PLAYER;
-				CMessageTerritoryPositionChanged posMsg(GetEntityId(), m_Territory);
-				GetSimContext().GetComponentManager().PostMessage(GetEntityId(), posMsg);
-			}
 			break;
 		}
 		case MT_TerrainChanged:
@@ -879,6 +866,17 @@ public:
 	}
 
 private:
+
+	AnchorType ParseAnchorString(const CStr& anchor)
+	{
+		if (anchor == "pitch")
+			return AnchorType::PITCH;
+		if (anchor == "roll")
+			return AnchorType::ROLL;
+		if (anchor == "pitch-roll")
+			return AnchorType::PITCH_ROLL;
+		return AnchorType::UPRIGHT;
+	}
 
 	/*
 	 * Must be called whenever m_RotY or m_InterpolatedRotY change,
@@ -961,7 +959,8 @@ private:
 			return;
 		}
 
-		if (m_AnchorType == UPRIGHT || !m_RotZ.IsZero() || !m_RotX.IsZero())
+		AnchorType anchor = m_ActorAnchorType == AnchorType::UNDEFINED ? m_AnchorType : m_ActorAnchorType;
+		if (anchor == AnchorType::UPRIGHT || !m_RotZ.IsZero() || !m_RotX.IsZero())
 		{
 			// set the visual rotations to the ones fixed by the interface
 			m_InterpolatedRotX = m_RotX.ToFloat();
@@ -987,10 +986,10 @@ private:
 		normal.Z = projected.Y;
 
 		// project and calculate the angles
-		if (m_AnchorType == PITCH || m_AnchorType == PITCH_ROLL)
+		if (anchor == AnchorType::PITCH || anchor == AnchorType::PITCH_ROLL)
 			m_InterpolatedRotX = -atan2(normal.Z, normal.Y);
 
-		if (m_AnchorType == ROLL || m_AnchorType == PITCH_ROLL)
+		if (anchor == AnchorType::ROLL || anchor == AnchorType::PITCH_ROLL)
 			m_InterpolatedRotZ = atan2(normal.X, normal.Y);
 	}
 };

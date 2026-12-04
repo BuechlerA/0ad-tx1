@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2026 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,19 +19,63 @@
 
 #include "Terrain.h"
 
-#include "Buttons/ToolButton.h"
-#include "ScenarioEditor/ScenarioEditor.h"
-#include "ScenarioEditor/Tools/Common/Brushes.h"
-#include "ScenarioEditor/Tools/Common/MiscState.h"
+#include "tools/atlas/AtlasUI/CustomControls/Buttons/ToolButton.h"
+#include "tools/atlas/AtlasUI/General/Observable.h"
+#include "tools/atlas/AtlasUI/ScenarioEditor/ScenarioEditor.h"
+#include "tools/atlas/AtlasUI/ScenarioEditor/Sections/Common/Sidebar.h"
+#include "tools/atlas/AtlasUI/ScenarioEditor/Tools/Common/Brushes.h"
+#include "tools/atlas/AtlasUI/ScenarioEditor/Tools/Common/MiscState.h"
+#include "tools/atlas/AtlasUI/ScenarioEditor/Tools/Common/Tools.h"
+#include "tools/atlas/GameInterface/MessagePasser.h"
+#include "tools/atlas/GameInterface/Messages.h"
+#include "tools/atlas/GameInterface/Shareable.h"
 
-#include "GameInterface/Messages.h"
-
-#include <wx/spinctrl.h>
-#include <wx/listctrl.h>
-#include <wx/image.h>
-#include <wx/imaglist.h>
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <list>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+#include <wx/arrstr.h>
+#include <wx/bitmap.h>
+#include <wx/bmpbuttn.h>
+#include <wx/bookctrl.h>
 #include <wx/busyinfo.h>
+#include <wx/button.h>
+#include <wx/chartype.h>
+#include <wx/checkbox.h>
+#include <wx/choice.h>
+#include <wx/clntdata.h>
+#include <wx/colour.h>
+#include <wx/gdicmn.h>
+#include <wx/image.h>
 #include <wx/notebook.h>
+#include <wx/object.h>
+#include <wx/panel.h>
+#include <wx/scrolwin.h>
+#include <wx/sizer.h>
+#include <wx/statbmp.h>
+#include <wx/statbox.h>
+#include <wx/stattext.h>
+#include <wx/string.h>
+#include <wx/timer.h>
+#include <wx/toolbar.h>
+#include <wx/translation.h>
+#include <wx/unichar.h>
+#include <wx/window.h>
+#include <wx/wxcrt.h>
+
+namespace
+{
+
+const int PREVIEW_RELOAD_DELAY_MILLISECONDS = 2000;
+const int PREVIEW_RELOAD_TIMEOUT_DELAY_MILLISECONDS = 200;
+const float PREVIEW_RELOAD_TIMEOUT_THRESHOLD_SECONDS = 0.1f;
+
+} // anonymous namespace
 
 class TextureNotebook;
 
@@ -40,6 +84,7 @@ class TerrainBottomBar : public wxPanel
 public:
 	TerrainBottomBar(ScenarioEditor& scenarioEditor, wxWindow* parent);
 	void LoadTerrain();
+	void OnShutdown();
 private:
 	TextureNotebook* m_Textures;
 };
@@ -84,7 +129,7 @@ public:
 		SetSizer(m_Sizer);
 
 		// Use placeholder bitmap for now
-		m_Sizer->Add(new wxStaticBitmap(this, wxID_ANY, wxNullBitmap), wxSizerFlags(1).Expand());
+		m_Sizer->Add(new wxStaticBitmap(m_Sizer->GetStaticBox(), wxID_ANY, wxNullBitmap), wxSizerFlags(1).Expand());
 	}
 
 	void LoadPreview()
@@ -108,21 +153,22 @@ public:
 		if (!wxString(qry.preview->name.c_str()).IsEmpty())
 		{
 			// Construct the wrapped-text label
-			wxStaticText* label = new wxStaticText(this, wxID_ANY, FormatTextureName(*qry.preview->name), wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
+			wxStaticText* label = new wxStaticText(m_Sizer->GetStaticBox(), wxID_ANY, FormatTextureName(*qry.preview->name), wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
 			label->Wrap(m_Sizer->GetSize().GetX());
 
+			// cppcheck-suppress "memleak"
 			unsigned char* buf = (unsigned char*)(malloc(preview.imageData.GetSize()));
 			// imagedata.GetBuffer() gives a Shareable<unsigned char>*, which
 			// is stored the same as a unsigned char*, so we can just copy it.
 			memcpy(buf, preview.imageData.GetBuffer(), preview.imageData.GetSize());
 			wxImage img(qry.preview->imageWidth, qry.preview->imageHeight, buf);
 
-			wxStaticBitmap* bitmap = new wxStaticBitmap(this, wxID_ANY, wxBitmap(img), wxDefaultPosition, wxSize(qry.preview->imageWidth, qry.preview->imageHeight), wxBORDER_SIMPLE);
+			wxStaticBitmap* bitmap = new wxStaticBitmap(m_Sizer->GetStaticBox(), wxID_ANY, wxBitmap(img), wxDefaultPosition, wxSize(qry.preview->imageWidth, qry.preview->imageHeight), wxBORDER_SIMPLE);
 			m_Sizer->Add(bitmap, wxSizerFlags(1).Align(wxALIGN_CENTER));
 			m_Sizer->Add(label, wxSizerFlags().Expand());
 
 			// We have to force the sidebar to layout manually
-			GetParent()->Layout();
+			GetParent()->GetParent()->Layout();
 
 			if (preview.loaded && m_Timer.IsRunning())
 			{
@@ -130,7 +176,7 @@ public:
 			}
 			else if (!preview.loaded && !m_Timer.IsRunning())
 			{
-				m_Timer.Start(2000);
+				m_Timer.Start(PREVIEW_RELOAD_DELAY_MILLISECONDS);
 			}
 		}
 
@@ -156,7 +202,7 @@ public:
 
 private:
 	ObservableScopedConnection m_Conn;
-	wxSizer* m_Sizer;
+	wxStaticBoxSizer* m_Sizer;
 	wxTimer m_Timer;
 	wxString m_TextureName;
 
@@ -181,15 +227,15 @@ TerrainSidebar::TerrainSidebar(ScenarioEditor& scenarioEditor, wxWindow* sidebar
 	{
 		/////////////////////////////////////////////////////////////////////////
 		// Terrain elevation
-		wxSizer* sizer = new wxStaticBoxSizer(wxVERTICAL, scrolledWindow, _("Elevation tools"));
+		wxStaticBoxSizer* sizer = new wxStaticBoxSizer(wxVERTICAL, scrolledWindow, _("Elevation tools"));
 		wxSizer* gridSizer = new wxGridSizer(4);
-		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), scrolledWindow, _("Modify"), _T("AlterElevation"), wxSize(48, -1)),
+		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), sizer->GetStaticBox(), _("Modify"), _T("AlterElevation"), wxSize(48, -1)),
 			_("Brush with left mouse buttons to raise terrain,\nright mouse button to lower it")), wxSizerFlags().Expand());
-		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), scrolledWindow, _("Ridge"), _T("PikeElevation"), wxSize(48, -1)),
+		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), sizer->GetStaticBox(), _("Ridge"), _T("PikeElevation"), wxSize(48, -1)),
 			_("Brush with left mouse buttons to raise terrain,\nright mouse button to lower it")), wxSizerFlags().Expand());
-		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), scrolledWindow, _("Smooth"), _T("SmoothElevation"), wxSize(48, -1)),
+		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), sizer->GetStaticBox(), _("Smooth"), _T("SmoothElevation"), wxSize(48, -1)),
 			_("Brush with left mouse button to smooth terrain,\nright mouse button to roughen it")), wxSizerFlags().Expand());
-		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), scrolledWindow, _("Flatten"), _T("FlattenElevation"), wxSize(48, -1)),
+		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), sizer->GetStaticBox(), _("Flatten"), _T("FlattenElevation"), wxSize(48, -1)),
 			_("Brush with left mouse button to flatten terrain")), wxSizerFlags().Expand());
 		sizer->Add(gridSizer, wxSizerFlags().Expand());
 		scrollSizer->Add(sizer, wxSizerFlags().Expand().Border(wxTOP, 10));
@@ -198,13 +244,13 @@ TerrainSidebar::TerrainSidebar(ScenarioEditor& scenarioEditor, wxWindow* sidebar
 	{
 		/////////////////////////////////////////////////////////////////////////
 		// Terrain texture
-		wxSizer* sizer = new wxStaticBoxSizer(wxVERTICAL, scrolledWindow, _("Texture tools"));
+		wxStaticBoxSizer* sizer = new wxStaticBoxSizer(wxVERTICAL, scrolledWindow, _("Texture tools"));
 		wxSizer* gridSizer = new wxGridSizer(3);
-		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), scrolledWindow, _("Paint"), _T("PaintTerrain"), wxSize(48, -1)),
+		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), sizer->GetStaticBox(), _("Paint"), _T("PaintTerrain"), wxSize(48, -1)),
 			_("Brush with left mouse button to paint texture dominantly,\nright mouse button to paint submissively.\nShift-left-click for eyedropper tool")), wxSizerFlags().Expand());
-		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), scrolledWindow, _("Replace"), _T("ReplaceTerrain"), wxSize(48, -1)),
+		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), sizer->GetStaticBox(), _("Replace"), _T("ReplaceTerrain"), wxSize(48, -1)),
 			_("Replace all of a terrain texture with a new one")), wxSizerFlags().Expand());
-		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), scrolledWindow, _("Fill"), _T("FillTerrain"), wxSize(48, -1)),
+		gridSizer->Add(Tooltipped(new ToolButton(scenarioEditor.GetToolManager(), sizer->GetStaticBox(), _("Fill"), _T("FillTerrain"), wxSize(48, -1)),
 			_T("Bucket fill a patch of terrain texture with a new one")), wxSizerFlags().Expand());
 		sizer->Add(gridSizer, wxSizerFlags().Expand());
 		scrollSizer->Add(sizer, wxSizerFlags().Expand().Border(wxTOP, 10));
@@ -213,19 +259,19 @@ TerrainSidebar::TerrainSidebar(ScenarioEditor& scenarioEditor, wxWindow* sidebar
 	{
 		/////////////////////////////////////////////////////////////////////////
 		// Brush settings
-		wxSizer* sizer = new wxStaticBoxSizer(wxVERTICAL, scrolledWindow, _("Brush"));
+		wxStaticBoxSizer* sizer = new wxStaticBoxSizer(wxVERTICAL, scrolledWindow, _("Brush"));
 
-		m_TexturePreview = new TexturePreviewPanel(scrolledWindow);
+		m_TexturePreview = new TexturePreviewPanel(sizer->GetStaticBox());
 		sizer->Add(m_TexturePreview, wxSizerFlags(1).Expand());
 
-		g_Brush_Elevation.CreateUI(scrolledWindow, sizer);
+		g_Brush_Elevation.CreateUI(sizer->GetStaticBox(), sizer);
 		scrollSizer->Add(sizer, wxSizerFlags().Expand().Border(wxTOP, 10));
 	}
 
 	{
 		/////////////////////////////////////////////////////////////////////////
 		// Visualise
-		wxSizer* sizer = new wxStaticBoxSizer(wxVERTICAL, scrolledWindow, _("Visualise"));
+		wxStaticBoxSizer* sizer = new wxStaticBoxSizer(wxVERTICAL, scrolledWindow, _("Visualise"));
 		scrollSizer->Add(sizer, wxSizerFlags().Expand().Border(wxTOP, 10));
 
 		wxFlexGridSizer* visSizer = new wxFlexGridSizer(2, 5, 5);
@@ -234,19 +280,24 @@ TerrainSidebar::TerrainSidebar(ScenarioEditor& scenarioEditor, wxWindow* sidebar
 
 		wxArrayString defaultChoices;
 		defaultChoices.Add(_("(none)"));
-		m_PassabilityChoice = new wxChoice(scrolledWindow, ID_Passability, wxDefaultPosition, wxDefaultSize, defaultChoices);
+		m_PassabilityChoice = new wxChoice(sizer->GetStaticBox(), ID_Passability, wxDefaultPosition, wxDefaultSize, defaultChoices);
 		m_PassabilityChoice->SetSelection(0);
 
-		visSizer->Add(new wxStaticText(scrolledWindow, wxID_ANY, _("Passability")), wxSizerFlags().Align(wxALIGN_CENTER_VERTICAL|wxALIGN_RIGHT));
+		visSizer->Add(new wxStaticText(sizer->GetStaticBox(), wxID_ANY, _("Passability")), wxSizerFlags().Align(wxALIGN_CENTER_VERTICAL|wxALIGN_RIGHT));
 		visSizer->Add(Tooltipped(m_PassabilityChoice,
 			_("View passability classes")), wxSizerFlags().Expand());
 
-		visSizer->Add(new wxStaticText(scrolledWindow, wxID_ANY, _("Priorities")), wxSizerFlags().Align(wxALIGN_CENTER_VERTICAL|wxALIGN_RIGHT));
-		visSizer->Add(Tooltipped(new wxCheckBox(scrolledWindow, ID_ShowPriorities, _("")),
+		visSizer->Add(new wxStaticText(sizer->GetStaticBox(), wxID_ANY, _("Priorities")), wxSizerFlags().Align(wxALIGN_CENTER_VERTICAL|wxALIGN_RIGHT));
+		visSizer->Add(Tooltipped(new wxCheckBox(sizer->GetStaticBox(), ID_ShowPriorities, _("")),
 			_("Show terrain texture priorities")));
 	}
 
 	m_BottomBar = new TerrainBottomBar(scenarioEditor, bottomBarContainer);
+}
+
+void TerrainSidebar::OnShutdown()
+{
+	static_cast<TerrainBottomBar*>(m_BottomBar)->OnShutdown();
 }
 
 void TerrainSidebar::OnFirstDisplay()
@@ -293,7 +344,6 @@ public:
 	{
 		m_ScrolledPanel = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
 		m_ScrolledPanel->SetScrollRate(0, 10);
-		m_ScrolledPanel->SetBackgroundColour(wxColor(255, 255, 255));
 
 		wxSizer* sizer = new wxBoxSizer(wxVERTICAL);
 		sizer->Add(m_ScrolledPanel, wxSizerFlags().Proportion(1).Expand());
@@ -314,66 +364,114 @@ public:
 
 		wxBusyInfo busy (_("Loading terrain previews"));
 
+		AtlasMessage::qGetTerrainGroupTextures query((std::wstring)m_Name.wc_str());
+		query.Post();
+		m_Textures = *query.names;
+
+		LayoutButtons();
 		ReloadPreviews();
 	}
 
-	void ReloadPreviews()
+	void LayoutButtons()
 	{
 		Freeze();
 
 		m_ScrolledPanel->DestroyChildren();
 		m_ItemSizer->Clear();
 
-		m_LastTerrainSelection = NULL; // clear any reference to deleted button
+		m_LastTerrainSelection = nullptr; // clear any reference to deleted button
 
-		AtlasMessage::qGetTerrainGroupPreviews qry((std::wstring)m_Name.wc_str(), imageWidth, imageHeight);
-		qry.Post();
-
-		std::vector<AtlasMessage::sTerrainTexturePreview> previews = *qry.previews;
-
-		bool allLoaded = true;
-
-		for (size_t i = 0; i < previews.size(); ++i)
+		for (const std::wstring& textureName : m_Textures)
 		{
-			if (!previews[i].loaded)
-				allLoaded = false;
-
-			wxString name = previews[i].name.c_str();
-
 			// Construct the wrapped-text label
-			wxStaticText* label = new wxStaticText(m_ScrolledPanel, wxID_ANY, FormatTextureName(name), wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
+			wxStaticText* label = new wxStaticText(m_ScrolledPanel, wxID_ANY, FormatTextureName(textureName), wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER);
 			label->Wrap(imageWidth);
 
-			unsigned char* buf = (unsigned char*)(malloc(previews[i].imageData.GetSize()));
-			// imagedata.GetBuffer() gives a Shareable<unsigned char>*, which
-			// is stored the same as a unsigned char*, so we can just copy it.
-			memcpy(buf, previews[i].imageData.GetBuffer(), previews[i].imageData.GetSize());
-			wxImage img (imageWidth, imageHeight, buf);
+			wxImage image(imageWidth, imageHeight);
+			wxBitmapButton* button = new wxBitmapButton(m_ScrolledPanel, wxID_ANY, wxBitmap(image));
 
-			wxButton* button = new wxBitmapButton(m_ScrolledPanel, wxID_ANY, wxBitmap(img));
 			// Store the texture name in the clientdata slot
-			button->SetClientObject(new wxStringClientData(name));
+			button->SetClientObject(new wxStringClientData(textureName));
 
 			wxSizer* imageSizer = new wxBoxSizer(wxVERTICAL);
 			imageSizer->Add(button, wxSizerFlags().Center());
 			imageSizer->Add(label, wxSizerFlags().Proportion(1).Center());
 			m_ItemSizer->Add(imageSizer, wxSizerFlags().Expand());
+
+			m_PreviewButtons.emplace(textureName, PreviewButton{button, false});
 		}
 
 		m_ScrolledPanel->Fit();
 		Layout();
 
 		Thaw();
+	}
+
+	void ReloadPreviews()
+	{
+		bool allLoaded = true;
+		bool timeout = false;
+		const std::chrono::high_resolution_clock::time_point reloadingStart =
+			std::chrono::high_resolution_clock::now();
+		for (const std::wstring& textureName : m_Textures)
+		{
+			const auto it = m_PreviewButtons.find(textureName);
+			if (it == m_PreviewButtons.end() || it->second.loaded)
+				continue;
+
+			if (timeout)
+			{
+				// Mark allLoaded only in case we have a real not loaded texture, and not
+				// because we have an exceeded timeout.
+				allLoaded = false;
+				continue;
+			}
+
+			AtlasMessage::qGetTerrainTexturePreview previewQuery(textureName, imageWidth, imageHeight);
+			previewQuery.Post();
+			AtlasMessage::sTerrainTexturePreview preview = previewQuery.preview;
+
+			if (!preview.loaded)
+				allLoaded = false;
+			else
+				it->second.loaded = true;
+
+			if (preview.imageData.GetSize())
+			{
+				unsigned char* buffer = reinterpret_cast<unsigned char*>(malloc(preview.imageData.GetSize()));
+				// imagedata.GetBuffer() gives a Shareable<unsigned char>*, which
+				// is stored the same as a unsigned char*, so we can just copy it.
+				memcpy(buffer, preview.imageData.GetBuffer(), preview.imageData.GetSize());
+				wxImage image(imageWidth, imageHeight, buffer);
+				it->second.button->SetBitmap(wxBitmap(image));
+			}
+
+			// We need to load at least one preview so check for timeout inside real
+			// loading.
+			const std::chrono::high_resolution_clock::time_point now =
+				std::chrono::high_resolution_clock::now();
+			const std::chrono::duration<float> delta = now - reloadingStart;
+			if (delta.count() > PREVIEW_RELOAD_TIMEOUT_THRESHOLD_SECONDS)
+				timeout = true;
+		}
 
 		// If not all textures were loaded yet, run a timer to reload the previews
-		// every so often until they've all finished
+		// every so often until they've all finished.
 		if (allLoaded && m_Timer.IsRunning())
 		{
 			m_Timer.Stop();
+			m_PreviewButtons.clear();
 		}
-		else if (!allLoaded && !m_Timer.IsRunning())
+		else if (!allLoaded)
 		{
-			m_Timer.Start(2000);
+			if (timeout)
+			{
+				// In case we didn't have enough time to load all previews
+				// start after a minimum delay to not freeze the whole UI.
+				m_Timer.Start(PREVIEW_RELOAD_TIMEOUT_DELAY_MILLISECONDS);
+			}
+			else
+				m_Timer.Start(PREVIEW_RELOAD_DELAY_MILLISECONDS);
 		}
 	}
 
@@ -409,6 +507,12 @@ public:
 		ReloadPreviews();
 	}
 
+	void OnShutdown()
+	{
+		if (m_Timer.IsRunning())
+			m_Timer.Stop();
+	}
+
 private:
 	ScenarioEditor& m_ScenarioEditor;
 	bool m_Loaded;
@@ -417,6 +521,14 @@ private:
 	wxScrolledWindow* m_ScrolledPanel;
 	wxGridSizer* m_ItemSizer;
 	wxButton* m_LastTerrainSelection; // button that was last selected, so we can undo its coloring
+
+	std::vector<std::wstring> m_Textures;
+	struct PreviewButton
+	{
+		wxBitmapButton* button;
+		bool loaded;
+	};
+	std::unordered_map<std::wstring, PreviewButton> m_PreviewButtons;
 
 	DECLARE_EVENT_TABLE();
 };
@@ -466,6 +578,12 @@ public:
 		}
 	}
 
+	void OnShutdown()
+	{
+		for (size_t index = 0; index < GetPageCount(); ++index)
+			static_cast<TextureNotebookPage*>(GetPage(index))->OnShutdown();
+	}
+
 protected:
 	void OnPageChanged(wxNotebookEvent& event)
 	{
@@ -501,4 +619,9 @@ TerrainBottomBar::TerrainBottomBar(ScenarioEditor& scenarioEditor, wxWindow* par
 void TerrainBottomBar::LoadTerrain()
 {
 	m_Textures->LoadTerrain();
+}
+
+void TerrainBottomBar::OnShutdown()
+{
+	m_Textures->OnShutdown();
 }

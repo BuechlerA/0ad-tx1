@@ -5,12 +5,13 @@
     <Height>4.0</Height>
   </Footprint>
   <Health>
-    <Max>220</Max>
+    <Max>200</Max>
   </Health>
   <Identity>
+    <Civ>sele</Civ>
     <GenericName>Colonnade</GenericName>
     <SpecificName>Corinthian Colonnade</SpecificName>
-    <Icon>gaia/special_fence.png</Icon>
+    <Icon>structures/stoa.png</Icon>
   </Identity>
   <Loot>
     <stone>20</stone>
@@ -19,9 +20,11 @@
     <Static width="1.5" depth="1.5"/>
   </Obstruction>
   <ProductionQueue disable=""/>
+  <Researcher disable=""/>
   <StatusBars>
     <HeightOffset>8.0</HeightOffset>
   </StatusBars>
+  <Trainer disable=""/>
   <VisualActor>
     <Actor>props/special/eyecandy/sele_colonnade.xml</Actor>
   </VisualActor>

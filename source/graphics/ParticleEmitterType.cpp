@@ -1,4 +1,4 @@
-/* Copyright (C) 2019 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,16 +22,28 @@
 #include "graphics/Color.h"
 #include "graphics/ParticleEmitter.h"
 #include "graphics/ParticleManager.h"
+#include "graphics/SColor.h"
 #include "graphics/TextureManager.h"
-#include "lib/rand.h"
+#include "lib/debug.h"
 #include "maths/MathUtil.h"
+#include "maths/Matrix3D.h"
+#include "maths/Quaternion.h"
+#include "maths/Vector3D.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
+#include "ps/Errors.h"
 #include "ps/Filesystem.h"
+#include "ps/XMB/XMBData.h"
+#include "ps/XMB/XMBStorage.h"
 #include "ps/XML/Xeromyces.h"
 #include "renderer/Renderer.h"
+#include "renderer/backend/Sampler.h"
 
-#include <boost/random/uniform_real_distribution.hpp>
-
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <map>
+#include <random>
 
 /**
  * Interface for particle state variables, which get evaluated for each newly
@@ -88,17 +100,17 @@ public:
 	{
 	}
 
-	virtual float Compute(CParticleEmitterType& UNUSED(type), CParticleEmitter& UNUSED(emitter))
+	virtual float Compute(CParticleEmitterType&, CParticleEmitter&)
 	{
 		return m_Value;
 	}
 
-	virtual float Min(CParticleEmitterType& UNUSED(type))
+	virtual float Min(CParticleEmitterType&)
 	{
 		return m_Value;
 	}
 
-	virtual float Max(CParticleEmitterType& UNUSED(type))
+	virtual float Max(CParticleEmitterType&)
 	{
 		return m_Value;
 	}
@@ -118,17 +130,17 @@ public:
 	{
 	}
 
-	virtual float Compute(CParticleEmitterType& type, CParticleEmitter& UNUSED(emitter))
+	virtual float Compute(CParticleEmitterType& type, CParticleEmitter&)
 	{
-		return boost::random::uniform_real_distribution<float>(m_Min, m_Max)(type.m_Manager.m_RNG);
+		return std::uniform_real_distribution<float>(m_Min, m_Max)(type.m_Manager.m_RNG);
 	}
 
-	virtual float Min(CParticleEmitterType& UNUSED(type))
+	virtual float Min(CParticleEmitterType&)
 	{
 		return m_Min;
 	}
 
-	virtual float Max(CParticleEmitterType& UNUSED(type))
+	virtual float Max(CParticleEmitterType&)
 	{
 		return m_Max;
 	}
@@ -150,7 +162,7 @@ public:
 	{
 	}
 
-	virtual float Compute(CParticleEmitterType& type, CParticleEmitter& UNUSED(emitter))
+	virtual float Compute(CParticleEmitterType& type, CParticleEmitter&)
 	{
 		return type.m_Variables[m_From]->LastValue();
 	}
@@ -181,17 +193,17 @@ public:
 	{
 	}
 
-	virtual float Compute(CParticleEmitterType& UNUSED(type), CParticleEmitter& emitter)
+	virtual float Compute(CParticleEmitterType&, CParticleEmitter& emitter)
 	{
 		return std::min(m_Max, emitter.m_EntityVariables[m_From] * m_Mul);
 	}
 
-	virtual float Min(CParticleEmitterType& UNUSED(type))
+	virtual float Min(CParticleEmitterType&)
 	{
 		return 0.f;
 	}
 
-	virtual float Max(CParticleEmitterType& UNUSED(type))
+	virtual float Max(CParticleEmitterType&)
 	{
 		return m_Max;
 	}
@@ -353,9 +365,7 @@ bool CParticleEmitterType::LoadXML(const VfsPath& path)
 	m_Variables[VAR_COLOR_R] = IParticleVarPtr(new CParticleVarConstant(1.f));
 	m_Variables[VAR_COLOR_G] = IParticleVarPtr(new CParticleVarConstant(1.f));
 	m_Variables[VAR_COLOR_B] = IParticleVarPtr(new CParticleVarConstant(1.f));
-	m_BlendEquation = GL_FUNC_ADD;
-	m_BlendFuncSrc = GL_SRC_ALPHA;
-	m_BlendFuncDst = GL_ONE_MINUS_SRC_ALPHA;
+	m_BlendMode = BlendMode::ADD;
 	m_StartFull = false;
 	m_UseRelativeVelocity = false;
 	m_Texture = g_Renderer.GetTextureManager().GetErrorTexture();
@@ -397,36 +407,21 @@ bool CParticleEmitterType::LoadXML(const VfsPath& path)
 		if (Child.GetNodeName() == el_texture)
 		{
 			CTextureProperties textureProps(Child.GetText().FromUTF8());
-			textureProps.SetWrap(GL_CLAMP_TO_EDGE);
+			textureProps.SetAddressMode(
+				Renderer::Backend::Sampler::AddressMode::CLAMP_TO_EDGE);
 			m_Texture = g_Renderer.GetTextureManager().CreateTexture(textureProps);
 		}
 		else if (Child.GetNodeName() == el_blend)
 		{
-			CStr mode = Child.GetAttributes().GetNamedItem(at_mode);
+			const CStr mode = Child.GetAttributes().GetNamedItem(at_mode);
 			if (mode == "add")
-			{
-				m_BlendEquation = GL_FUNC_ADD;
-				m_BlendFuncSrc = GL_SRC_ALPHA;
-				m_BlendFuncDst = GL_ONE;
-			}
+				m_BlendMode = BlendMode::ADD;
 			else if (mode == "subtract")
-			{
-				m_BlendEquation = GL_FUNC_REVERSE_SUBTRACT;
-				m_BlendFuncSrc = GL_SRC_ALPHA;
-				m_BlendFuncDst = GL_ONE;
-			}
+				m_BlendMode = BlendMode::SUBTRACT;
 			else if (mode == "over")
-			{
-				m_BlendEquation = GL_FUNC_ADD;
-				m_BlendFuncSrc = GL_SRC_ALPHA;
-				m_BlendFuncDst = GL_ONE_MINUS_SRC_ALPHA;
-			}
+				m_BlendMode = BlendMode::OVERLAY;
 			else if (mode == "multiply")
-			{
-				m_BlendEquation = GL_FUNC_ADD;
-				m_BlendFuncSrc = GL_ZERO;
-				m_BlendFuncDst = GL_ONE_MINUS_SRC_COLOR;
-			}
+				m_BlendMode = BlendMode::MULTIPLY;
 		}
 		else if (Child.GetNodeName() == el_start_full)
 		{

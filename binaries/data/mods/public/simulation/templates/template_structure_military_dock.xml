@@ -41,28 +41,31 @@
     <Floating>true</Floating>
     <FloatDepth>0.0</FloatDepth>
   </Position>
-  <ProductionQueue>
-    <BatchTimeModifier>0.8</BatchTimeModifier>
-    <Entities datatype="tokens">
-      units/{civ}/ship_fishing
-      units/{civ}/ship_merchant
-      units/{civ}/ship_bireme
-      units/{civ}/ship_trireme
-      units/{civ}/ship_quinquereme
-      units/{civ}/ship_fire
-    </Entities>
-    <Technologies datatype="tokens">
-      fishing_boat_gather_rate
-      fishing_boat_gather_capacity
-      ship_cost_time
-      ship_health
-      ship_movement_speed
-      equine_transports
-    </Technologies>
-  </ProductionQueue>
+  <ProductionQueue/>
   <RallyPointRenderer>
     <LinePassabilityClass>ship</LinePassabilityClass>
   </RallyPointRenderer>
+  <Researcher>
+    <Technologies datatype="tokens">
+      fishing_boat_gather_rate
+      fishing_boat_gather_capacity
+      dock_efficiency
+      ship_health
+      arsenal_philon
+      juggernauts
+      ship_movement_speed
+      ship_vision
+      exploration
+      warship_arrow_attack
+      warship_ramming_attack
+      warship_fireship_attack
+      warship_siege_attack
+      warship_ranged_attack
+      warship_health
+      iphicratean_reforms
+      equine_transports
+    </Technologies>
+  </Researcher>
   <ResourceDropsite>
     <Types>food wood stone metal</Types>
     <Sharable>true</Sharable>
@@ -75,6 +78,18 @@
   </Sound>
   <TerritoryDecay disable=""/>
   <TerritoryInfluence disable=""/>
+  <Trainer>
+    <BatchTimeModifier>0.8</BatchTimeModifier>
+    <Entities datatype="tokens">
+      units/{civ}/ship_fishing
+      units/{civ}/ship_merchant
+      units/{civ}/ship_scout
+      units/{civ}/ship_arrow
+      units/{civ}/ship_ram
+      units/{civ}/ship_fire
+      units/{civ}/ship_siege
+    </Entities>
+  </Trainer>
   <Vision>
     <Range>40</Range>
   </Vision>

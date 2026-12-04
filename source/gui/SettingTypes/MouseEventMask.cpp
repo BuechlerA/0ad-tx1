@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,21 +20,32 @@
 #include "MouseEventMask.h"
 
 #include "gui/CGUISetting.h"
+#include "lib/file/vfs/vfs.h"
+#include "lib/file/vfs/vfs_path.h"
+#include "lib/path.h"
+#include "lib/status.h"
 #include "lib/tex/tex.h"
+#include "lib/types.h"
 #include "maths/Rect.h"
 #include "maths/Vector2D.h"
-#include "ps/Filesystem.h"
-#include "ps/CacheLoader.h"
 #include "ps/CLogger.h"
 #include "ps/CStr.h"
+#include "ps/CacheLoader.h"
+#include "ps/Filesystem.h"
 #include "scriptinterface/ScriptConversions.h"
 
+#include <cmath>
+#include <cstddef>
+#include <js/RootingAPI.h>
+#include <string_view>
+#include <utility>
+#include <vector>
+
 class IGUIObject;
-class IGUISetting;
 
 namespace
 {
-	const std::string MOUSE_EVENT_MASK = "mouse_event_mask";
+	const CStr MOUSE_EVENT_MASK = "mouse_event_mask";
 }
 
 class CGUIMouseEventMask::Impl
@@ -65,11 +76,6 @@ bool CGUIMouseEventMask::DoFromJSVal(const ScriptRequest& rq, JS::HandleValue va
 	return DoFromString(spec);
 }
 
-CStr CGUIMouseEventMask::GetName() const
-{
-	return MOUSE_EVENT_MASK;
-}
-
 bool CGUIMouseEventMask::IsMouseOver(const CVector2D& mousePos, const CRect& objectSize) const
 {
 	if (m_Impl)
@@ -83,11 +89,12 @@ public:
 	static constexpr std::string_view identifier = "texture:";
 	static constexpr size_t specOffset = identifier.size();
 
-	static std::unique_ptr<CGUIMouseEventMaskTexture> Create(const std::string& spec)
+	static std::unique_ptr<CGUIMouseEventMaskTexture> Create(const std::string_view spec)
 	{
 		std::shared_ptr<u8> shapeFile;
 		CCacheLoader loader(g_VFS, L".dds");
-		VfsPath sourcePath = VfsPath("art") / L"textures" / L"ui" / spec.substr(specOffset);
+		VfsPath sourcePath = VfsPath("art") / L"textures" / L"ui" /
+			std::string{spec.substr(specOffset)};
 		VfsPath archivePath = loader.ArchiveCachePath(sourcePath);
 		Status status;
 		size_t size;

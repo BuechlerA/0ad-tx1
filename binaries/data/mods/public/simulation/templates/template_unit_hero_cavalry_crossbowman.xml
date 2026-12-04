@@ -4,17 +4,17 @@
     <Ranged>
       <AttackName>Crossbow</AttackName>
       <Damage>
-        <Pierce>80</Pierce>
+        <Pierce>45</Pierce>
       </Damage>
-      <MaxRange>60</MaxRange>
-      <PrepareTime>200</PrepareTime>
+      <MaxRange>55</MaxRange>
+      <PrepareTime>600</PrepareTime>
       <RepeatTime>3000</RepeatTime>
       <Projectile>
-        <Speed>120</Speed>
-        <Spread>0.4</Spread>
+        <Speed>80</Speed>
+        <Spread>2</Spread>
         <Gravity>30</Gravity>
         <FriendlyFire>false</FriendlyFire>
-        <LaunchPoint y="5"/>
+        <LaunchPoint y="3"/>
       </Projectile>
       <PreferredClasses datatype="tokens">Human</PreferredClasses>
     </Ranged>
@@ -22,9 +22,6 @@
   <Identity>
     <GenericName>Hero Cavalry Crossbowman</GenericName>
     <VisibleClasses datatype="tokens">Ranged Crossbowman</VisibleClasses>
-    <Formations datatype="tokens">
-      special/formations/skirmish
-    </Formations>
   </Identity>
   <Resistance>
     <Entity>
@@ -40,7 +37,13 @@
       <attack_ranged>attack/weapon/bow_attack.xml</attack_ranged>
     </SoundGroups>
   </Sound>
+  <UnitAI>
+    <Formations datatype="tokens">
+      special/formations/skirmish
+    </Formations>
+  </UnitAI>
   <UnitMotion>
     <WalkSpeed op="mul">0.8</WalkSpeed>
+    <Acceleration op="mul">0.8</Acceleration>
   </UnitMotion>
 </Entity>

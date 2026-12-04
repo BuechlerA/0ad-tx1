@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2026 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,39 +17,77 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpAIManager.h"
 
-#include "simulation2/MessageTypes.h"
-
-#include "graphics/Terrain.h"
-#include "lib/timer.h"
-#include "lib/tex/tex.h"
+#include "graphics/HeightMipmap.h"
+#include "lib/alignment.h"
 #include "lib/allocators/shared_ptr.h"
+#include "lib/code_annotation.h"
+#include "lib/debug.h"
+#include "lib/file/vfs/vfs_path.h"
+#include "lib/file/vfs/vfs_util.h"
+#include "lib/os_path.h"
+#include "lib/path.h"
+#include "lib/tex/tex.h"
+#include "lib/types.h"
+#include "lib/utf8.h"
+#include "maths/FixedVector2D.h"
 #include "ps/CLogger.h"
 #include "ps/Filesystem.h"
 #include "ps/Profile.h"
-#include "ps/scripting/JSInterface_VFS.h"
+#include "ps/Profiler2.h"
 #include "ps/TemplateLoader.h"
 #include "ps/Util.h"
+#include "ps/scripting/JSInterface_VFS.h"
 #include "scriptinterface/FunctionWrapper.h"
-#include "scriptinterface/ScriptContext.h"
-#include "scriptinterface/StructuredClone.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/ModuleLoader.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptContext.h"
+#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
+#include "scriptinterface/StructuredClone.h"
 #include "simulation2/components/ICmpAIInterface.h"
 #include "simulation2/components/ICmpCommandQueue.h"
-#include "simulation2/components/ICmpObstructionManager.h"
+#include "simulation2/components/ICmpPathfinder.h"
 #include "simulation2/components/ICmpRangeManager.h"
 #include "simulation2/components/ICmpTemplateManager.h"
 #include "simulation2/components/ICmpTerritoryManager.h"
+#include "simulation2/helpers/Grid.h"
 #include "simulation2/helpers/HierarchicalPathfinder.h"
 #include "simulation2/helpers/LongPathfinder.h"
+#include "simulation2/helpers/PathGoal.h"
+#include "simulation2/helpers/Pathfinding.h"
+#include "simulation2/helpers/Player.h"
 #include "simulation2/serialization/DebugSerializer.h"
+#include "simulation2/serialization/SerializeTemplates.h"
 #include "simulation2/serialization/SerializedTypes.h"
 #include "simulation2/serialization/StdDeserializer.h"
 #include "simulation2/serialization/StdSerializer.h"
+#include "simulation2/system/Component.h"
 
-extern void QuitEngine();
+#include <boost/random/linear_congruential.hpp>
+#include <cstring>
+#include <js/Array.h>
+#include <js/GCAPI.h>
+#include <js/GCVector.h>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/TracingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <js/experimental/TypedData.h>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+extern void QuitEngine(int exitStatus);
 
 /**
  * @file
@@ -57,27 +95,24 @@ extern void QuitEngine();
  * AI is primarily scripted, and the CCmpAIManager component defined here
  * takes care of managing all the scripts.
  *
- * To avoid slow AI scripts causing jerky rendering, they are run in a background
- * thread (maintained by CAIWorker) so that it's okay if they take a whole simulation
- * turn before returning their results (though preferably they shouldn't use nearly
- * that much CPU).
+ * The original idea was to run CAIWorker in a separate thread to prevent
+ * slow AIs from impacting framerate. However, copying the game-state every turn
+ * proved difficult and rather slow itself (and isn't threadable, obviously).
+ * For these reasons, the design was changed to a single-thread, same-compartment, different-realm design.
+ * The AI can therefore directly use the simulation data via the 'Sim' & 'SimEngine' globals.
+ * As a result, a lof of the code is still designed to be "thread-ready", but this no longer matters.
  *
- * CCmpAIManager grabs the world state after each turn (making use of AIInterface.js
- * and AIProxy.js to decide what data to include) then passes it to CAIWorker.
- * The AI scripts will then run asynchronously and return a list of commands to execute.
- * Any attempts to read the command list (including indirectly via serialization)
- * will block until it's actually completed, so the rest of the engine should avoid
- * reading it for as long as possible.
+ * TODO: despite the above, it would still be useful to allow the AI to run tasks asynchronously (and off-thread).
+ * This could be implemented by having a separate JS runtime in a different thread,
+ * that runs tasks and returns after a distinct # of simulation turns (to maintain determinism).
  *
- * JS::Values are passed between the game and AI threads using Script::StructuredClone.
- *
- * TODO: actually the thread isn't implemented yet, because performance hasn't been
- * sufficiently problematic to justify the complexity yet, but the CAIWorker interface
- * is designed to hopefully support threading when we want it.
+ * Note also that the RL Interface, by default, uses the 'AI representation'.
+ * This representation, alimented by the JS AIInterface/AIProxy tandem, is likely to grow smaller over time
+ * as the AI uses more sim data directly.
  */
 
 /**
- * Implements worker thread for CCmpAIManager.
+ * AI computation orchestator for CCmpAIManager.
  */
 class CAIWorker
 {
@@ -95,10 +130,6 @@ private:
 
 		bool Initialise()
 		{
-			// LoadScripts will only load each script once even though we call it for each player
-			if (!m_Worker.LoadScripts(m_AIName))
-				return false;
-
 			ScriptRequest rq(m_ScriptInterface);
 
 			OsPath path = L"simulation/ai/" + m_AIName + L"/data.json";
@@ -111,24 +142,23 @@ private:
 			}
 
 			// Get the constructor name from the metadata
-			std::string moduleName;
+			std::string filename;
 			std::string constructor;
-			JS::RootedValue objectWithConstructor(rq.cx); // object that should contain the constructor function
-			JS::RootedValue global(rq.cx, rq.globalValue());
 			JS::RootedValue ctor(rq.cx);
-			if (!Script::HasProperty(rq, metadata, "moduleName"))
+			if (!Script::HasProperty(rq, metadata, "filename"))
 			{
-				LOGERROR("Failed to create AI player: %s: missing 'moduleName'", path.string8());
+				LOGERROR("Failed to create AI player: %s: missing 'filename'", path.string8());
 				return false;
 			}
 
-			Script::GetProperty(rq, metadata, "moduleName", moduleName);
-			if (!Script::GetProperty(rq, global, moduleName.c_str(), &objectWithConstructor)
-			    || objectWithConstructor.isUndefined())
-			{
-				LOGERROR("Failed to create AI player: %s: can't find the module that should contain the constructor: '%s'", path.string8(), moduleName);
-				return false;
-			}
+			Script::GetProperty(rq, metadata, "filename", filename);
+
+
+			auto result = m_ScriptInterface->GetModuleLoader().LoadModule(rq,
+				"simulation/ai/" + utf8_from_wstring(m_AIName) + "/" + filename);
+
+			g_ScriptContext->RunJobs();
+			JS::RootedValue objectWithConstructor(rq.cx, JS::ObjectValue(*result.begin()->Get()));
 
 			if (!Script::GetProperty(rq, metadata, "constructor", constructor))
 			{
@@ -162,7 +192,7 @@ private:
 			}
 
 			JS::RootedValueVector argv(rq.cx);
-			ignore_result(argv.append(settings.get()));
+			std::ignore = argv.append(settings.get());
 			m_ScriptInterface->CallConstructor(ctor, argv, &m_Obj);
 
 			if (m_Obj.get().isNull())
@@ -206,28 +236,47 @@ private:
 		std::shared_ptr<ScriptInterface> m_ScriptInterface;
 
 		JS::PersistentRootedValue m_Obj;
-		std::vector<Script::StructuredClone > m_Commands;
+		std::vector<Script::StructuredClone> m_Commands;
 	};
 
 public:
 	struct SCommandSets
 	{
 		player_id_t player;
-		std::vector<Script::StructuredClone > commands;
+		std::vector<Script::StructuredClone> commands;
 	};
 
 	CAIWorker() :
-		m_ScriptInterface(new ScriptInterface("Engine", "AI", g_ScriptContext)),
 		m_TurnNum(0),
 		m_CommandsComputed(true),
 		m_HasLoadedEntityTemplates(false),
-		m_HasSharedComponent(false),
-		m_EntityTemplates(g_ScriptContext->GetGeneralJSContext()),
-		m_SharedAIObj(g_ScriptContext->GetGeneralJSContext()),
-		m_StepState(g_ScriptContext->GetGeneralJSContext()),
-		m_PassabilityMapVal(g_ScriptContext->GetGeneralJSContext()),
-		m_TerritoryMapVal(g_ScriptContext->GetGeneralJSContext())
+		m_HasSharedComponent(false)
 	{
+	}
+
+	~CAIWorker()
+	{
+		// Init will always be called.
+		JS_RemoveExtraGCRootsTracer(m_ScriptInterface->GetGeneralJSContext(), Trace, this);
+	}
+
+	void Init(const ScriptInterface& simInterface)
+	{
+		// Create the script interface in the same compartment as the simulation interface.
+		// This will allow us to directly share data from the sim to the AI (and vice versa, should the need arise).
+		m_ScriptInterface = std::make_shared<ScriptInterface>("Engine", "AI", simInterface,
+			[](const VfsPath& path)
+			{
+				return path.string().find(L"simulation/ai/") == 0;
+			});
+
+		ScriptRequest rq(m_ScriptInterface);
+
+		m_EntityTemplates.init(rq.cx);
+		m_SharedAIObj.init(rq.cx);
+		m_PassabilityMapVal.init(rq.cx);
+		m_TerritoryMapVal.init(rq.cx);
+
 
 		m_ScriptInterface->ReplaceNondeterministicRNG(m_RNG);
 
@@ -235,12 +284,19 @@ public:
 
 		JS_AddExtraGCRootsTracer(m_ScriptInterface->GetGeneralJSContext(), Trace, this);
 
-		ScriptRequest rq(m_ScriptInterface);
+		{
+			ScriptRequest simrq(simInterface);
+			// Register the sim globals for easy & explicit access. Mark it replaceable for hotloading.
+			JS::RootedValue global(rq.cx, simrq.globalValue());
+			m_ScriptInterface->SetGlobal("Sim", global, true);
+			JS::RootedValue scope(rq.cx, JS::ObjectValue(*simrq.nativeScope.get()));
+			m_ScriptInterface->SetGlobal("SimEngine", scope, true);
+		}
+
 #define REGISTER_FUNC_NAME(func, name) \
 	ScriptFunction::Register<&CAIWorker::func, ScriptInterface::ObjectFromCBData<CAIWorker>>(rq, name);
 
 		REGISTER_FUNC_NAME(PostCommand, "PostCommand");
-		REGISTER_FUNC_NAME(LoadScripts, "IncludeModule");
 		ScriptFunction::Register<QuitEngine>(rq, "Exit");
 
 		REGISTER_FUNC_NAME(ComputePathScript, "ComputePath");
@@ -250,47 +306,14 @@ public:
 
 #undef REGISTER_FUNC_NAME
 
-		JSI_VFS::RegisterScriptFunctions_Simulation(rq);
+		JSI_VFS::RegisterScriptFunctions_ReadOnlySimulation(rq);
 
 		// Globalscripts may use VFS script functions
 		m_ScriptInterface->LoadGlobalScripts();
-	}
 
-	~CAIWorker()
-	{
-		JS_RemoveExtraGCRootsTracer(m_ScriptInterface->GetGeneralJSContext(), Trace, this);
 	}
 
 	bool HasLoadedEntityTemplates() const { return m_HasLoadedEntityTemplates; }
-
-	bool LoadScripts(const std::wstring& moduleName)
-	{
-		// Ignore modules that are already loaded
-		if (m_LoadedModules.find(moduleName) != m_LoadedModules.end())
-			return true;
-
-		// Mark this as loaded, to prevent it recursively loading itself
-		m_LoadedModules.insert(moduleName);
-
-		// Load and execute *.js
-		VfsPaths pathnames;
-		if (vfs::GetPathnames(g_VFS, L"simulation/ai/" + moduleName + L"/", L"*.js", pathnames) < 0)
-		{
-			LOGERROR("Failed to load AI scripts for module %s", utf8_from_wstring(moduleName));
-			return false;
-		}
-
-		for (const VfsPath& path : pathnames)
-		{
-			if (!m_ScriptInterface->LoadGlobalScriptFile(path))
-			{
-				LOGERROR("Failed to load script %s", path.string8());
-				return false;
-			}
-		}
-
-		return true;
-	}
 
 	void PostCommand(int playerid, JS::HandleValue cmd)
 	{
@@ -338,7 +361,7 @@ public:
 	{
 		if (!m_TemplateLoader.TemplateExists(name))
 			return CParamNode(false);
-		return m_TemplateLoader.GetTemplateFileData(name).GetChild("Entity");
+		return m_TemplateLoader.GetTemplateFileData(name).GetOnlyChild();
 	}
 
 	/**
@@ -389,30 +412,21 @@ public:
 		ScriptRequest rq(m_ScriptInterface);
 
 		// we don't need to load it.
-		if (!m_HasSharedComponent)
+		if (!std::exchange(m_HasSharedComponent, true))
 			return false;
 
-		// reset the value so it can be used to determine if we actually initialized it.
-		m_HasSharedComponent = false;
+		auto result = m_ScriptInterface->GetModuleLoader().LoadModule(rq,
+			"simulation/ai/common-api/shared.js");
 
-		if (LoadScripts(L"common-api"))
-			m_HasSharedComponent = true;
-		else
-			return false;
+		g_ScriptContext->RunJobs();
 
 		// mainly here for the error messages
 		OsPath path = L"simulation/ai/common-api/";
 
 		// Constructor name is SharedScript, it's in the module API3
 		// TODO: Hardcoding this is bad, we need a smarter way.
-		JS::RootedValue AIModule(rq.cx);
-		JS::RootedValue global(rq.cx, rq.globalValue());
+		JS::RootedValue AIModule(rq.cx, JS::ObjectValue(*result.begin()->Get()));
 		JS::RootedValue ctor(rq.cx);
-		if (!Script::GetProperty(rq, global, "API3", &AIModule) || AIModule.isUndefined())
-		{
-			LOGERROR("Failed to create shared AI component: %s: can't find module '%s'", path.string8(), "API3");
-			return false;
-		}
 
 		if (!Script::GetProperty(rq, AIModule, "SharedScript", &ctor)
 		    || ctor.isUndefined())
@@ -442,7 +456,7 @@ public:
 			"templates", m_EntityTemplates);
 
 		JS::RootedValueVector argv(rq.cx);
-		ignore_result(argv.append(settings));
+		std::ignore = argv.append(settings);
 		m_ScriptInterface->CallConstructor(ctor, argv, &m_SharedAIObj);
 
 		if (m_SharedAIObj.get().isNull())
@@ -505,10 +519,11 @@ public:
 		return true;
 	}
 
-	void UpdateGameState(const Script::StructuredClone& gameState)
+	void UpdateGameState(JS::HandleValue gameState)
 	{
 		ENSURE(m_CommandsComputed);
-		m_GameState = gameState;
+		m_GameState.reset();
+		m_GameState.init(ScriptRequest(m_ScriptInterface).cx, gameState);
 	}
 
 	void UpdatePathfinder(const Grid<NavcellData>& passabilityMap, bool globallyDirty, const Grid<u8>& dirtinessGrid, bool justDeserialized,
@@ -591,7 +606,8 @@ public:
 
 	/**
 	 * tx1-mainline: one step of the turn's computation: reading the state, the shared component and the first
-	 * player, then one player per call. Same order and same state as PerformComputation, so the same commands.
+	 * player, then one player per call. The same order and the same state as upstream's PerformComputation,
+	 * which this replaces, so the same commands.
 	 * @return true when the commands are computed.
 	 */
 	bool ComputeStep()
@@ -603,14 +619,13 @@ public:
 		{
 			{
 				PROFILE3("AI compute read state");
-				Script::ReadStructuredClone(rq, m_GameState, &m_StepState);
-				Script::SetProperty(rq, m_StepState, "passabilityMap", m_PassabilityMapVal, true);
-				Script::SetProperty(rq, m_StepState, "territoryMap", m_TerritoryMapVal, true);
+				Script::SetProperty(rq, m_GameState, "passabilityMap", m_PassabilityMapVal, true);
+				Script::SetProperty(rq, m_GameState, "territoryMap", m_TerritoryMapVal, true);
 			}
 			if (m_HasSharedComponent)
 			{
 				PROFILE3("AI run shared component");
-				ScriptFunction::CallVoid(rq, m_SharedAIObj, "onUpdate", m_StepState);
+				ScriptFunction::CallVoid(rq, m_SharedAIObj, "onUpdate", m_GameState);
 			}
 			m_Stepping = true;
 			m_NextPlayer = 0;
@@ -619,16 +634,16 @@ public:
 		{
 			const size_t i = m_NextPlayer++;
 			PROFILE3("AI script");
-			JS::RootedValue state(rq.cx, m_StepState);
+			PROFILE2_ATTR("player: %d", m_Players[i]->m_Player);
+			PROFILE2_ATTR("script: %ls", m_Players[i]->m_AIName.c_str());
 			if (m_HasSharedComponent && m_Players[i]->m_UseSharedComponent)
-				m_Players[i]->Run(state, m_Players[i]->m_Player, m_SharedAIObj);
+				m_Players[i]->Run(m_GameState, m_Players[i]->m_Player, m_SharedAIObj);
 			else
-				m_Players[i]->Run(state, m_Players[i]->m_Player);
+				m_Players[i]->Run(m_GameState, m_Players[i]->m_Player);
 		}
 		if (m_NextPlayer < m_Players.size())
 			return false;
 		m_Stepping = false;
-		m_StepState.setUndefined();
 		m_CommandsComputed = true;
 		return true;
 	}
@@ -818,48 +833,6 @@ private:
 		out.set(m_PlayerMetadata[path].get());
 	}
 
-	void PerformComputation()
-	{
-		// Deserialize the game state, to pass to the AI's HandleMessage
-		ScriptRequest rq(m_ScriptInterface);
-		JS::RootedValue state(rq.cx);
-		{
-			PROFILE3("AI compute read state");
-			Script::ReadStructuredClone(rq, m_GameState, &state);
-			Script::SetProperty(rq, state, "passabilityMap", m_PassabilityMapVal, true);
-			Script::SetProperty(rq, state, "territoryMap", m_TerritoryMapVal, true);
-		}
-
-		// It would be nice to do
-		//   Script::FreezeObject(rq, state.get(), true);
-		// to prevent AI scripts accidentally modifying the state and
-		// affecting other AI scripts they share it with. But the performance
-		// cost is far too high, so we won't do that.
-		// If there is a shared component, run it
-
-		if (m_HasSharedComponent)
-		{
-			PROFILE3("AI run shared component");
-			ScriptFunction::CallVoid(rq, m_SharedAIObj, "onUpdate", state);
-		}
-
-		for (size_t i = 0; i < m_Players.size(); ++i)
-		{
-			PROFILE3("AI script");
-			PROFILE2_ATTR("player: %d", m_Players[i]->m_Player);
-			PROFILE2_ATTR("script: %ls", m_Players[i]->m_AIName.c_str());
-
-			if (m_HasSharedComponent && m_Players[i]->m_UseSharedComponent)
-				m_Players[i]->Run(state, m_Players[i]->m_Player, m_SharedAIObj);
-			else
-				m_Players[i]->Run(state, m_Players[i]->m_Player);
-		}
-	}
-
-	// Take care to keep this declaration before heap rooted members. Destructors of heap rooted
-	// members have to be called before the context destructor.
-	std::shared_ptr<ScriptContext> m_ScriptContext;
-
 	std::shared_ptr<ScriptInterface> m_ScriptInterface;
 	boost::rand48 m_RNG;
 	u32 m_TurnNum;
@@ -873,15 +846,14 @@ private:
 	bool m_HasSharedComponent;
 	JS::PersistentRootedValue m_SharedAIObj;
 
-	// tx1-mainline: ComputeStep's state between steps, and the next player to run.
-	JS::PersistentRootedValue m_StepState;
+	// tx1-mainline: where ComputeStep is: between steps, and the next player to run.
 	bool m_Stepping = false;
 	size_t m_NextPlayer = 0;
 	std::vector<SCommandSets> m_Commands;
 
 	std::set<std::wstring> m_LoadedModules;
 
-	Script::StructuredClone m_GameState;
+	JS::PersistentRootedValue m_GameState;
 	Grid<NavcellData> m_PassabilityMap;
 	JS::PersistentRootedValue m_PassabilityMapVal;
 	Grid<u8> m_TerritoryMap;
@@ -901,10 +873,10 @@ private:
 /**
  * Implementation of ICmpAIManager.
  */
-class CCmpAIManager : public ICmpAIManager
+class CCmpAIManager final : public ICmpAIManager
 {
 public:
-	static void ClassInit(CComponentManager& UNUSED(componentManager))
+	static void ClassInit(CComponentManager&)
 	{
 	}
 
@@ -915,18 +887,20 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
+		m_Worker.Init(GetSimContext().GetScriptInterface());
+
 		m_TerritoriesDirtyID = 0;
 		m_TerritoriesDirtyBlinkingID = 0;
 		m_JustDeserialized = false;
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
-	virtual void Serialize(ISerializer& serialize)
+	void Serialize(ISerializer& serialize) override
 	{
 		serialize.NumberU32_Unbounded("num ais", m_Worker.getPlayerSize());
 
@@ -938,7 +912,7 @@ public:
 		m_Worker.Serialize(serialize.GetStream(), serialize.IsDebug());
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize)
+	void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize) override
 	{
 		Init(paramNode);
 
@@ -952,7 +926,7 @@ public:
 		m_JustDeserialized = true;
 	}
 
-	virtual void AddPlayer(const std::wstring& id, player_id_t player, u8 difficulty, const std::wstring& behavior)
+	void AddPlayer(const std::wstring& id, player_id_t player, u8 difficulty, const std::wstring& behavior) override
 	{
 		LoadUsedEntityTemplates();
 
@@ -966,17 +940,17 @@ public:
 			cmpRangeManager->SetLosRevealAll(player, true);
 	}
 
-	virtual void SetRNGSeed(u32 seed)
+	void SetRNGSeed(u32 seed) override
 	{
 		m_Worker.SetRNGSeed(seed);
 	}
 
-	virtual void TryLoadSharedComponent()
+	void TryLoadSharedComponent() override
 	{
 		m_Worker.TryLoadSharedComponent();
 	}
 
-	virtual void RunGamestateInit()
+	void RunGamestateInit() override
 	{
 		const ScriptInterface& scriptInterface = GetSimContext().GetScriptInterface();
 		ScriptRequest rq(scriptInterface);
@@ -1013,7 +987,7 @@ public:
 			*passabilityMap, *territoryMap, nonPathfindingPassClassMasks, pathfindingPassClassMasks);
 	}
 
-	virtual void StartComputation()
+	void StartComputation() override
 	{
 		PROFILE("AI setup");
 
@@ -1035,7 +1009,7 @@ public:
 		LoadPathfinderClasses(state); // add the pathfinding classes to it
 
 		// Update the game state
-		m_Worker.UpdateGameState(Script::WriteStructuredClone(rq, state));
+		m_Worker.UpdateGameState(state);
 
 		// Update the pathfinding data
 		CmpPtr<ICmpPathfinder> cmpPathfinder(GetSystemEntity());
@@ -1072,12 +1046,12 @@ public:
 		m_JustDeserialized = false;
 	}
 
-	virtual bool ComputeAhead()
+	bool ComputeAhead() override
 	{
 		return m_Worker.ComputeStep();
 	}
 
-	virtual void PushCommands()
+	void PushCommands() override
 	{
 		std::vector<CAIWorker::SCommandSets> commands;
 		m_Worker.GetCommands(commands);

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,26 +17,43 @@
 
 #include "precompiled.h"
 
-#include "scriptinterface/Object.h"
-#include "scriptinterface/ScriptConversions.h"
-#include "scriptinterface/ScriptInterface.h"
-
 #include "graphics/Color.h"
+#include "lib/code_generation.h"
+#include "lib/types.h"
 #include "maths/Fixed.h"
 #include "maths/FixedVector2D.h"
 #include "maths/FixedVector3D.h"
-#include "maths/Rect.h"
+#include "maths/NUSpline.h"
 #include "ps/CLogger.h"
-#include "ps/utf16string.h"
+#include "ps/CStr.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptExceptions.h"
+#include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "simulation2/helpers/CinemaPath.h"
 #include "simulation2/helpers/Grid.h"
-#include "simulation2/system/IComponent.h"
-#include "simulation2/system/ParamNode.h"
+#include "simulation2/system/Component.h"
+
+#include <cstring>
+#include <js/Array.h>
+#include <js/CallAndConstruct.h>
+#include <js/Conversions.h>
+#include <js/GCAPI.h>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <js/ValueArray.h>
+#include <js/experimental/TypedData.h>
+#include <string>
+#include <vector>
 
 #define FAIL(msg) STMT(LOGERROR(msg); return false)
 #define FAIL_VOID(msg) STMT(ScriptException::Raise(rq, msg); return)
 
-template<> void Script::ToJSVal<IComponent*>(const ScriptRequest& rq,  JS::MutableHandleValue ret, IComponent* const& val)
+template<> void Script::ToJSVal<IComponent*>(const ScriptRequest&, JS::MutableHandleValue ret,
+	IComponent* const& val)
 {
 	if (val == NULL)
 	{
@@ -44,18 +61,8 @@ template<> void Script::ToJSVal<IComponent*>(const ScriptRequest& rq,  JS::Mutab
 		return;
 	}
 
-	// If this is a scripted component, just return the JS object directly
-	JS::RootedValue instance(rq.cx, val->GetJSInstance());
-	if (!instance.isNull())
-	{
-		ret.set(instance);
-		return;
-	}
-
-	// Otherwise we need to construct a wrapper object
-	// (TODO: cache wrapper objects?)
-	JS::RootedObject obj(rq.cx);
-	if (!val->NewJSObject(rq.GetScriptInterface(), &obj))
+	JS::HandleValue instance(val->GetJSInstance());
+	if (instance.isNull())
 	{
 		// Report as an error, since scripts really shouldn't try to use unscriptable interfaces
 		LOGERROR("IComponent does not have a scriptable interface");
@@ -63,18 +70,12 @@ template<> void Script::ToJSVal<IComponent*>(const ScriptRequest& rq,  JS::Mutab
 		return;
 	}
 
-	JS_SetPrivate(obj, static_cast<void*>(val));
-	ret.setObject(*obj);
+	ret.set(instance);
 }
 
 template<> void Script::ToJSVal<CParamNode>(const ScriptRequest& rq,  JS::MutableHandleValue ret, CParamNode const& val)
 {
 	val.ToJSVal(rq, true, ret);
-
-	// Prevent modifications to the object, so that it's safe to share between
-	// components and to reconstruct on deserialization
-	if (ret.isObject())
-		Script::FreezeObject(rq, ret, true);
 }
 
 template<> void Script::ToJSVal<const CParamNode*>(const ScriptRequest& rq,  JS::MutableHandleValue ret, const CParamNode* const& val)
@@ -130,7 +131,7 @@ template<> bool Script::FromJSVal<fixed>(const ScriptRequest& rq,  JS::HandleVal
 	return true;
 }
 
-template<> void Script::ToJSVal<fixed>(const ScriptRequest& UNUSED(rq), JS::MutableHandleValue ret, const fixed& val)
+template<> void Script::ToJSVal<fixed>(const ScriptRequest&, JS::MutableHandleValue ret, const fixed& val)
 {
 	ret.set(JS::NumberValue(val.ToDouble()));
 }

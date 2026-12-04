@@ -8,6 +8,7 @@ class ChatMessageFormat
 {
 	constructor()
 	{
+		this.chatMessageFormatAnnouncement = new ChatMessageFormatAnnouncement();
 		this.chatMessageFormatMe = new ChatMessageFormatMe();
 		this.chatMessageFormatSay = new ChatMessageFormatSay();
 		this.chatMessagePrivateWrapper = new ChatMessagePrivateWrapper();
@@ -29,15 +30,15 @@ class ChatMessageFormat
 				soundNotification("nick");
 		}
 
-		let sender = PlayerColor.ColorPlayerName(message.from, undefined, Engine.LobbyGetPlayerRole(message.from));
+		const sender = PlayerColor.ColorPlayerName(message.from, undefined, Engine.LobbyGetPlayerRole(message.from));
 
 		// Handle chat format commands
 		let formattedMessage;
-		let index = text.indexOf(" ");
+		const index = text.indexOf(" ");
 		if (text.startsWith("/") && index != -1)
 		{
-			let command = text.substr(1, index - 1);
-			let commandText = text.substr(index + 1);
+			const command = text.substr(1, index - 1);
+			const commandText = text.substr(index + 1);
 
 			switch (command)
 			{
@@ -59,9 +60,12 @@ class ChatMessageFormat
 			}
 		}
 		else
-			formattedMessage = this.chatMessageFormatSay.format(sender, text);
+			if (message.level === "headline")
+				formattedMessage = this.chatMessageFormatAnnouncement.format(message.subject, text);
+			else
+				formattedMessage = this.chatMessageFormatSay.format(sender, text);
 
-		if (message.level == "private-message")
+		if (message.level === "private-message")
 			formattedMessage = this.chatMessagePrivateWrapper.format(formattedMessage);
 
 		return formattedMessage;

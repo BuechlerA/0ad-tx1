@@ -1,4 +1,4 @@
-/* Copyright (C) 2014 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -25,13 +25,14 @@
  */
 
 #include "precompiled.h"
+
 #include "tex_codec.h"
 
-#include <string.h>
-#include <stdlib.h>
-
-#include "lib/allocators/shared_ptr.h" // ArrayDeleter
-#include "tex.h"
+#include "lib/allocators/dynarray.h"
+#include "lib/debug.h"
+#include "lib/posix/posix_types.h"
+#include "lib/tex/tex.h"
+#include "lib/tex/tex_internal.h"
 
 // Statically allocate all of the codecs...
 TexCodecDds DdsCodec;
@@ -67,7 +68,7 @@ Status tex_codec_for_header(const u8* file, size_t file_size, const ITexCodec** 
 {
 	// we guarantee at least 4 bytes for is_hdr to look at
 	if(file_size < 4)
-		WARN_RETURN(ERR::TEX_INCOMPLETE_HEADER);
+		return ERR::TEX_INCOMPLETE_HEADER;
 
 	for(int i = 0; i < codecs_len; ++i)
 	{
@@ -78,7 +79,7 @@ Status tex_codec_for_header(const u8* file, size_t file_size, const ITexCodec** 
 		}
 	}
 
-	WARN_RETURN(ERR::TEX_UNKNOWN_FORMAT);
+	return ERR::TEX_UNKNOWN_FORMAT;
 }
 
 Status tex_codec_transform(Tex* t, size_t transforms)

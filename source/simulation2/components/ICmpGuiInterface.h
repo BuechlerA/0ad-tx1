@@ -1,4 +1,4 @@
-/* Copyright (C) 2010 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,9 +18,12 @@
 #ifndef INCLUDED_ICMPGUIINTERFACE
 #define INCLUDED_ICMPGUIINTERFACE
 
+#include "simulation2/system/Component.h"
 #include "simulation2/system/Interface.h"
 
-struct CColor;
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <string>
 
 class ICmpGuiInterface : public IComponent
 {

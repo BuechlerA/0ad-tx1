@@ -1,4 +1,4 @@
-/* Copyright (C) 2019 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -21,13 +21,13 @@
 
 #include "graphics/Color.h"
 #include "graphics/Terrain.h"
-#include "lib/ogl.h"
-#include "maths/MathUtil.h"
+#include "lib/debug.h"
 #include "ps/Game.h"
-#include "ps/World.h"
 #include "renderer/TerrainOverlay.h"
 #include "simulation2/Simulation2.h"
-#include "simulation2/system/SimContext.h"
+
+#include <algorithm>
+#include <cstddef>
 
 using namespace AtlasMessage;
 
@@ -52,7 +52,9 @@ public:
 		--max_j_inclusive;
 	}
 
-	void ProcessTile(ssize_t i, ssize_t j)
+	void ProcessTile(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		ssize_t i, ssize_t j)
 	{
 		ssize_t i0, j0;
 		m_Brush->GetBottomLeft(i0, j0);
@@ -61,9 +63,9 @@ public:
 			m_Brush->Get(i-i0, j-j0)   + m_Brush->Get(i-i0+1, j-j0) +
 			m_Brush->Get(i-i0, j-j0+1) + m_Brush->Get(i-i0+1, j-j0+1)
 		) / 4.f;
-		RenderTile(CColor(0, 1, 0, avg*0.8f), false);
+		RenderTile(deviceCommandContext, CColor(0, 1, 0, avg*0.8f), false);
 		if (avg > 0.1f)
-			RenderTileOutline(CColor(1, 1, 1, std::min(0.4f, avg-0.1f)), 1, true);
+			RenderTileOutline(deviceCommandContext, CColor(1, 1, 1, std::min(0.4f, avg-0.1f)), true);
 	}
 
 	const AtlasMessage::Brush* m_Brush;

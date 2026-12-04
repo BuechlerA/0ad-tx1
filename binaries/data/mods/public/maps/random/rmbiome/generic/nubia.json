@@ -61,32 +61,33 @@
 		"water": "nubia_sand_02_wet"
 	},
 	"Gaia": {
-		"tree3": "gaia/tree/baobab_4_dead",
+		"tree1": "gaia/tree/acacia",
+		"tree2": "gaia/tree/acacia",
 		"fruitBush": "gaia/fruit/date",
-		"chicken": "gaia/fauna_chicken",
+		"startingAnimal": "gaia/fauna_chicken",
 		"fish": "gaia/fish/generic",
 		"secondaryHuntableAnimal": "gaia/fauna_gazelle",
 		"stoneLarge": "gaia/rock/savanna_large",
 		"stoneSmall": "gaia/rock/savanna_small",
-		"metalLarge": "gaia/ore/india_01",
-		"metalSmall": "gaia/ore/desert_small"
+		"metalLarge": "gaia/ore/savanna_01",
+		"metalSmall": "gaia/ore/savanna_small_01"
 	},
 	"Decoratives": {
-		"grass": "actor|props/flora/grass_savanna_field_tall.xml",
-		"grassShort": "actor|props/flora/grass_savanna.xml",
+		"grass": "actor|props/flora/grass_soft_dry_large_tall.xml",
+		"grassShort": "actor|props/flora/grass_soft_dry_small_tall.xml",
 		"reeds": "actor|props/flora/papyrus.xml",
 		"lillies": "actor|props/flora/water_lillies.xml",
 		"rockLarge": "actor|geology/stone_savanna_med.xml",
 		"rockMedium": "actor|geology/stone_savanna_med.xml",
-		"bushMedium": "gaia/tree/bush_tropic",
+		"bushMedium": "actor|props/flora/plant_tropic_large.xml",
 		"bushSmall": "actor|props/flora/bush_dry_a.xml",
-		"tree": "gaia/tree/date_palm_dead"
+		"tree": "actor|flora/trees/palm_date_dead.xml"
 	},
 	"ResourceCounts": {
 		"trees": {
 			"min": 500,
 			"max": 1000,
-			"forestProbability": 0.25
+			"forestProbability": 0.4
 		}
 	}
 }

@@ -2,7 +2,7 @@
 <objects>
 	<script file="gui/maps/MapCache.js"/>
 	<script directory="gui/common/"/>
-	<script directory="gui/gamesettings/"/>
-	<script directory="gui/gamesettings/attributes/"/>
-	<script directory="gui/autostart/"/>
+	<script directory="gamesettings/"/>
+	<script directory="gamesettings/attributes/"/>
+	<script file="gui/autostart/autostart.js"/>
 </objects>

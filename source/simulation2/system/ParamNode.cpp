@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,17 +19,36 @@
 
 #include "ParamNode.h"
 
+#include "lib/debug.h"
+#include "lib/path.h"
 #include "lib/utf8.h"
 #include "ps/CLogger.h"
 #include "ps/CStr.h"
 #include "ps/CStrIntern.h"
 #include "ps/Filesystem.h"
+#include "ps/XMB/XMBData.h"
 #include "ps/XML/Xeromyces.h"
+#include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptInterface.h"
 #include "scriptinterface/ScriptRequest.h"
+#include "simulation2/system/Component.h"
 
+#include <algorithm>
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/constants.hpp>
+#include <boost/algorithm/string/join.hpp>
+#include <boost/algorithm/string/split.hpp>
+#include <cstdlib>
+#include <js/CharacterEncoding.h>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/String.h>
+#include <js/Value.h>
+#include <jsapi.h>
 #include <sstream>
-
-#include <boost/algorithm/string.hpp>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 static CParamNode g_NullNode(false);
 
@@ -143,21 +162,31 @@ void CParamNode::ApplyLayer(const XMBData& xmb, const XMBElement& element, const
 
 				// Merge the two lists
 				std::vector<std::string> tokens = oldTokens;
-				for (size_t i = 0; i < newTokens.size(); ++i)
+				for (const std::string& newToken : newTokens)
 				{
-					if (newTokens[i][0] == '-')
+					if (newToken[0] == '-')
 					{
-						std::vector<std::string>::iterator tokenIt = std::find(tokens.begin(), tokens.end(), newTokens[i].substr(1));
+						std::vector<std::string>::iterator tokenIt =
+							std::find(tokens.begin(), tokens.end(),
+								std::string_view{newToken}.substr(1));
 						if (tokenIt != tokens.end())
 							tokens.erase(tokenIt);
 						else
-							LOGWARNING("[ParamNode] Could not remove token '%s' from node '%s'%s; not present in list nor inherited (possible typo?)",
-								newTokens[i].substr(1), name, sourceIdentifier ? (" in '" + utf8_from_wstring(sourceIdentifier) + "'").c_str() : "");
+						{
+							const std::string identifier{
+								sourceIdentifier ? (" in '" +
+									utf8_from_wstring(sourceIdentifier) + "'") : ""};
+							LOGWARNING("[ParamNode] Could not remove token "
+								"'%s' from node '%s'%s; not present in "
+								"list nor inherited (possible typo?)",
+								std::string_view{newToken}.substr(1), name,
+								identifier);
+						}
 					}
 					else
 					{
-						if (std::find(oldTokens.begin(), oldTokens.end(), newTokens[i]) == oldTokens.end())
-							tokens.push_back(newTokens[i]);
+						if (std::find(oldTokens.begin(), oldTokens.end(), newToken) == oldTokens.end())
+							tokens.push_back(newToken);
 					}
 				}
 
@@ -228,6 +257,15 @@ void CParamNode::ApplyLayer(const XMBData& xmb, const XMBElement& element, const
 		const char* attrName(xmb.GetAttributeString(attr.Name));
 		node.m_Childs[CStr("@") + attrName].m_Value = attr.Value;
 	}
+}
+
+const CParamNode& CParamNode::GetOnlyChild() const
+{
+	if (m_Childs.empty())
+		return g_NullNode;
+
+	ENSURE(m_Childs.size() == 1);
+	return m_Childs.begin()->second;
 }
 
 const CParamNode& CParamNode::GetChild(const char* name) const
@@ -361,7 +399,12 @@ void CParamNode::ToJSVal(const ScriptRequest& rq, bool cacheValue, JS::MutableHa
 	ConstructJSVal(rq, ret);
 
 	if (cacheValue)
+	{
+		if (ret.isObject())
+			Script::DeepFreezeObject(rq, ret);
+
 		m_ScriptVal.reset(new JS::PersistentRootedValue(rq.cx, ret));
+	}
 }
 
 void CParamNode::ConstructJSVal(const ScriptRequest& rq, JS::MutableHandleValue ret) const
@@ -377,7 +420,6 @@ void CParamNode::ConstructJSVal(const ScriptRequest& rq, JS::MutableHandleValue 
 
 		// Just a string
 		JS::RootedString str(rq.cx, JS_NewStringCopyUTF8Z(rq.cx, JS::ConstUTF8CharsZ(m_Value.data(), m_Value.size())));
-		str.set(JS_AtomizeAndPinJSString(rq.cx, str));
 		if (str)
 		{
 			ret.setString(str);
@@ -411,8 +453,7 @@ void CParamNode::ConstructJSVal(const ScriptRequest& rq, JS::MutableHandleValue 
 	// If the node has a string too, add that as an extra property
 	if (!m_Value.empty())
 	{
-		utf16string text(m_Value.begin(), m_Value.end());
-		JS::RootedString str(rq.cx, JS_AtomizeAndPinUCStringN(rq.cx, reinterpret_cast<const char16_t*>(text.data()), text.length()));
+		JS::RootedString str(rq.cx, JS_NewStringCopyUTF8Z(rq.cx, JS::ConstUTF8CharsZ(m_Value.data(), m_Value.size())));
 		if (!str)
 		{
 			ret.setUndefined();

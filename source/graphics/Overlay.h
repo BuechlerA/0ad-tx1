@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,10 +24,12 @@
 #include "maths/Vector3D.h"
 #include "ps/CStrIntern.h"
 
+#include <cstddef>
+#include <memory>
+#include <string>
 #include <vector>
 
 class CFrustum;
-class CTerrain;
 class CSimContext;
 class CTexturedLineRData;
 struct SOverlayDescriptor;

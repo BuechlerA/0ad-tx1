@@ -1487,13 +1487,13 @@
 			<Orientation y="0.9303"/>
 		</Entity>
 		<Entity uid="296">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="577.60749" z="264.09787"/>
 			<Orientation y="-2.06574"/>
 		</Entity>
 		<Entity uid="297">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="299.92774" z="528.3631"/>
 			<Orientation y="-1.95075"/>
@@ -2412,85 +2412,85 @@
 			<Orientation y="-0.47947"/>
 		</Entity>
 		<Entity uid="468">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="705.63044" z="430.35084"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="469">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="748.9463" z="255.75692"/>
 			<Orientation y="0.05877"/>
 		</Entity>
 		<Entity uid="470">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="930.73035" z="342.55231"/>
 			<Orientation y="-1.9977"/>
 		</Entity>
 		<Entity uid="471">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="809.32288" z="608.25446"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="472">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="745.64911" z="791.90442"/>
 			<Orientation y="0.45653"/>
 		</Entity>
 		<Entity uid="473">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="583.29755" z="902.31537"/>
 			<Orientation y="-1.66007"/>
 		</Entity>
 		<Entity uid="474">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="466.58884" z="884.96412"/>
 			<Orientation y="-0.40198"/>
 		</Entity>
 		<Entity uid="475">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="247.49505" z="615.82477"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="476">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="560.53962" z="610.14686"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="477">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="81.71065" z="651.00477"/>
 			<Orientation y="-0.33388"/>
 		</Entity>
 		<Entity uid="478">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="802.66999" z="942.27314"/>
 			<Orientation y="-0.19285"/>
 		</Entity>
 		<Entity uid="479">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="1100.45728" z="522.32331"/>
 			<Orientation y="-0.38517"/>
 		</Entity>
 		<Entity uid="480">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="816.93921" z="114.45536"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="481">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="709.27814" z="143.92716"/>
 			<Orientation y="-0.68107"/>
@@ -2604,7 +2604,7 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="500">
-			<Template>gaia/ore/badlands_large</Template>
+			<Template>gaia/ore/badlands_01</Template>
 			<Player>0</Player>
 			<Position x="978.24708" z="746.0669"/>
 			<Orientation y="2.35621"/>
@@ -11864,28 +11864,28 @@
 			<Actor seed="6376"/>
 		</Entity>
 		<Entity uid="2200">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="196.64705" z="423.64155"/>
 			<Orientation y="-2.59014"/>
 			<Actor seed="14294"/>
 		</Entity>
 		<Entity uid="2201">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="201.86881" z="417.75242"/>
 			<Orientation y="-1.9037"/>
 			<Actor seed="37106"/>
 		</Entity>
 		<Entity uid="2202">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="204.90331" z="414.71305"/>
 			<Orientation y="-1.74326"/>
 			<Actor seed="43998"/>
 		</Entity>
 		<Entity uid="2203">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="208.7536" z="411.4336"/>
 			<Orientation y="-1.85193"/>
@@ -11976,28 +11976,28 @@
 			<Actor seed="56130"/>
 		</Entity>
 		<Entity uid="2216">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="486.67396" z="160.55707"/>
 			<Orientation y="-2.44942"/>
 			<Actor seed="37888"/>
 		</Entity>
 		<Entity uid="2217">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="490.00721" z="156.94545"/>
 			<Orientation y="-1.65412"/>
 			<Actor seed="27854"/>
 		</Entity>
 		<Entity uid="2218">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="492.83335" z="153.67315"/>
 			<Orientation y="-2.38752"/>
 			<Actor seed="53614"/>
 		</Entity>
 		<Entity uid="2219">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="496.07587" z="150.4236"/>
 			<Orientation y="-2.30423"/>

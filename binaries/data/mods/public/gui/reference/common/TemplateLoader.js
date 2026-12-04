@@ -31,7 +31,7 @@ class TemplateLoader
 	{
 		if (!(templateName in this.auraData))
 		{
-			let data = Engine.ReadJSONFile(this.AuraPath + templateName + ".json");
+			const data = Engine.ReadJSONFile(this.AuraPath + templateName + ".json");
 			translateObjectKeys(data, this.AuraTranslateKeys);
 
 			this.auraData[templateName] = data;
@@ -54,11 +54,11 @@ class TemplateLoader
 		if (!(templateName in this.templateData))
 		{
 			// We need to clone the template because we want to perform some translations.
-			let data = clone(Engine.GetTemplate(templateName));
+			const data = clone(Engine.GetTemplate(templateName));
 			translateObjectKeys(data, this.EntityTranslateKeys);
 
 			if (data.Auras)
-				for (let auraID of data.Auras._string.split(/\s+/))
+				for (const auraID of data.Auras._string.split(/\s+/))
 					this.loadAuraTemplate(auraID);
 
 			if (data.Identity.Civ != this.DefaultCiv && civCode != this.DefaultCiv && data.Identity.Civ != civCode)
@@ -86,7 +86,7 @@ class TemplateLoader
 	{
 		if (!(civCode in this.playerData))
 		{
-			let templateName = this.buildPlayerTemplateName(civCode);
+			const templateName = this.buildPlayerTemplateName(civCode);
 			this.playerData[civCode] = Engine.GetTemplate(templateName);
 
 			// No object keys need to be translated
@@ -107,12 +107,12 @@ class TemplateLoader
 	{
 		if (!(templateName in this.technologyData))
 		{
-			let data = Engine.ReadJSONFile(this.TechnologyPath + templateName + ".json");
+			const data = Engine.ReadJSONFile(this.TechnologyPath + templateName + ".json");
 			translateObjectKeys(data, this.TechnologyTranslateKeys);
 
 			// Translate specificName as in GetTechnologyData() from gui/session/session.js
 			if (typeof (data.specificName) === 'object')
-				for (let civ in data.specificName)
+				for (const civ in data.specificName)
 					data.specificName[civ] = translate(data.specificName[civ]);
 			else if (data.specificName)
 				warn("specificName should be an object of civ->name mappings in " + templateName + ".json");
@@ -130,49 +130,49 @@ class TemplateLoader
 	 */
 	loadTechnologyPairTemplate(templateName, civCode)
 	{
-		let template = this.loadTechnologyTemplate(templateName);
+		const template = this.loadTechnologyTemplate(templateName);
 		return {
 			"techs": [template.top, template.bottom],
 			"reqs": DeriveTechnologyRequirements(template, civCode)
 		};
 	}
 
-	deriveProductionQueue(template, civCode)
+	deriveProduction(template, civCode)
 	{
-		let production = {
+		const production = {
 			"techs": [],
 			"units": []
 		};
 
-		if (!template.ProductionQueue)
+		if (!template.Researcher && !template.Trainer)
 			return production;
 
-		if (template.ProductionQueue.Entities && template.ProductionQueue.Entities._string)
-			for (let templateName of template.ProductionQueue.Entities._string.split(" "))
+		if (template.Trainer?.Entities?._string)
+			for (let templateName of template.Trainer.Entities._string.split(" "))
 			{
 				templateName = templateName.replace(/\{(civ|native)\}/g, civCode);
 				if (Engine.TemplateExists(templateName))
 					production.units.push(templateName);
 			}
 
-		let appendTechnology = (technologyName) => {
-			let technology = this.loadTechnologyTemplate(technologyName, civCode);
+		const appendTechnology = (technologyName) => {
+			const technology = this.loadTechnologyTemplate(technologyName, civCode);
 			if (DeriveTechnologyRequirements(technology, civCode))
 				production.techs.push(technologyName);
 		};
 
-		if (template.ProductionQueue.Technologies && template.ProductionQueue.Technologies._string)
-			for (let technologyName of template.ProductionQueue.Technologies._string.split(" "))
+		if (template.Researcher?.Technologies?._string)
+			for (let technologyName of template.Researcher.Technologies._string.split(" "))
 			{
 				if (technologyName.indexOf("{civ}") != -1)
 				{
-					let civTechName = technologyName.replace("{civ}", civCode);
+					const civTechName = technologyName.replace("{civ}", civCode);
 					technologyName = TechnologyTemplateExists(civTechName) ? civTechName : technologyName.replace("{civ}", "generic");
 				}
 
 				if (this.isPairTech(technologyName))
 				{
-					let technologyPair = this.loadTechnologyPairTemplate(technologyName, civCode);
+					const technologyPair = this.loadTechnologyPairTemplate(technologyName, civCode);
 					if (technologyPair.reqs)
 						for (technologyName of technologyPair.techs)
 							appendTechnology(technologyName);
@@ -186,7 +186,7 @@ class TemplateLoader
 
 	deriveBuildQueue(template, civCode)
 	{
-		let buildQueue = [];
+		const buildQueue = [];
 
 		if (!template.Builder || !template.Builder.Entities._string)
 			return buildQueue;
@@ -222,11 +222,13 @@ class TemplateLoader
 	 */
 	buildPlayerTemplateName(civCode)
 	{
-		let templateName = this.PlayerPath + this.PlayerTemplatePrefix + civCode;
+		const templateName = this.PlayerPath + civCode;
 		if (Engine.TemplateExists(templateName))
 			return templateName;
 
-		return this.PlayerPath + this.PlayerTemplateFallback;
+		warn("No template found for civ " + civCode + ".");
+
+		return this.PlayerPath + this.DefaultCiv;
 	}
 
 	/**
@@ -237,10 +239,10 @@ class TemplateLoader
 	 */
 	findAllAutoResearchedTechs()
 	{
-		let techList = [];
-		for (let templateName of listFiles(this.TechnologyPath, ".json", true))
+		const techList = [];
+		for (const templateName of listFiles(this.TechnologyPath, ".json", true))
 		{
-			let data = this.loadTechnologyTemplate(templateName);
+			const data = this.loadTechnologyTemplate(templateName);
 			if (data && data.autoResearch)
 				techList.push(templateName);
 		}
@@ -269,13 +271,13 @@ class TemplateLoader
 			return undefined;
 
 		templateName = removeFiltersFromTemplateName(templateName);
-		let template = this.loadEntityTemplate(templateName, civCode);
+		const template = this.loadEntityTemplate(templateName, civCode);
 
 		if (!dirname(templateName) || dirname(template["@parent"]) != dirname(templateName))
 			return [templateName, TemplateVariant.base];
 
-		let parentTemplate = this.loadEntityTemplate(template["@parent"], civCode);
-		let inheritedVariance = this.getVariantBaseAndType(template["@parent"], civCode);
+		const parentTemplate = this.loadEntityTemplate(template["@parent"], civCode);
+		const inheritedVariance = this.getVariantBaseAndType(template["@parent"], civCode);
 
 		if (parentTemplate.Identity)
 		{
@@ -287,15 +289,15 @@ class TemplateLoader
 		}
 
 		if (parentTemplate.Upgrade)
-			for (let upgrade in parentTemplate.Upgrade)
+			for (const upgrade in parentTemplate.Upgrade)
 				if (parentTemplate.Upgrade[upgrade].Entity)
 					return [inheritedVariance[0], TemplateVariant.upgrade, upgrade.toLowerCase()];
 
-		if (template.Identity.RequiredTechnology)
-			return [inheritedVariance[0], TemplateVariant.unlockedByTechnology, template.Identity.RequiredTechnology];
+		if (template.Identity.Requirements?.Techs)
+			return [inheritedVariance[0], TemplateVariant.unlockedByTechnology, template.Identity.Requirements?.Techs];
 
 		if (parentTemplate.Cost)
-			for (let res in parentTemplate.Cost.Resources)
+			for (const res in parentTemplate.Cost.Resources)
 				if (+parentTemplate.Cost.Resources[res])
 					return [inheritedVariance[0], TemplateVariant.trainable];
 
@@ -321,16 +323,10 @@ class TemplateLoader
  * It might be nice if we could get these from somewhere, instead of having them hardcoded here.
  */
 TemplateLoader.prototype.AuraPath = "simulation/data/auras/";
-TemplateLoader.prototype.PlayerPath = "special/player/";
+TemplateLoader.prototype.PlayerPath = "special/players/";
 TemplateLoader.prototype.TechnologyPath = "simulation/data/technologies/";
 
 TemplateLoader.prototype.DefaultCiv = "gaia";
-
-/**
- * Expected prefix for player templates, and the file to use if a civ doesn't have its own.
- */
-TemplateLoader.prototype.PlayerTemplatePrefix = "player_";
-TemplateLoader.prototype.PlayerTemplateFallback = "player";
 
 /**
  * Keys of template values that are to be translated on load.

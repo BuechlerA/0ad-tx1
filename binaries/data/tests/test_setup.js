@@ -32,6 +32,12 @@ global.TS_ASSERT_EQUALS = function(x, y)
 		fail("Expected equal, got " + uneval(x) + " !== " + uneval(y));
 };
 
+global.TS_ASSERT_DIFFER = function(x, y)
+{
+	if (x === y)
+		fail("Expected differ, got " + uneval(x) + " === " + uneval(y));
+};
+
 global.TS_ASSERT_EQUALS_APPROX = function(x, y, maxDifference)
 {
 	TS_ASSERT_NUMBER(maxDifference);
@@ -52,12 +58,13 @@ global.TS_ASSERT_EXCEPTION = function(func)
 		func();
 		Engine.TS_FAIL("Missed exception at:\n" + new Error().stack);
 	} catch (e) {
+		// noop
 	}
 };
 
 global.TS_ASSERT_NUMBER = function(value)
 {
-	if (typeof value != "number" || !isFinite(value))
+	if (typeof value !== "number" || !isFinite(value))
 		fail("The given value must be a real number!");
 };
 

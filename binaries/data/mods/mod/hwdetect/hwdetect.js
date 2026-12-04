@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -176,16 +176,16 @@ function RunDetection(settings)
 
 	// If variable value is not undefined it overrides default.cfg,
 	// local preferences have a higher priority anyway
-	var disable_audio = undefined;
-	var disable_s3tc = undefined;
-	var disable_shadows = undefined;
-	var disable_shadowpcf = undefined;
-	var disable_allwater = undefined;
-	var disable_fancywater = undefined;
-	var enable_glsl = undefined;
-	var enable_postproc = undefined;
-	var enable_smoothlos = undefined;
-	var override_renderpath = undefined;
+	var disable_audio;
+	var disable_s3tc;
+	var disable_shadows;
+	var disable_shadowpcf;
+	var disable_allwater;
+	var disable_fancywater;
+	var enable_glsl;
+	var enable_postproc;
+	var enable_smoothlos;
+	var override_renderpath;
 
 	// TODO: add some mechanism for setting config values
 	// (overriding default.cfg, but overridden by local.cfg)
@@ -209,17 +209,17 @@ function RunDetection(settings)
 	var gfx_mem = settings.gfx_mem;
 
 	// Values from glGetString
-	var GL_VENDOR = settings.GL_VENDOR;
-	var GL_RENDERER = settings.GL_RENDERER;
-	var GL_VERSION = settings.GL_VERSION;
-	var GL_EXTENSIONS = settings.GL_EXTENSIONS.split(" ");
+	var GL_VENDOR = settings.renderer_backend.GL_VENDOR;
+	var GL_RENDERER = settings.renderer_backend.GL_RENDERER;
+	var GL_VERSION = settings.renderer_backend.GL_VERSION;
+	var GL_EXTENSIONS = settings.renderer_backend.GL_EXTENSIONS.split(" ");
 
 	// Enable GLSL on OpenGL 3+, which should be able to properly
 	// manage GLSL shaders, needed for effects like windy trees
 	if (GL_VERSION.match(/^[3-9]/))
 		enable_glsl = true;
 
-	// Enable GLSL on OpenGL ES 2.0+, which doesn’t support the fixed
+	// Enable GLSL on OpenGL ES 2.0+, which doesn’t support the fixed
 	// function fallbacks
 	if (GL_VERSION.match(/^OpenGL ES /))
 		enable_glsl = true;
@@ -258,7 +258,7 @@ function RunDetection(settings)
 		dialog_warnings.push("You are using 260.19.* series NVIDIA drivers, which may crash the game. Please upgrade to 260.19.21 or later.");
 	}
 
-	// https://trac.wildfiregames.com/ticket/684
+	// https://gitea.wildfiregames.com/0ad/0ad/issues/684
 	// https://bugs.freedesktop.org/show_bug.cgi?id=24047
 	// R600 drivers will advertise support for S3TC but not actually support it,
 	// and will draw everything in grey instead, so forcibly disable S3TC.
@@ -266,7 +266,7 @@ function RunDetection(settings)
 	if (os_unix && GL_RENDERER.match(/^Mesa DRI R600 /))
 		disable_s3tc = true;
 
-	// https://trac.wildfiregames.com/ticket/623
+	// https://gitea.wildfiregames.com/0ad/0ad/issues/623
 	// Shadows are reportedly very slow on various drivers:
 	//   r300 classic
 	//   Intel 945
@@ -297,7 +297,7 @@ function RunDetection(settings)
 		disable_shadowpcf = true;
 	}
 
-	// https://trac.wildfiregames.com/ticket/780
+	// https://gitea.wildfiregames.com/0ad/0ad/issues/780
 	// r300 classic has problems with shader mode, so fall back to non-shader
 	if (os_unix && GL_RENDERER.match(/^Mesa DRI R[123]00 /))
 	{
@@ -313,7 +313,7 @@ function RunDetection(settings)
 		disable_allwater = true;
 	}
 
-	// https://trac.wildfiregames.com/ticket/964
+	// https://gitea.wildfiregames.com/0ad/0ad/issues/964
 	// SiS Mirage 3 drivers apparently crash with shaders, so fall back to non-shader
 	// (The other known SiS cards don't advertise GL_ARB_fragment_program so we
 	// don't need to do anything special for them)
@@ -340,11 +340,15 @@ function RunDetection(settings)
 
 global.RunHardwareDetection = function(settings)
 {
-	//print(JSON.stringify(settings, null, 1)+"\n");
+	// Currently we don't have limitations for other backends than GL and GL ARB.
+	if (settings.renderer_backend.name != 'gl' && settings.renderer_backend.name != 'glarb')
+		return;
+
+	// print(JSON.stringify(settings, null, 1)+"\n");
 
 	var output = RunDetection(settings);
 
-	//print(JSON.stringify(output, null, 1)+"\n");
+	// print(JSON.stringify(output, null, 1)+"\n");
 
 	for (var i = 0; i < output.warnings.length; ++i)
 		warn(output.warnings[i]);

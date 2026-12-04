@@ -4,8 +4,8 @@
     <Melee>
       <AttackName>Spear</AttackName>
       <Damage>
-        <Hack>4</Hack>
-        <Pierce>3</Pierce>
+        <Hack>6</Hack>
+        <Pierce>5.5</Pierce>
       </Damage>
       <Bonuses>
         <BonusCavMelee>
@@ -16,7 +16,7 @@
       <MaxRange>4</MaxRange>
       <PrepareTime>625</PrepareTime>
       <RepeatTime>1250</RepeatTime>
-      <PreferredClasses datatype="tokens">Human</PreferredClasses>
+      <PreferredClasses datatype="tokens">Unit+!Ship</PreferredClasses>
     </Melee>
   </Attack>
   <Cost>
@@ -32,11 +32,14 @@
   <Resistance>
     <Entity>
       <Damage>
-        <Hack>4</Hack>
+        <Hack>3</Hack>
         <Pierce>3</Pierce>
       </Damage>
     </Entity>
   </Resistance>
+  <UnitMotion>
+    <Acceleration op="mul">1.15</Acceleration>
+  </UnitMotion>
   <Sound>
     <SoundGroups>
       <attack_melee>attack/weapon/spear_attack.xml</attack_melee>

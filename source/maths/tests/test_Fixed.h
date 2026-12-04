@@ -1,4 +1,4 @@
-/* Copyright (C) 2010 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,8 +17,19 @@
 
 #include "lib/self_test.h"
 
+#include "lib/sysdep/compiler.h"
+#if MSC_VERSION
+# pragma warning(push, 1)
+# pragma warning(disable: 4724)
+#endif
+
+#include "lib/types.h"
 #include "maths/Fixed.h"
-#include "maths/MathUtil.h"
+#include "ps/CStr.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
 
 class TestFixed : public CxxTest::TestSuite
 {
@@ -40,6 +51,14 @@ public:
 		TS_ASSERT_EQUALS(a.ToFloat(), 123.0f);
 		TS_ASSERT_EQUALS(a.ToDouble(), 123.0);
 		TS_ASSERT_EQUALS(a.ToInt_RoundToZero(), 123);
+	}
+
+	void test_FromFraction()
+	{
+		TS_ASSERT_EQUALS(fixed::FromFraction(340, 10), fixed::FromInt(340) / 10);
+		TS_ASSERT_EQUALS(fixed::FromFraction(-5, 11), fixed::FromInt(-5) / 11);
+		TS_ASSERT_EQUALS(fixed::FromFraction(4, -3), fixed::FromInt(4) / -3);
+		TS_ASSERT_EQUALS(fixed::FromFraction(2, 3), fixed::FromInt(2) / 3);
 	}
 
 	void test_FromFloat()
@@ -219,6 +238,7 @@ public:
 		TS_ASSERT_EQUALS((fixed::FromDouble(5.5) % fixed::FromInt(4)).ToDouble(), 1.5);
 
 		TS_ASSERT_EQUALS((fixed::FromDouble(1.75) % fixed::FromDouble(0.5)).ToDouble(), 0.25);
+		TS_ASSERT_EQUALS((fixed::FromFloat(1.75) % fixed::FromFloat(0.5)).ToFloat(), 0.25f);
 	}
 
 	void test_Sqrt()
@@ -320,3 +340,7 @@ public:
 		TS_ASSERT_LESS_THAN(err, 0.00046);
 	}
 };
+
+#if MSC_VERSION
+# pragma warning(pop)
+#endif

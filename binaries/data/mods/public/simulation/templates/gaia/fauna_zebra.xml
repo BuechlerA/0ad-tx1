@@ -12,6 +12,9 @@
     <SpecificName>Equus quagga</SpecificName>
     <Icon>gaia/fauna_zebra.png</Icon>
   </Identity>
+  <Loot>
+    <xp>10</xp>
+  </Loot>
   <ResourceSupply>
     <Max>150</Max>
   </ResourceSupply>
@@ -20,6 +23,7 @@
   </StatusBars>
   <UnitMotion>
     <WalkSpeed op="mul">0.9</WalkSpeed>
+    <Acceleration op="mul">0.9</Acceleration>
   </UnitMotion>
   <VisualActor>
     <Actor>fauna/zebra.xml</Actor>

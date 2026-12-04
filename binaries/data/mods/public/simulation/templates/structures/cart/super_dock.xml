@@ -10,7 +10,7 @@
   </BuildRestrictions>
   <Capturable>
     <CapturePoints op="mul">4</CapturePoints>
-    <GarrisonRegenRate>10</GarrisonRegenRate>
+    <GarrisonRegenRate>2</GarrisonRegenRate>
   </Capturable>
   <Cost>
     <BuildTime>500</BuildTime>
@@ -40,7 +40,10 @@
     <SpecificName>Cothon</SpecificName>
     <Tooltip>Build upon a shoreline in own, neutral, or allied territory. Acquire large tracts of territory. Territory root. Construct Warships and research technologies.</Tooltip>
     <Classes datatype="tokens">ConquestCritical CivSpecific</Classes>
-    <VisibleClasses datatype="tokens">Naval Shipyard</VisibleClasses>
+    <VisibleClasses datatype="tokens">-City Town Naval Shipyard</VisibleClasses>
+    <Requirements>
+      <Techs datatype="tokens">-phase_city phase_town</Techs>
+    </Requirements>
     <Icon>structures/uber_dock.png</Icon>
   </Identity>
   <Loot>
@@ -54,17 +57,23 @@
     <Floating>true</Floating>
     <FloatDepth>0.0</FloatDepth>
   </Position>
-  <ProductionQueue>
-    <BatchTimeModifier>0.7</BatchTimeModifier>
-    <Entities datatype="tokens">
-      units/{civ}/ship_bireme
-      units/{civ}/ship_trireme
-      units/{civ}/ship_quinquereme
-    </Entities>
-  </ProductionQueue>
+  <ProductionQueue/>
   <RallyPointRenderer>
     <LinePassabilityClass>ship</LinePassabilityClass>
   </RallyPointRenderer>
+  <Researcher>
+    <Technologies datatype="tokens">
+      dock_efficiency
+      ship_vision
+      exploration
+      warship_arrow_attack
+      warship_ramming_attack
+      warship_fireship_attack
+      warship_siege_attack
+      warship_ranged_attack
+      warship_health
+    </Technologies>
+  </Researcher>
   <Resistance>
     <Entity>
       <Damage>
@@ -84,6 +93,16 @@
     <Radius>200</Radius>
     <Weight>25000</Weight>
   </TerritoryInfluence>
+  <Trainer>
+    <BatchTimeModifier>0.7</BatchTimeModifier>
+    <Entities datatype="tokens">
+      units/{civ}/ship_scout
+      units/{civ}/ship_arrow
+      units/{civ}/ship_ram
+      units/{civ}/ship_fire
+      units/{civ}/ship_siege
+    </Entities>
+  </Trainer>
   <Vision>
     <Range>100</Range>
   </Vision>

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,18 +24,19 @@
 #define INCLUDED_TERRAINRENDERER
 
 #include "graphics/Color.h"
-#include "maths/BoundingBoxAligned.h"
 
+class CBoundingBoxAligned;
 class CCamera;
-class CMatrix3D;
+class CCanvas2D;
 class CModelDecal;
 class CPatch;
 class CShaderDefines;
 class CSimulation2;
-
+class CVector2D;
 class ShadowMap;
-class WaterManager;
-
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class IShaderProgram; }
+namespace Renderer::Backend { class ITexture; }
 struct TerrainRendererInternals;
 
 /**
@@ -50,6 +51,8 @@ class TerrainRenderer
 public:
 	TerrainRenderer();
 	~TerrainRenderer();
+
+	void Initialize();
 
 	/**
 	 * Set the simulation context for this frame.
@@ -96,9 +99,12 @@ public:
 	 * preconditions  : PrepareForRendering must have been called this
 	 * frame before calling RenderTerrain.
 	 *
+	 * @param deviceCommandContext A context to submit commands.
 	 * @param shadow A prepared shadow map, in case rendering with shadows is enabled.
 	 */
-	void RenderTerrainShader(const CShaderDefines& context, int cullGroup, ShadowMap* shadow);
+	void RenderTerrainShader(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CShaderDefines& context, int cullGroup, ShadowMap* shadow);
 
 	/**
 	 * RenderPatches: Render all patches un-textured as polygons.
@@ -109,7 +115,10 @@ public:
 	 * @param filtered If true then only render objects that passed CullPatches.
 	 * @param color Fill color of the patches.
 	 */
-	void RenderPatches(int cullGroup, const CColor& color = CColor(0.0f, 0.0f, 0.0f, 1.0f));
+	void RenderPatches(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		int cullGroup, const CShaderDefines& defines,
+		const CColor& color = CColor(0.0f, 0.0f, 0.0f, 1.0f));
 
 	/**
 	 * RenderOutlines: Render the outline of patches as lines.
@@ -119,7 +128,9 @@ public:
 	 *
 	 * @param filtered If true then only render objects that passed CullPatches.
 	 */
-	void RenderOutlines(int cullGroup);
+	void RenderOutlines(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		int cullGroup);
 
 	/**
 	 * RenderWater: Render water for all patches that have been submitted
@@ -128,7 +139,16 @@ public:
 	 * preconditions  : PrepareForRendering must have been called this
 	 * frame before calling RenderWater.
 	 */
-	void RenderWater(const CShaderDefines& context, int cullGroup, ShadowMap* shadow);
+	void RenderWater(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CShaderDefines& context, int cullGroup, ShadowMap* shadow);
+
+	/**
+	 * Renders terrain to a framebuffer to occlude shore foams.
+	 */
+	void RenderWaterFoamOccluders(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		int cullGroup);
 
 	/**
 	 * Calculate a scissor rectangle for the visible water patches.
@@ -138,14 +158,16 @@ public:
 	/**
 	 * Render priority text for all submitted patches, for debugging.
 	 */
-	void RenderPriorities(int cullGroup);
+	void RenderPriorities(CCanvas2D& canvas, int cullGroup);
 
 	/**
 	 * Render texture unit 0 over the terrain mesh, with UV coords calculated
 	 * by the given texture matrix.
 	 * Intended for use by TerrainTextureOverlay.
 	 */
-	void RenderTerrainOverlayTexture(int cullGroup, CMatrix3D& textureMatrix, GLuint texture);
+	void RenderTerrainOverlayTexture(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		int cullGroup, const CVector2D& textureTransform, Renderer::Backend::ITexture* texture);
 
 private:
 	TerrainRendererInternals* m;
@@ -154,14 +176,20 @@ private:
 	 * RenderFancyWater: internal rendering method for fancy water.
 	 * Returns false if unable to render with fancy water.
 	 */
-	bool RenderFancyWater(const CShaderDefines& context, int cullGroup, ShadowMap* shadow);
+	bool RenderFancyWater(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CShaderDefines& context, int cullGroup, ShadowMap* shadow);
 
 	/**
 	 * RenderSimpleWater: internal rendering method for water
 	 */
-	void RenderSimpleWater(int cullGroup);
+	void RenderSimpleWater(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		int cullGroup);
 
-	static void PrepareShader(const CShaderProgramPtr& shader, ShadowMap* shadow);
+	static void PrepareShader(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IShaderProgram* shader, ShadowMap* shadow);
 };
 
 #endif // INCLUDED_TERRAINRENDERER

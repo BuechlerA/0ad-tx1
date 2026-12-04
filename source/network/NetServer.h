@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,30 +18,34 @@
 #ifndef NETSERVER_H
 #define NETSERVER_H
 
-#include "NetFileTransfer.h"
-#include "NetHost.h"
+#include "lib/code_annotation.h"
 #include "lib/config2.h"
 #include "lib/types.h"
-#include "scriptinterface/ScriptTypes.h"
+#include "network/NetHost.h"
+#include "ps/CStr.h"
 
 #include <ctime>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
 #include <mutex>
+#include <optional>
 #include <string>
-#include <utility>
-#include <unordered_map>
-#include <vector>
 #include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
+class CNetMessage;
 class CNetServerSession;
 class CNetServerTurnManager;
-class CFsmEvent;
-class CPlayerAssignmentMessage;
+class CNetServerWorker;
 class CNetStatsTable;
+class CPlayerAssignmentMessage;
 class CSimulationMessage;
 class ScriptInterface;
 class ScriptRequest;
-
-class CNetServerWorker;
+template <typename MessageType> class CFsmEvent;
 
 enum NetServerState
 {
@@ -108,13 +112,7 @@ class CNetServer
 {
 	NONCOPYABLE(CNetServer);
 public:
-	/**
-	 * Construct a new network server.
-	 * @param autostartPlayers - if positive then StartGame will be called automatically
-	 * once this many players are connected (intended for the command-line testing mode).
-	 */
-	CNetServer(bool useLobbyAuth = false, int autostartPlayers = -1);
-
+	CNetServer(const bool isSavedGame, const bool useLobbyAuth = false);
 	~CNetServer();
 
 	/**
@@ -149,10 +147,7 @@ public:
 
 	void SendHolePunchingMessage(const CStr& ip, u16 port);
 
-	void SetConnectionData(const CStr& ip, u16 port);
-	bool SetConnectionDataViaSTUN();
-
-	bool GetUseSTUN() const;
+	bool SetConnectionData();
 
 	/**
 	 * Return the externally accessible IP.
@@ -191,7 +186,6 @@ public:
 private:
 	CNetServerWorker* m_Worker;
 	const bool m_LobbyAuth;
-	bool m_UseSTUN;
 	u16 m_PublicPort;
 	CStr m_PublicIp;
 	CStr m_Password;
@@ -230,13 +224,13 @@ public:
 	/**
 	 * Send a message to all clients who match one of the given states.
 	 */
-	bool Broadcast(const CNetMessage* message, const std::vector<NetServerSessionState>& targetStates);
+	bool Multicast(const CNetMessage* message, const std::vector<NetServerSessionState>& targetStates,
+		const std::optional<std::vector<std::string>>& receivers = std::nullopt);
 
 private:
 	friend class CNetServer;
-	friend class CNetFileReceiveTask_ServerRejoin;
 
-	CNetServerWorker(bool useLobbyAuth, int autostartPlayers);
+	CNetServerWorker(const bool continuesSavedGame, const bool useLobbyAuth);
 	~CNetServerWorker();
 
 	bool CheckPassword(const std::string& password, const std::string& salt) const;
@@ -258,9 +252,20 @@ private:
 	void AssignPlayer(int playerID, const CStr& guid);
 
 	/**
+	 * Switch in game mode. The clients will have to be notified to start the
+	 * game. This method is called by StartGame and StartSavedGame
+	 */
+	void PreStartGame(const CStr& initAttribs);
+
+	/**
 	 * Switch in game mode and notify all clients to start the game.
 	 */
 	void StartGame(const CStr& initAttribs);
+
+	/**
+	 * Switch in game mode and notify all clients to start the saved game.
+	 */
+	void StartSavedGame(const CStr& initAttribs);
 
 	/**
 	 * Make a player name 'nicer' by limiting the length and removing forbidden characters etc.
@@ -296,23 +301,25 @@ private:
 	void OnUserJoin(CNetServerSession* session);
 	void OnUserLeave(CNetServerSession* session);
 
-	static bool OnClientHandshake(void* context, CFsmEvent* event);
-	static bool OnAuthenticate(void* context, CFsmEvent* event);
-	static bool OnSimulationCommand(void* context, CFsmEvent* event);
-	static bool OnSyncCheck(void* context, CFsmEvent* event);
-	static bool OnEndCommandBatch(void* context, CFsmEvent* event);
-	static bool OnChat(void* context, CFsmEvent* event);
-	static bool OnReady(void* context, CFsmEvent* event);
-	static bool OnClearAllReady(void* context, CFsmEvent* event);
-	static bool OnGameSetup(void* context, CFsmEvent* event);
-	static bool OnAssignPlayer(void* context, CFsmEvent* event);
-	static bool OnGameStart(void* context, CFsmEvent* event);
-	static bool OnLoadedGame(void* context, CFsmEvent* event);
-	static bool OnJoinSyncingLoadedGame(void* context, CFsmEvent* event);
-	static bool OnRejoined(void* context, CFsmEvent* event);
-	static bool OnKickPlayer(void* context, CFsmEvent* event);
-	static bool OnDisconnect(void* context, CFsmEvent* event);
-	static bool OnClientPaused(void* context, CFsmEvent* event);
+	static bool OnClientHandshake(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnAuthenticate(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnSimulationCommand(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnFlare(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnSyncCheck(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnEndCommandBatch(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnChat(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnReady(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnClearAllReady(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnGameSetup(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnAssignPlayer(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnGameStart(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnSavedGameStart(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnLoadedGame(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnJoinSyncingLoadedGame(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnRejoined(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnKickPlayer(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnDisconnect(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
+	static bool OnClientPaused(CNetServerSession* session, CFsmEvent<CNetMessage*>* event);
 
 	/**
 	 * Checks if all clients have finished loading.
@@ -324,7 +331,7 @@ private:
 
 	void ConstructPlayerAssignmentMessage(CPlayerAssignmentMessage& message);
 
-	void HandleMessageReceive(const CNetMessage* message, CNetServerSession* session);
+	void HandleMessageReceive(CNetMessage* message, CNetServerSession* session);
 
 	/**
 	 * Send a network warning if the connection to a client is being lost or has bad latency.
@@ -350,7 +357,10 @@ private:
 	 */
 	JS::PersistentRootedValue m_InitAttributes;
 
-	int m_AutostartPlayers;
+	/**
+	 * Whether this match continues a saved game.
+	 */
+	const bool m_ContinuesSavedGame;
 
 	/**
 	 * Whether this match requires lobby authentication.
@@ -404,6 +414,11 @@ private:
 	std::string m_JoinSyncFile;
 
 	/**
+	 * The loaded game data when a game is loaded.
+	 */
+	 std::string m_SavedState;
+
+	/**
 	 *  Time when the clients connections were last checked for timeouts and latency.
 	 */
 	std::time_t m_LastConnectionCheck;
@@ -415,7 +430,7 @@ private:
 	/**
 	 * Try to find a UPnP root on the network and setup port forwarding.
 	 */
-	static void SetupUPnP();
+	static void SetupUPnP(const u16 port);
 	std::thread m_UPnPThread;
 #endif
 

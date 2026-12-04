@@ -1,4 +1,4 @@
-/* Copyright (C) 2010 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,8 +19,10 @@
 
 #include "ICmpPlayerManager.h"
 
-#include "simulation2/system/InterfaceScripted.h"
 #include "simulation2/scripting/ScriptComponent.h"
+#include "simulation2/system/InterfaceScripted.h"
+
+#include <string>
 
 BEGIN_INTERFACE_WRAPPER(PlayerManager)
 END_INTERFACE_WRAPPER(PlayerManager)
@@ -30,17 +32,12 @@ class CCmpPlayerManagerScripted : public ICmpPlayerManager
 public:
 	DEFAULT_SCRIPT_WRAPPER(PlayerManagerScripted)
 
-	virtual void AddPlayer(entity_id_t ent)
-	{
-		m_Script.CallVoid("AddPlayer", (int)ent);
-	}
-
-	virtual int32_t GetNumPlayers()
+	int32_t GetNumPlayers() override
 	{
 		return m_Script.Call<int32_t>("GetNumPlayers");
 	}
 
-	virtual entity_id_t GetPlayerByID(int32_t id)
+	entity_id_t GetPlayerByID(int32_t id) override
 	{
 		return m_Script.Call<entity_id_t>("GetPlayerByID", (int)id);
 	}

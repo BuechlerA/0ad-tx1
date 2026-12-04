@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,35 +24,39 @@
 #include "graphics/MaterialManager.h"
 #include "graphics/MeshManager.h"
 #include "graphics/Model.h"
+#include "graphics/ModelAbstract.h"
 #include "graphics/ModelDef.h"
 #include "graphics/ModelDummy.h"
 #include "graphics/ObjectBase.h"
 #include "graphics/ObjectManager.h"
+#include "graphics/ParticleEmitter.h"
 #include "graphics/ParticleManager.h"
 #include "graphics/SkeletonAnim.h"
+#include "graphics/SkeletonAnimManager.h"
+#include "graphics/Texture.h"
 #include "graphics/TextureManager.h"
+#include "lib/debug.h"
 #include "lib/rand.h"
+#include "lib/utf8.h"
+#include "maths/Vector4D.h"
 #include "ps/CLogger.h"
-#include "ps/Game.h"
-#include "ps/World.h"
+#include "ps/CStrIntern.h"
+#include "ps/CStrInternStatic.h"
 #include "renderer/Renderer.h"
-#include "simulation2/Simulation2.h"
+#include "renderer/SceneRenderer.h"
+#include "renderer/backend/Sampler.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <sstream>
+#include <utility>
 
-CObjectEntry::CObjectEntry(const std::shared_ptr<CObjectBase>& base, CSimulation2& simulation) :
-	m_Base(base), m_Color(1.0f, 1.0f, 1.0f, 1.0f), m_Model(NULL), m_Simulation(simulation)
+CObjectEntry::CObjectEntry(const std::shared_ptr<CObjectBase>& base, const CSimulation2& simulation) :
+	m_Base(base), m_Color(1.0f, 1.0f, 1.0f, 1.0f), m_Simulation(simulation)
 {
 }
 
-CObjectEntry::~CObjectEntry()
-{
-	for (const std::pair<const CStr, CSkeletonAnim*>& anim : m_Animations)
-		delete anim.second;
-
-	delete m_Model;
-}
-
+CObjectEntry::~CObjectEntry() = default;
 
 bool CObjectEntry::BuildVariation(const std::vector<const std::set<CStr>*>& completeSelections,
 								  const std::vector<u8>& variationKey,
@@ -80,12 +84,17 @@ bool CObjectEntry::BuildVariation(const std::vector<const std::set<CStr>*>& comp
 
 	if (variation.decal.m_SizeX && variation.decal.m_SizeZ)
 	{
-		CMaterial material = g_Renderer.GetMaterialManager().LoadMaterial(m_Base->m_Material);
+		CMaterial material = g_Renderer.GetSceneRenderer().GetMaterialManager().LoadMaterial(m_Base->m_Material);
 
 		for (const CObjectBase::Samp& samp : m_Samplers)
 		{
 			CTextureProperties textureProps(samp.m_SamplerFile);
-			textureProps.SetWrap(GL_CLAMP_TO_BORDER);
+			// TODO: replace all samplers by CLAMP_TO_EDGE after decals
+			// refactoring. Also we need to avoid custom border colors.
+			textureProps.SetAddressMode(
+				samp.m_SamplerName == str_baseTex
+					? Renderer::Backend::Sampler::AddressMode::CLAMP_TO_BORDER
+					: Renderer::Backend::Sampler::AddressMode::CLAMP_TO_EDGE);
 			CTexturePtr texture = g_Renderer.GetTextureManager().CreateTexture(textureProps);
 			// TODO: Should check which renderpath is selected and only preload the necessary textures.
 			texture->Prefetch();
@@ -96,20 +105,20 @@ bool CObjectEntry::BuildVariation(const std::vector<const std::set<CStr>*>& comp
 			variation.decal.m_SizeX, variation.decal.m_SizeZ,
 			variation.decal.m_Angle, variation.decal.m_OffsetX, variation.decal.m_OffsetZ,
 			m_Base->m_Properties.m_FloatOnWater);
-		m_Model = new CModelDecal(objectManager.GetTerrain(), decal);
+		m_Model = std::make_unique<CModelDecal>(objectManager.GetTerrain(), decal);
 
 		return true;
 	}
 
 	if (!variation.particles.empty())
 	{
-		m_Model = new CModelParticleEmitter(g_Renderer.GetParticleManager().LoadEmitterType(variation.particles));
+		m_Model = std::make_unique<CModelParticleEmitter>(g_Renderer.GetSceneRenderer().GetParticleManager().LoadEmitterType(variation.particles));
 		return true;
 	}
 
 	if (variation.model.empty())
 	{
-		m_Model = new CModelDummy();
+		m_Model = std::make_unique<CModelDummy>();
 		return true;
 	}
 
@@ -129,12 +138,8 @@ bool CObjectEntry::BuildVariation(const std::vector<const std::set<CStr>*>& comp
 	}
 
 	// delete old model, create new
-	CModel* model = new CModel(objectManager.GetSkeletonAnimManager(), m_Simulation);
-	delete m_Model;
-	m_Model = model;
-	model->SetMaterial(g_Renderer.GetMaterialManager().LoadMaterial(m_Base->m_Material));
-	model->GetMaterial().AddStaticUniform("objectColor", CVector4D(m_Color.r, m_Color.g, m_Color.b, m_Color.a));
-	model->InitModel(modeldef);
+	CMaterial material = g_Renderer.GetSceneRenderer().GetMaterialManager().LoadMaterial(m_Base->m_Material);
+	material.AddStaticUniform("objectColor", CVector4D(m_Color.r, m_Color.g, m_Color.b, m_Color.a));
 
 	if (m_Samplers.empty())
 		LOGERROR("Actor '%s' has no textures.", m_Base->GetIdentifier());
@@ -142,14 +147,18 @@ bool CObjectEntry::BuildVariation(const std::vector<const std::set<CStr>*>& comp
 	for (const CObjectBase::Samp& samp : m_Samplers)
 	{
 		CTextureProperties textureProps(samp.m_SamplerFile);
-		textureProps.SetWrap(GL_CLAMP_TO_EDGE);
+		textureProps.SetAddressMode(Renderer::Backend::Sampler::AddressMode::CLAMP_TO_EDGE);
 		CTexturePtr texture = g_Renderer.GetTextureManager().CreateTexture(textureProps);
 		// if we've loaded this model we're probably going to render it soon, so prefetch its texture.
 		// All textures are prefetched even in the fixed pipeline, including the normal maps etc.
 		// TODO: Should check which renderpath is selected and only preload the necessary textures.
 		texture->Prefetch();
-		model->GetMaterial().AddSampler(CMaterial::TextureSampler(samp.m_SamplerName, texture));
+		material.AddSampler(CMaterial::TextureSampler(samp.m_SamplerName, texture));
 	}
+
+	std::unique_ptr<CModel> newModel = std::make_unique<CModel>(m_Simulation, material, modeldef);
+	CModel* model = newModel.get();
+	m_Model = std::move(newModel);
 
 	for (const CStrIntern& requSampName : model->GetMaterial().GetRequiredSampler())
 	{
@@ -168,7 +177,7 @@ bool CObjectEntry::BuildVariation(const std::vector<const std::set<CStr>*>& comp
 
 		if (it->second.m_FileName.empty())
 			continue;
-		CSkeletonAnim* anim = model->BuildAnimation(
+		std::unique_ptr<CSkeletonAnim> anim = objectManager.GetSkeletonAnimManager().BuildAnimation(
 			it->second.m_FileName,
 			name,
 			it->second.m_ID,
@@ -178,13 +187,13 @@ bool CObjectEntry::BuildVariation(const std::vector<const std::set<CStr>*>& comp
 			it->second.m_ActionPos2,
 			it->second.m_SoundPos);
 		if (anim)
-			m_Animations.insert(std::make_pair(name, anim));
+			m_Animations.emplace(name, std::move(anim));
 	}
 
 	// ensure there's always an idle animation
 	if (m_Animations.find("idle") == m_Animations.end())
 	{
-		CSkeletonAnim* anim = new CSkeletonAnim();
+		std::unique_ptr<CSkeletonAnim> anim = std::make_unique<CSkeletonAnim>();
 		anim->m_Name = "idle";
 		anim->m_ID = "";
 		anim->m_AnimDef = NULL;
@@ -193,10 +202,10 @@ bool CObjectEntry::BuildVariation(const std::vector<const std::set<CStr>*>& comp
 		anim->m_ActionPos = 0.f;
 		anim->m_ActionPos2 = 0.f;
 		anim->m_SoundPos = 0.f;
-		m_Animations.insert(std::make_pair("idle", anim));
+		SkeletonAnimMap::const_iterator it = m_Animations.emplace("idle", std::move(anim));
 
 		// Ignore errors, since they're probably saying this is a non-animated model
-		model->SetAnimation(anim);
+		model->SetAnimation(it->second.get());
 	}
 	else
 	{
@@ -244,13 +253,13 @@ bool CObjectEntry::BuildVariation(const std::vector<const std::set<CStr>*>& comp
 		const SPropPoint* proppoint = modeldef->FindPropPoint(ppn.c_str());
 		if (proppoint)
 		{
-			CModelAbstract* propmodel = oe->m_Model->Clone();
-			if (isAmmo)
-				model->AddAmmoProp(proppoint, propmodel, oe);
-			else
-				model->AddProp(proppoint, propmodel, oe, prop.m_minHeight, prop.m_maxHeight, prop.m_selectable);
+			std::unique_ptr<CModelAbstract> propmodel = oe->m_Model->Clone();
 			if (propmodel->ToCModel())
 				propmodel->ToCModel()->SetAnimation(oe->GetRandomAnimation("idle"));
+			if (isAmmo)
+				model->AddAmmoProp(proppoint, std::move(propmodel), oe);
+			else
+				model->AddProp(proppoint, std::move(propmodel), oe, prop.m_minHeight, prop.m_maxHeight, prop.m_selectable);
 		}
 		else
 			LOGERROR("Failed to find matching prop point called \"%s\" in model \"%s\" for actor \"%s\"", ppn, m_ModelName.string8(), m_Base->GetIdentifier());
@@ -259,12 +268,12 @@ bool CObjectEntry::BuildVariation(const std::vector<const std::set<CStr>*>& comp
 	// Setup flags.
 	if (m_Base->m_Properties.m_CastShadows)
 	{
-		model->SetFlags(model->GetFlags() | MODELFLAG_CASTSHADOWS);
+		model->SetFlags(model->GetFlags() | ModelFlag::CAST_SHADOWS);
 	}
 
 	if (m_Base->m_Properties.m_FloatOnWater)
 	{
-		model->SetFlags(model->GetFlags() | MODELFLAG_FLOATONWATER);
+		model->SetFlags(model->GetFlags() | ModelFlag::FLOAT_ON_WATER);
 	}
 
 	return true;
@@ -301,7 +310,7 @@ std::vector<CSkeletonAnim*> CObjectEntry::GetAnimations(const CStr& animationNam
 	for (SkeletonAnimMap::const_iterator it = lower; it != upper; ++it)
 	{
 		if (ID.empty() || it->second->m_ID == ID)
-			anims.push_back(it->second);
+			anims.push_back(it->second.get());
 	}
 
 	if (anims.empty())
@@ -309,7 +318,7 @@ std::vector<CSkeletonAnim*> CObjectEntry::GetAnimations(const CStr& animationNam
 		lower = m_Animations.lower_bound("idle");
 		upper = m_Animations.upper_bound("idle");
 		for (SkeletonAnimMap::const_iterator it = lower; it != upper; ++it)
-			anims.push_back(it->second);
+			anims.push_back(it->second.get());
 	}
 
 	ENSURE(!anims.empty());

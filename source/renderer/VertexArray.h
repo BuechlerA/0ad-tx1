@@ -1,4 +1,4 @@
-/* Copyright (C) 2012 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,7 +18,19 @@
 #ifndef INCLUDED_VERTEXARRAY
 #define INCLUDED_VERTEXARRAY
 
+#include "lib/debug.h"
+#include "lib/posix/posix_types.h"
+#include "lib/types.h"
 #include "renderer/VertexBuffer.h"
+#include "renderer/VertexBufferManager.h"
+#include "renderer/backend/Format.h"
+#include "renderer/backend/IBuffer.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace Renderer::Backend { class IDeviceCommandContext; }
 
 // Iterator
 template<typename T>
@@ -127,29 +139,26 @@ private:
 // This class chooses the vertex layout at runtime, based on the attributes
 // that are actually needed.
 //
-// Note that this class will not allocate any OpenGL resources until one
+// Note that this class will not allocate any backend resources until one
 // of the Upload functions is called.
 class VertexArray
 {
 public:
 	struct Attribute
 	{
-		// Data type. Currently supported: GL_FLOAT, GL_SHORT, GL_UNSIGNED_SHORT, GL_UNSIGNED_BYTE.
-		GLenum type;
-		// How many elements per vertex (e.g. 3 for RGB, 2 for UV)
-		GLuint elems;
+		Renderer::Backend::Format format = Renderer::Backend::Format::UNDEFINED;
 
 		// Offset (in bytes) into a vertex structure (filled in by Layout())
-		size_t offset;
+		uint32_t offset = 0;
 
-		VertexArray* vertexArray;
+		VertexArray* vertexArray = nullptr;
 
-		Attribute() : type(0), elems(0), offset(0), vertexArray(0) { }
+		Attribute() {}
 
 		// Get an iterator over the backing store for the given attribute that
 		// initially points at the first vertex.
-		// Supported types T: CVector3D, CVector4D, float[2], SColor3ub, SColor4ub,
-		// u16, u16[2], u8, u8[4], short, short[2].
+		// Supported types T: CVector3D, CVector4D, float[2], SColor4ub,
+		// u16, u16[2], u8[4], short, short[2].
 		// This function verifies at runtime that the requested type T matches
 		// the attribute definition passed to AddAttribute().
 		template<typename T>
@@ -157,16 +166,21 @@ public:
 	};
 
 public:
-	VertexArray(GLenum usage, GLenum target = GL_ARRAY_BUFFER);
+	VertexArray(
+		const Renderer::Backend::IBuffer::Type type, const uint32_t usage);
 	~VertexArray();
 
 	// Set the number of vertices stored in the array
-	void SetNumVertices(size_t num);
+	void SetNumberOfVertices(const size_t numberOfVertices);
 	// Add vertex attributes
 	void AddAttribute(Attribute* attr);
 
-	size_t GetNumVertices() const { return m_NumVertices; }
-	size_t GetStride() const { return m_Stride; }
+	// Sets the minimum alignment for each attribute to have offsets multiples
+	// of `minimumAttributeAlignment`.
+	void SetMinimumAttributeAlignment(const uint32_t minimumAttributeAlignment);
+
+	size_t GetNumberOfVertices() const { return m_NumberOfVertices; }
+	uint32_t GetStride() const { return m_Stride; }
 
 	// Layout the vertex array format and create backing buffer in RAM.
 	// You must call Layout() after changing the number of vertices or
@@ -174,16 +188,20 @@ public:
 	// All vertex data is lost when a vertex array is re-layouted.
 	void Layout();
 	// (Re-)Upload the attributes of the vertex array from the backing store to
-	// the underlying VBO object.
+	// the underlying buffer.
 	void Upload();
 	// Make this vertex array's data available for the next series of calls to Bind
 	void PrepareForRendering();
-	// Bind this array, returns the base address for calls to glVertexPointer etc.
-	u8* Bind();
+
+	void UploadIfNeeded(Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
 
 	// If you know for certain that you'll never have to change the data again,
 	// call this to free some memory.
 	void FreeBackingStore();
+
+	Renderer::Backend::IBuffer* GetBuffer() { return m_VB ? m_VB->m_Owner->GetBuffer() : nullptr; }
+
+	uint32_t GetOffset() const { return m_VB ? m_VB->m_Index : 0; }
 
 private:
 	void Free();
@@ -191,30 +209,29 @@ private:
 	template<typename T>
 	VertexArrayIterator<T> MakeIterator(const Attribute* attr)
 	{
-		ENSURE(attr->type && attr->elems);
+		ENSURE(attr->format != Renderer::Backend::Format::UNDEFINED);
 		return VertexArrayIterator<T>(m_BackingStore + attr->offset, m_Stride);
 	}
 
-	GLenum m_Usage;
-	GLenum m_Target;
-	size_t m_NumVertices;
+	Renderer::Backend::IBuffer::Type m_Type;
+	uint32_t m_Usage{0};
+	uint32_t m_MinimumAttributeAlignment{0};
+	size_t m_NumberOfVertices{0};
 	std::vector<Attribute*> m_Attributes;
 
-	CVertexBuffer::VBChunk* m_VB;
-	size_t m_Stride;
-	char* m_BackingStore; // 16-byte aligned, to allow fast SSE access
+	CVertexBufferManager::Handle m_VB;
+	uint32_t m_Stride{0};
+	char* m_BackingStore{nullptr}; // 16-byte aligned, to allow fast SSE access
 };
 
 /**
  * A VertexArray that is specialised to handle 16-bit array indices.
- * Call Bind() and pass the return value to the indices parameter of
- * glDrawElements/glDrawRangeElements/glMultiDrawElements.
- * Use CVertexBuffer::Unbind() to unbind the array when done.
+ * Call UploadIfNeeded() before use in Draw/DrawIndexed.
  */
 class VertexIndexArray : public VertexArray
 {
 public:
-	VertexIndexArray(GLenum usage);
+	VertexIndexArray(const uint32_t usage);
 
 	/// Gets the iterator over the (only) attribute in this array, i.e. a u16.
 	VertexArrayIterator<u16> GetIterator() const;

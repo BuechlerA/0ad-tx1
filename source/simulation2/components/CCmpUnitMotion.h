@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,29 +18,44 @@
 #ifndef INCLUDED_CCMPUNITMOTION
 #define INCLUDED_CCMPUNITMOTION
 
-#include "simulation2/system/Component.h"
-#include "ICmpUnitMotion.h"
-
-#include "simulation2/components/CCmpUnitMotionManager.h"
-#include "simulation2/components/ICmpObstruction.h"
-#include "simulation2/components/ICmpObstructionManager.h"
-#include "simulation2/components/ICmpOwnership.h"
-#include "simulation2/components/ICmpPosition.h"
-#include "simulation2/components/ICmpPathfinder.h"
-#include "simulation2/components/ICmpRangeManager.h"
-#include "simulation2/components/ICmpValueModificationManager.h"
-#include "simulation2/components/ICmpVisual.h"
-#include "simulation2/helpers/Geometry.h"
-#include "simulation2/helpers/Render.h"
-#include "simulation2/MessageTypes.h"
-#include "simulation2/serialization/SerializedPathfinder.h"
-#include "simulation2/serialization/SerializedTypes.h"
-
+#include "graphics/Color.h"
 #include "graphics/Overlay.h"
+#include "lib/debug.h"
+#include "lib/types.h"
+#include "maths/Fixed.h"
 #include "maths/FixedVector2D.h"
+#include "maths/FixedVector3D.h"
+#include "maths/MathUtil.h"
 #include "ps/CLogger.h"
 #include "ps/Profile.h"
 #include "renderer/Scene.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/components/CCmpUnitMotionManager.h"
+#include "simulation2/components/ICmpObstruction.h"
+#include "simulation2/components/ICmpObstructionManager.h"
+#include "simulation2/components/ICmpPathfinder.h"
+#include "simulation2/components/ICmpPosition.h"
+#include "simulation2/components/ICmpUnitMotion.h"
+#include "simulation2/components/ICmpUnitMotionManager.h"
+#include "simulation2/components/ICmpValueModificationManager.h"
+#include "simulation2/components/ICmpVisual.h"
+#include "simulation2/helpers/PathGoal.h"
+#include "simulation2/helpers/Pathfinding.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/helpers/Render.h"
+#include "simulation2/serialization/SerializeTemplates.h"
+#include "simulation2/serialization/SerializedPathfinder.h"
+#include "simulation2/serialization/SerializedTypes.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
+#include "simulation2/system/Message.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
 
 // NB: this implementation of ICmpUnitMotion is very tightly coupled with UnitMotionManager.
 // As such, both are compiled in the same TU.
@@ -99,7 +114,6 @@ constexpr u8 KNOWN_IMPERFECT_PATH_RESET_COUNTDOWN = 12;
  * However, too high means units will look idle for a long time when they are failing to move.
  * TODO: if UnitMotion could send differentiated "unreachable" and "currently stuck" failing messages,
  * this could probably be lowered.
- * TODO: when unit pushing is implemented, this number can probably be lowered.
  */
 constexpr u8 MAX_FAILED_MOVEMENTS = 35;
 
@@ -153,7 +167,7 @@ public:
 
 	bool m_IsFormationController;
 
-	fixed m_TemplateWalkSpeed, m_TemplateRunMultiplier;
+	fixed m_TemplateWalkSpeed, m_TemplateRunMultiplier, m_TemplateAcceleration, m_TemplateWeight;
 	pass_class_t m_PassClass;
 	std::string m_PassClassName;
 
@@ -225,8 +239,15 @@ public:
 	// This caches the resulting speed from m_WalkSpeed * m_SpeedMultiplier for convenience.
 	fixed m_Speed;
 
-	// Current mean speed (over the last turn).
-	fixed m_CurSpeed;
+	// Mean speed over the last turn.
+	fixed m_LastTurnSpeed;
+
+	// The speed achieved at the end of the current turn.
+	fixed m_CurrentSpeed;
+
+	fixed m_InstantTurnAngle;
+
+	fixed m_Acceleration;
 
 	// Currently active paths (storing waypoints in reverse order).
 	// The last item in each path is the point we're currently heading towards.
@@ -244,16 +265,25 @@ public:
 			"<element name='FormationController'>"
 				"<data type='boolean'/>"
 			"</element>"
-			"<element name='WalkSpeed' a:help='Basic movement speed (in metres per second)'>"
+			"<element name='WalkSpeed' a:help='Basic movement speed (in meters per second).'>"
 				"<ref name='positiveDecimal'/>"
 			"</element>"
 			"<optional>"
-				"<element name='RunMultiplier' a:help='How much faster the unit goes when running (as a multiple of walk speed)'>"
+				"<element name='RunMultiplier' a:help='How much faster the unit goes when running (as a multiple of walk speed).'>"
 					"<ref name='positiveDecimal'/>"
 				"</element>"
 			"</optional>"
-			"<element name='PassabilityClass' a:help='Identifies the terrain passability class (values are defined in special/pathfinder.xml)'>"
+			"<element name='InstantTurnAngle' a:help='Angle we can turn instantly. Any value greater than pi will disable turning times. Avoid zero since it stops the entity every turn.'>"
+				"<ref name='positiveDecimal'/>"
+			"</element>"
+			"<element name='Acceleration' a:help='Acceleration (in meters per second^2).'>"
+				"<ref name='positiveDecimal'/>"
+			"</element>"
+			"<element name='PassabilityClass' a:help='Identifies the terrain passability class (values are defined in special/pathfinder.xml).'>"
 				"<text/>"
+			"</element>"
+			"<element name='Weight' a:help='Makes this unit both push harder and harder to push. 10 is considered the base value.'>"
+				"<ref name='positiveDecimal'/>"
 			"</element>"
 			"<optional>"
 				"<element name='DisablePushing'>"
@@ -262,7 +292,7 @@ public:
 			"</optional>";
 	}
 
-	virtual void Init(const CParamNode& paramNode)
+	void Init(const CParamNode& paramNode) override
 	{
 		m_IsFormationController = paramNode.GetChild("FormationController").ToBool();
 
@@ -270,39 +300,38 @@ public:
 
 		m_WalkSpeed = m_TemplateWalkSpeed = m_Speed = paramNode.GetChild("WalkSpeed").ToFixed();
 		m_SpeedMultiplier = fixed::FromInt(1);
-		m_CurSpeed = fixed::Zero();
+		m_LastTurnSpeed = m_CurrentSpeed = fixed::Zero();
 
 		m_RunMultiplier = m_TemplateRunMultiplier = fixed::FromInt(1);
 		if (paramNode.GetChild("RunMultiplier").IsOk())
 			m_RunMultiplier = m_TemplateRunMultiplier = paramNode.GetChild("RunMultiplier").ToFixed();
 
-		CmpPtr<ICmpPathfinder> cmpPathfinder(GetSystemEntity());
-		if (cmpPathfinder)
-		{
-			m_PassClassName = paramNode.GetChild("PassabilityClass").ToString();
-			m_PassClass = cmpPathfinder->GetPassabilityClass(m_PassClassName);
-			m_Clearance = cmpPathfinder->GetClearance(m_PassClass);
+		m_InstantTurnAngle = paramNode.GetChild("InstantTurnAngle").ToFixed();
 
-			CmpPtr<ICmpObstruction> cmpObstruction(GetEntityHandle());
-			if (cmpObstruction)
-			{
-				cmpObstruction->SetUnitClearance(m_Clearance);
-				m_BlockMovement = cmpObstruction->GetBlockMovementFlag(true);
-			}
-		}
+		m_Acceleration = m_TemplateAcceleration = paramNode.GetChild("Acceleration").ToFixed();
+
+		m_TemplateWeight = paramNode.GetChild("Weight").ToFixed();
+
+		m_PassClassName = paramNode.GetChild("PassabilityClass").ToString();
+		SetPassabilityData(m_PassClassName);
+
+		CmpPtr<ICmpObstruction> cmpObstruction(GetEntityHandle());
+		if (cmpObstruction)
+			m_BlockMovement = cmpObstruction->GetBlockMovementFlag(true);
 
 		SetParticipateInPushing(!paramNode.GetChild("DisablePushing").IsOk() || !paramNode.GetChild("DisablePushing").ToBool());
 
 		m_DebugOverlayEnabled = false;
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
 	template<typename S>
 	void SerializeCommon(S& serialize)
 	{
+		// m_Clearance and m_PassClass are constructed from this.
 		serialize.StringASCII("pass class", m_PassClassName, 0, 64);
 
 		serialize.NumberU32_Unbounded("ticket", m_ExpectedPathTicket.m_Ticket);
@@ -322,7 +351,12 @@ public:
 
 		serialize.NumberFixed_Unbounded("speed multiplier", m_SpeedMultiplier);
 
-		serialize.NumberFixed_Unbounded("current speed", m_CurSpeed);
+		serialize.NumberFixed_Unbounded("last turn speed", m_LastTurnSpeed);
+		serialize.NumberFixed_Unbounded("current speed", m_CurrentSpeed);
+
+		serialize.NumberFixed_Unbounded("instant turn angle", m_InstantTurnAngle);
+
+		serialize.NumberFixed_Unbounded("acceleration", m_Acceleration);
 
 		serialize.Bool("facePointAfterMove", m_FacePointAfterMove);
 		serialize.Bool("pushing", m_Pushing);
@@ -331,27 +365,25 @@ public:
 		Serializer(serialize, "short path", m_ShortPath.m_Waypoints);
 	}
 
-	virtual void Serialize(ISerializer& serialize)
+	void Serialize(ISerializer& serialize) override
 	{
 		SerializeCommon(serialize);
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize)
+	void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize) override
 	{
 		Init(paramNode);
 
 		SerializeCommon(deserialize);
 
-		CmpPtr<ICmpPathfinder> cmpPathfinder(GetSystemEntity());
-		if (cmpPathfinder)
-			m_PassClass = cmpPathfinder->GetPassabilityClass(m_PassClassName);
+		SetPassabilityData(m_PassClassName);
 
 		CmpPtr<ICmpObstruction> cmpObstruction(GetEntityHandle());
 		if (cmpObstruction)
 			m_BlockMovement = cmpObstruction->GetBlockMovementFlag(false);
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{
@@ -392,7 +424,7 @@ public:
 			const CMessageValueModification& msgData = static_cast<const CMessageValueModification&> (msg);
 			if (msgData.component != L"UnitMotion")
 				break;
-			FALLTHROUGH;
+			[[fallthrough]];
 		}
 		case MT_OwnershipChanged:
 		{
@@ -402,8 +434,6 @@ public:
 		case MT_Deserialized:
 		{
 			OnValueModification();
-			if (!ENTITY_IS_LOCAL(GetEntityId()))
-				CmpPtr<ICmpUnitMotionManager>(GetSystemEntity())->Register(this, GetEntityId(), m_IsFormationController);
 			break;
 		}
 		}
@@ -415,38 +445,38 @@ public:
 		GetSimContext().GetComponentManager().DynamicSubscriptionNonsync(MT_RenderSubmit, this, needRender);
 	}
 
-	virtual bool IsMoveRequested() const
+	bool IsMoveRequested() const override
 	{
 		return m_MoveRequest.m_Type != MoveRequest::NONE;
 	}
 
-	virtual fixed GetSpeedMultiplier() const
+	fixed GetSpeedMultiplier() const override
 	{
 		return m_SpeedMultiplier;
 	}
 
-	virtual void SetSpeedMultiplier(fixed multiplier)
+	void SetSpeedMultiplier(fixed multiplier) override
 	{
 		m_SpeedMultiplier = std::min(multiplier, m_RunMultiplier);
 		m_Speed = m_SpeedMultiplier.Multiply(GetWalkSpeed());
 	}
 
-	virtual fixed GetSpeed() const
+	fixed GetSpeed() const override
 	{
 		return m_Speed;
 	}
 
-	virtual fixed GetWalkSpeed() const
+	fixed GetWalkSpeed() const override
 	{
 		return m_WalkSpeed;
 	}
 
-	virtual fixed GetRunMultiplier() const
+	fixed GetRunMultiplier() const override
 	{
 		return m_RunMultiplier;
 	}
 
-	virtual CFixedVector2D EstimateFuturePosition(const fixed dt) const
+	CFixedVector2D EstimateFuturePosition(const fixed dt) const override
 	{
 		CmpPtr<ICmpPosition> cmpPosition(GetEntityHandle());
 		if (!cmpPosition || !cmpPosition->IsInWorld())
@@ -456,85 +486,102 @@ public:
 
 		CFixedVector2D pos = cmpPosition->GetPosition2D();
 		entity_angle_t angle = cmpPosition->GetRotation().Y;
-
+		fixed speed = m_CurrentSpeed;
 		// Copy the path so we don't change it.
 		WaypointPath shortPath = m_ShortPath;
 		WaypointPath longPath = m_LongPath;
 
-		PerformMove(dt, cmpPosition->GetTurnRate(), shortPath, longPath, pos, angle);
+		PerformMove(dt, cmpPosition->GetTurnRate(), shortPath, longPath, pos, speed, angle, 0);
 		return pos;
 	}
 
-	virtual pass_class_t GetPassabilityClass() const
+	fixed GetAcceleration() const override
+	{
+		return m_Acceleration;
+	}
+
+	void SetAcceleration(fixed acceleration) override
+	{
+		m_Acceleration = acceleration;
+	}
+
+	virtual entity_pos_t GetWeight() const
+	{
+		return m_TemplateWeight;
+	}
+
+	pass_class_t GetPassabilityClass() const override
 	{
 		return m_PassClass;
 	}
 
-	virtual std::string GetPassabilityClassName() const
+	std::string GetPassabilityClassName() const override
 	{
 		return m_PassClassName;
 	}
 
-	virtual void SetPassabilityClassName(const std::string& passClassName)
+	void SetPassabilityClassName(const std::string& passClassName) override
 	{
-		m_PassClassName = passClassName;
-		CmpPtr<ICmpPathfinder> cmpPathfinder(GetSystemEntity());
-		if (cmpPathfinder)
-			m_PassClass = cmpPathfinder->GetPassabilityClass(passClassName);
+		if (!m_IsFormationController)
+		{
+			LOGWARNING("Only formation controllers can change their passability class");
+			return;
+		}
+		SetPassabilityData(passClassName);
 	}
 
-	virtual fixed GetCurrentSpeed() const
+	fixed GetCurrentSpeed() const override
 	{
-		return m_CurSpeed;
+		return m_CurrentSpeed;
 	}
 
-	virtual void SetFacePointAfterMove(bool facePointAfterMove)
+	void SetFacePointAfterMove(bool facePointAfterMove) override
 	{
 		m_FacePointAfterMove = facePointAfterMove;
 	}
 
-	virtual bool GetFacePointAfterMove() const
+	bool GetFacePointAfterMove() const override
 	{
 		return m_FacePointAfterMove;
 	}
 
-	virtual void SetDebugOverlay(bool enabled)
+	void SetDebugOverlay(bool enabled) override
 	{
 		m_DebugOverlayEnabled = enabled;
 		UpdateMessageSubscriptions();
 	}
 
-	virtual bool MoveToPointRange(entity_pos_t x, entity_pos_t z, entity_pos_t minRange, entity_pos_t maxRange)
+	bool MoveToPointRange(entity_pos_t x, entity_pos_t z, entity_pos_t minRange, entity_pos_t maxRange) override
 	{
 		return MoveTo(MoveRequest(CFixedVector2D(x, z), minRange, maxRange));
 	}
 
-	virtual bool MoveToTargetRange(entity_id_t target, entity_pos_t minRange, entity_pos_t maxRange)
+	bool MoveToTargetRange(entity_id_t target, entity_pos_t minRange, entity_pos_t maxRange) override
 	{
 		return MoveTo(MoveRequest(target, minRange, maxRange));
 	}
 
-	virtual void MoveToFormationOffset(entity_id_t controller, entity_pos_t x, entity_pos_t z)
+	void MoveToFormationOffset(entity_id_t controller, entity_pos_t x, entity_pos_t z) override
 	{
 		// Pass the controller to the move request anyways.
 		MoveTo(MoveRequest(controller, CFixedVector2D(x, z)));
 	}
 
-	virtual void SetMemberOfFormation(entity_id_t controller)
+	void SetMemberOfFormation(entity_id_t controller) override
 	{
 		m_FormationController = controller;
 	}
 
-	virtual bool IsTargetRangeReachable(entity_id_t target, entity_pos_t minRange, entity_pos_t maxRange);
+	bool IsTargetRangeReachable(entity_id_t target, entity_pos_t minRange, entity_pos_t maxRange) override;
 
-	virtual void FaceTowardsPoint(entity_pos_t x, entity_pos_t z);
+	void FaceTowardsPoint(entity_pos_t x, entity_pos_t z) override;
 
 	/**
 	 * Clears the current MoveRequest - the unit will stop and no longer try and move.
 	 * This should never be called from UnitMotion, since MoveToX orders are given
 	 * by other components - these components should also decide when to stop.
 	 */
-	virtual void StopMoving()
+	void StopMoving() override
 	{
 		if (m_FacePointAfterMove)
 		{
@@ -553,7 +600,7 @@ public:
 		m_ShortPath.m_Waypoints.clear();
 	}
 
-	virtual entity_pos_t GetUnitClearance() const
+	entity_pos_t GetUnitClearance() const override
 	{
 		return m_Clearance;
 	}
@@ -584,6 +631,21 @@ private:
 	{
 		CmpPtr<ICmpUnitMotionManager> cmpUnitMotionManager(GetSystemEntity());
 		m_Pushing = pushing && cmpUnitMotionManager->IsPushingActivated();
+	}
+
+	void SetPassabilityData(const std::string& passClassName)
+	{
+		m_PassClassName = passClassName;
+		CmpPtr<ICmpPathfinder> cmpPathfinder(GetSystemEntity());
+		if (cmpPathfinder)
+		{
+			m_PassClass = cmpPathfinder->GetPassabilityClass(passClassName);
+			m_Clearance = cmpPathfinder->GetClearance(m_PassClass);
+
+			CmpPtr<ICmpObstruction> cmpObstruction(GetEntityHandle());
+			if (cmpObstruction)
+				cmpObstruction->SetUnitClearance(m_Clearance);
+		}
 	}
 
 	/**
@@ -709,25 +771,20 @@ private:
 	void Move(CCmpUnitMotionManager::MotionState& state, fixed dt);
 	void PostMove(CCmpUnitMotionManager::MotionState& state, fixed dt);
 
-	/**
-	 * Returns true if we are possibly at our destination.
-	 * Since the concept of being at destination is dependent on why the move was requested,
-	 * UnitMotion can only ever hint about this, hence the conditional tone.
-	 */
-	bool PossiblyAtDestination() const;
+	bool PossiblyAtDestination() const override;
 
 	/**
 	 * Process the move the unit will do this turn.
 	 * This does not send actually change the position.
 	 * @returns true if the move was obstructed.
 	 */
-	bool PerformMove(fixed dt, const fixed& turnRate, WaypointPath& shortPath, WaypointPath& longPath, CFixedVector2D& pos, entity_angle_t& angle) const;
+	bool PerformMove(fixed dt, const fixed& turnRate, WaypointPath& shortPath, WaypointPath& longPath, CFixedVector2D& pos, fixed& speed, entity_angle_t& angle, uint8_t pushingPressure) const;
 
 	/**
 	 * Update other components on our speed.
 	 * (For performance, this should try to avoid sending messages).
 	 */
-	void UpdateMovementState(entity_pos_t speed);
+	void UpdateMovementState(entity_pos_t speed, entity_pos_t meanSpeed);
 
 	/**
 	 * React if our move was obstructed.
@@ -993,7 +1050,7 @@ void CCmpUnitMotion::PreMove(CCmpUnitMotionManager::MotionState& state)
 
 	// If we were idle and will still be, no need for an update.
 	state.needUpdate = state.cmpPosition->IsInWorld() &&
-		(m_CurSpeed != fixed::Zero() || m_MoveRequest.m_Type != MoveRequest::NONE);
+		(m_CurrentSpeed != fixed::Zero() || m_LastTurnSpeed != fixed::Zero() || m_MoveRequest.m_Type != MoveRequest::NONE);
 
 	if (!m_BlockMovement)
 		return;
@@ -1017,7 +1074,7 @@ void CCmpUnitMotion::Move(CCmpUnitMotionManager::MotionState& state, fixed dt)
 	// to it, then throw away our current path and go straight to it.
 	state.wentStraight = TryGoingStraightToTarget(state.initialPos, true);
 
-	state.wasObstructed = PerformMove(dt, state.cmpPosition->GetTurnRate(), m_ShortPath, m_LongPath, state.pos, state.angle);
+	state.wasObstructed = PerformMove(dt, state.cmpPosition->GetTurnRate(), m_ShortPath, m_LongPath, state.pos, state.speed, state.angle, state.pushingPressure);
 }
 
 void CCmpUnitMotion::PostMove(CCmpUnitMotionManager::MotionState& state, fixed dt)
@@ -1027,21 +1084,16 @@ void CCmpUnitMotion::PostMove(CCmpUnitMotionManager::MotionState& state, fixed d
 	{
 		if (state.angle != state.initialAngle)
 			state.cmpPosition->TurnTo(state.angle);
-		UpdateMovementState(fixed::Zero());
+		UpdateMovementState(fixed::Zero(), fixed::Zero());
 	}
 	else
 	{
 		// Update the Position component after our movement (if we actually moved anywhere)
 		CFixedVector2D offset = state.pos - state.initialPos;
-		// When moving always set the angle in the direction of the movement,
-		// if we are not trying to move, assume this is pushing-related movement,
-		// and maintain the current angle instead.
-		if (IsMoveRequested())
-			state.angle = atan2_approx(offset.X, offset.Y);
 		state.cmpPosition->MoveAndTurnTo(state.pos.X, state.pos.Y, state.angle);
 
 		// Calculate the mean speed over this past turn.
-		UpdateMovementState(offset.Length() / dt);
+		UpdateMovementState(state.speed, offset.Length() / dt);
 	}
 
 	if (state.wasObstructed && HandleObstructedMove(state.pos != state.initialPos))
@@ -1049,13 +1101,47 @@ void CCmpUnitMotion::PostMove(CCmpUnitMotionManager::MotionState& state, fixed d
 	else if (!state.wasObstructed && state.pos != state.initialPos)
 		m_FailedMovements = 0;
 
+	const bool needPathUpdate{PathingUpdateNeeded(state.pos)};
+
+	// If we're following a long-path, check if we might run into units in advance, to smoothe motion.
+	if (!needPathUpdate && !state.wasObstructed && m_LongPath.m_Waypoints.size() >= 1 && m_ShortPath.m_Waypoints.empty())
+	{
+		ICmpObstructionManager::tag_t specificIgnore;
+		if (m_MoveRequest.m_Type == MoveRequest::ENTITY)
+		{
+			CmpPtr<ICmpObstruction> cmpTargetObstruction(GetSimContext(), m_MoveRequest.m_Entity);
+			if (cmpTargetObstruction)
+				specificIgnore = cmpTargetObstruction->GetObstruction();
+		}
+		CmpPtr<ICmpObstructionManager> cmpObstructionManager(GetSystemEntity());
+		if (cmpObstructionManager && cmpObstructionManager->TestUnitLine(GetObstructionFilter(specificIgnore),
+			state.pos.X, state.pos.Y, m_LongPath.m_Waypoints.back().x, m_LongPath.m_Waypoints.back().z, m_Clearance, true))
+		{
+			// We will run into something: request a new short path.
+			// If we have several waypoints left, aim for the one after next directly.
+			// (This is mostly because the obstruction might be at the waypoint, and the end is kind of treated specially).
+			// Else just path to the goal.
+			if (m_LongPath.m_Waypoints.size() > 1) {
+				fixed radius = Pathfinding::NAVCELL_SIZE * 2;
+				m_LongPath.m_Waypoints.pop_back();
+				PathGoal subgoal = { PathGoal::CIRCLE, m_LongPath.m_Waypoints.back().x, m_LongPath.m_Waypoints.back().z, radius };
+				RequestShortPath(state.pos, subgoal, false);
+			} else {
+				// If we only have one waypoint left, request a short path to the waypoint itself.
+				PathGoal goal;
+				if (ComputeGoal(goal, m_MoveRequest))
+					RequestShortPath(state.pos, goal, false);
+			}
+		}
+	}
+
 	// If we moved straight, and didn't quite finish the path, reset - we'll update it next turn if still OK.
 	if (state.wentStraight && !state.wasObstructed)
 		m_ShortPath.m_Waypoints.clear();
 
 	// We may need to recompute our path sometimes (e.g. if our target moves).
 	// Since we request paths asynchronously anyways, this does not need to be done before moving.
-	if (!state.wentStraight && PathingUpdateNeeded(state.pos))
+	if (!state.wentStraight && needPathUpdate)
 	{
 		PathGoal goal;
 		if (ComputeGoal(goal, m_MoveRequest))
@@ -1094,7 +1180,7 @@ bool CCmpUnitMotion::PossiblyAtDestination() const
 	return false;
 }
 
-bool CCmpUnitMotion::PerformMove(fixed dt, const fixed& turnRate, WaypointPath& shortPath, WaypointPath& longPath, CFixedVector2D& pos, entity_angle_t& angle) const
+bool CCmpUnitMotion::PerformMove(fixed dt, const fixed& turnRate, WaypointPath& shortPath, WaypointPath& longPath, CFixedVector2D& pos, fixed& speed, entity_angle_t& angle, uint8_t pushingPressure) const
 {
 	// If there are no waypoint, behave as though we were obstructed and let HandleObstructedMove handle it.
 	if (shortPath.m_Waypoints.empty() && longPath.m_Waypoints.empty())
@@ -1106,11 +1192,6 @@ bool CCmpUnitMotion::PerformMove(fixed dt, const fixed& turnRate, WaypointPath& 
 	while (angle < -entity_angle_t::Pi())
 		angle += entity_angle_t::Pi() * 2;
 
-	// TODO: there's some asymmetry here when units look at other
-	// units' positions - the result will depend on the order of execution.
-	// Maybe we should split the updates into multiple phases to minimise
-	// that problem.
-
 	CmpPtr<ICmpPathfinder> cmpPathfinder(GetSystemEntity());
 	ENSURE(cmpPathfinder);
 
@@ -1119,13 +1200,30 @@ bool CCmpUnitMotion::PerformMove(fixed dt, const fixed& turnRate, WaypointPath& 
 	if (IsMovingAsFormation())
 		basicSpeed = m_Speed.Multiply(m_RunMultiplier);
 
-	// Find the speed factor of the underlying terrain.
-	// (We only care about the tile we start on - it doesn't matter if we're moving
-	// partially onto a much slower/faster tile).
-	// TODO: Terrain-dependent speeds are not currently supported.
-	fixed terrainSpeed = fixed::FromInt(1);
+	// If pushing pressure is applied, slow the unit down.
+	if (pushingPressure)
+	{
+		// Values below this pressure don't slow the unit down (avoids slowing groups down).
+		constexpr int pressureMinThreshold = 10;
 
-	fixed maxSpeed = basicSpeed.Multiply(terrainSpeed);
+		// Lower speed up to a floor to prevent units from getting stopped.
+		// This helped pushing particularly for fast units, since they'll end up slowing down.
+		constexpr int maxPressure = CCmpUnitMotionManager::MAX_PRESSURE - pressureMinThreshold - 80;
+		constexpr entity_pos_t floorSpeed = entity_pos_t::FromFraction(3, 2);
+		static_assert(maxPressure > 0);
+
+		uint8_t slowdown = maxPressure - std::min(maxPressure, std::max(0, pushingPressure - pressureMinThreshold));
+		basicSpeed = basicSpeed.Multiply(fixed::FromInt(slowdown) / maxPressure);
+		// NB: lowering this too much will make the units behave a lot like viscous fluid
+		// when the density becomes extreme. While perhaps realistic (and kind of neat),
+		// it's not very helpful for gameplay. Empirically, a value of 1.5 avoids most of the effect
+		// while still slowing down movement significantly, and seems like a good balance.
+		// Min with the template speed to allow units that are explicitly absurdly slow.
+		basicSpeed = std::max(std::min(m_TemplateWalkSpeed, floorSpeed), basicSpeed);
+	}
+
+	// TODO: would be nice to support terrain-dependent speed again.
+	fixed maxSpeed = basicSpeed;
 
 	fixed timeLeft = dt;
 	fixed zero = fixed::Zero();
@@ -1151,21 +1249,27 @@ bool CCmpUnitMotion::PerformMove(fixed dt, const fixed& turnRate, WaypointPath& 
 			target = CFixedVector2D(shortPath.m_Waypoints.back().x, shortPath.m_Waypoints.back().z);
 
 		CFixedVector2D offset = target - pos;
+
 		if (turnRate > zero && !offset.IsZero())
 		{
-			fixed maxRotation = turnRate.Multiply(timeLeft);
 			fixed angleDiff = angle - atan2_approx(offset.X, offset.Y);
-			if (angleDiff != zero)
+			fixed absoluteAngleDiff = angleDiff.Absolute();
+			if (absoluteAngleDiff > entity_angle_t::Pi())
+				absoluteAngleDiff = entity_angle_t::Pi() * 2 - absoluteAngleDiff;
+
+			// We only rotate to the instantTurnAngle angle. The rest we rotate during movement.
+			if (absoluteAngleDiff > m_InstantTurnAngle)
 			{
-				fixed absoluteAngleDiff = angleDiff.Absolute();
-				if (absoluteAngleDiff > entity_angle_t::Pi())
-					absoluteAngleDiff = entity_angle_t::Pi() * 2 - absoluteAngleDiff;
+				// Stop moving when rotating this far.
+				speed = zero;
+
+				fixed maxRotation = turnRate.Multiply(timeLeft);
 
 				// Figure out whether rotating will increase or decrease the angle, and how far we need to rotate in that direction.
 				int direction = (entity_angle_t::Zero() < angleDiff && angleDiff <= entity_angle_t::Pi()) || angleDiff < -entity_angle_t::Pi() ? -1 : 1;
 
 				// Can't rotate far enough, just rotate in the correct direction.
-				if (absoluteAngleDiff > maxRotation)
+				if (absoluteAngleDiff - m_InstantTurnAngle > maxRotation)
 				{
 					angle += maxRotation * direction;
 					if (angle * direction > entity_angle_t::Pi())
@@ -1174,13 +1278,22 @@ bool CCmpUnitMotion::PerformMove(fixed dt, const fixed& turnRate, WaypointPath& 
 				}
 				// Rotate towards the next waypoint and continue moving.
 				angle = atan2_approx(offset.X, offset.Y);
-				// Give some 'free' rotation for angles below 0.5 radians.
-				timeLeft = (std::min(maxRotation, maxRotation - absoluteAngleDiff + fixed::FromInt(1)/2)) / turnRate;
+				timeLeft = std::min(maxRotation, maxRotation - absoluteAngleDiff + m_InstantTurnAngle) / turnRate;
+			}
+			else
+			{
+				// Modify the speed depending on the angle difference.
+				fixed sin, cos;
+				sincos_approx(angleDiff, sin, cos);
+				speed = speed.Multiply(cos);
+				angle = atan2_approx(offset.X, offset.Y);
 			}
 		}
 
 		// Work out how far we can travel in timeLeft.
-		fixed maxdist = maxSpeed.Multiply(timeLeft);
+		fixed accelTime = std::min(timeLeft, (maxSpeed - speed) / m_Acceleration);
+		fixed accelDist = speed.Multiply(accelTime) + accelTime.Square().Multiply(m_Acceleration) / 2;
+		fixed maxdist = accelDist + maxSpeed.Multiply(timeLeft - accelTime);
 
 		// If the target is close, we can move there directly.
 		fixed offsetLength = offset.Length();
@@ -1191,7 +1304,20 @@ bool CCmpUnitMotion::PerformMove(fixed dt, const fixed& turnRate, WaypointPath& 
 				pos = target;
 
 				// Spend the rest of the time heading towards the next waypoint.
-				timeLeft = (maxdist - offsetLength) / maxSpeed;
+				// Either we still need to accelerate after, or we have reached maxSpeed.
+ 				// The former is much less likely than the latter: usually we can reach
+				// maxSpeed within one waypoint. So the Sqrt is not too bad.
+				if (offsetLength <= accelDist)
+				{
+					fixed requiredTime = (-speed + (speed.Square() + offsetLength.Multiply(m_Acceleration).Multiply(fixed::FromInt(2))).Sqrt()) / m_Acceleration;
+					timeLeft -= requiredTime;
+					speed += m_Acceleration.Multiply(requiredTime);
+				}
+				else
+				{
+					timeLeft -= accelTime + (offsetLength - accelDist) / maxSpeed;
+					speed = maxSpeed;
+				}
 
 				if (shortPath.m_Waypoints.empty())
 					longPath.m_Waypoints.pop_back();
@@ -1212,6 +1338,8 @@ bool CCmpUnitMotion::PerformMove(fixed dt, const fixed& turnRate, WaypointPath& 
 			offset.Normalize(maxdist);
 			target = pos + offset;
 
+			speed = std::min(maxSpeed, speed + m_Acceleration.Multiply(timeLeft));
+
 			if (cmpPathfinder->CheckMovement(GetObstructionFilter(specificIgnore), pos.X, pos.Y, target.X, target.Y, m_Clearance, m_PassClass))
 				pos = target;
 			else
@@ -1223,18 +1351,19 @@ bool CCmpUnitMotion::PerformMove(fixed dt, const fixed& turnRate, WaypointPath& 
 	return false;
 }
 
-void CCmpUnitMotion::UpdateMovementState(entity_pos_t speed)
+void CCmpUnitMotion::UpdateMovementState(entity_pos_t speed, entity_pos_t meanSpeed)
 {
 	CmpPtr<ICmpVisual> cmpVisual(GetEntityHandle());
 	if (cmpVisual)
 	{
-		if (speed == fixed::Zero())
+		if (meanSpeed == fixed::Zero())
 			cmpVisual->SelectMovementAnimation("idle", fixed::FromInt(1));
 		else
-			cmpVisual->SelectMovementAnimation(speed > (m_WalkSpeed / 2).Multiply(m_RunMultiplier + fixed::FromInt(1)) ? "run" : "walk", speed);
+			cmpVisual->SelectMovementAnimation(meanSpeed > (m_WalkSpeed / 2).Multiply(m_RunMultiplier + fixed::FromInt(1)) ? "run" : "walk", meanSpeed);
 	}
 
-	m_CurSpeed = speed;
+	m_LastTurnSpeed = meanSpeed;
+	m_CurrentSpeed = speed;
 }
 
 bool CCmpUnitMotion::HandleObstructedMove(bool moved)
@@ -1570,8 +1699,6 @@ bool CCmpUnitMotion::ComputeGoal(PathGoal& out, const MoveRequest& moveRequest) 
 	CmpPtr<ICmpObstructionManager> cmpObstructionManager(GetSystemEntity());
 	ENSURE(cmpObstructionManager);
 
-	entity_pos_t distance = cmpObstructionManager->DistanceBetweenShapes(obstruction, targetObstruction);
-
 	out.x = targetObstruction.x;
 	out.z = targetObstruction.z;
 	out.hw = targetObstruction.hw;
@@ -1587,6 +1714,8 @@ bool CCmpUnitMotion::ComputeGoal(PathGoal& out, const MoveRequest& moveRequest) 
 		out.type = PathGoal::POINT;
 		return true;
 	}
+
+	entity_pos_t distance = cmpObstructionManager->DistanceBetweenShapes(obstruction, targetObstruction);
 
 	entity_pos_t circleRadius = CFixedVector2D(targetObstruction.hw, targetObstruction.hh).Length();
 
@@ -1731,7 +1860,7 @@ void CCmpUnitMotion::RequestShortPath(const CFixedVector2D &from, const PathGoal
 	}
 
 	m_ExpectedPathTicket.m_Type = Ticket::SHORT_PATH;
-	m_ExpectedPathTicket.m_Ticket = cmpPathfinder->ComputeShortPathAsync(from.X, from.Y, m_Clearance, searchRange, goal, m_PassClass, true, GetGroup(), GetEntityId());
+	m_ExpectedPathTicket.m_Ticket = cmpPathfinder->ComputeShortPathAsync(from.X, from.Y, m_Clearance, searchRange, goal, m_PassClass, ShouldCollideWithMovingUnits(), GetGroup(), GetEntityId());
 }
 
 bool CCmpUnitMotion::MoveTo(MoveRequest request)

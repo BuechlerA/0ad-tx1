@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2026 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -21,12 +21,21 @@
 
 #include "graphics/FontMetrics.h"
 #include "gui/CGUI.h"
+#include "gui/CGUISprite.h"
 #include "gui/ObjectBases/IGUIObject.h"
+#include "gui/SGUIIcon.h"
+#include "lib/debug.h"
+#include "lib/types.h"
 #include "lib/utf8.h"
+#include "maths/Rect.h"
 #include "ps/CLogger.h"
+#include "ps/CStrIntern.h"
 
 #include <algorithm>
 #include <array>
+#include <utility>
+
+struct CGUIColor;
 
 // List of word delimiter bounds
 // The list contains ranges of word delimiters. The odd indexed chars are the start
@@ -48,6 +57,7 @@ void CGUIString::SFeedback::Reset()
 	m_SpriteCalls.clear();
 	m_Size = CSize2D();
 	m_NewLine = false;
+	m_EndsWithSpace = false;
 }
 
 void CGUIString::GenerateTextCall(const CGUI& pGUI, SFeedback& Feedback, CStrIntern DefaultFont, const int& from, const int& to, const bool FirstLine, const IGUIObject* pObject) const
@@ -139,6 +149,9 @@ void CGUIString::GenerateTextCall(const CGUI& pGUI, SFeedback& Feedback, CStrInt
 				TextCall.m_Size = size;
 				SpriteCall.m_Area = size;
 
+				// Temporary workaround for a fundamental misalignment issue.
+				SpriteCall.m_Area += CSize2D{0.f, -3.f};
+
 				// Handle additional attributes
 				for (const TextChunk::Tag::TagAttribute& tagAttrib : tag.m_TagAttributes)
 				{
@@ -156,7 +169,7 @@ void CGUIString::GenerateTextCall(const CGUI& pGUI, SFeedback& Feedback, CStrInt
 						TextCall.m_Tooltip = tagAttrib.value;
 				}
 
-				SpriteCall.m_Sprite = icon.m_SpriteName;
+				SpriteCall.m_Sprite = CGUISpriteInstance{icon.m_SpriteName,false};
 
 				// Add sprite call
 				Feedback.m_SpriteCalls.push_back(std::move(SpriteCall));
@@ -197,6 +210,9 @@ void CGUIString::GenerateTextCall(const CGUI& pGUI, SFeedback& Feedback, CStrInt
 					// TODO Gee: (2004-08-15) Check if Font exists?
 					TextCall.m_Font = CStrIntern(utf8_from_wstring(tag.m_TagValue));
 					break;
+				case TextChunk::Tag::TAG_LOCALE:
+					TextCall.m_FontLocale = CStrIntern(utf8_from_wstring(tag.m_TagValue));
+					break;
 				case TextChunk::Tag::TAG_TOOLTIP:
 					TextCall.m_Tooltip = tag.m_TagValue;
 					break;
@@ -206,18 +222,19 @@ void CGUIString::GenerateTextCall(const CGUI& pGUI, SFeedback& Feedback, CStrInt
 				}
 			}
 
-			// Calculate the size of the font
+			// Calculate the size of the font.
 			CSize2D size;
-			int cx, cy;
-			CFontMetrics font (TextCall.m_Font);
+			float cx, cy;
+			CFontMetrics font{TextCall.m_Font, TextCall.m_FontLocale};
 			font.CalculateStringSize(TextCall.m_String.c_str(), cx, cy);
-			// For anything other than the first line, the line spacing
-			// needs to be considered rather than just the height of the text
-			if (!FirstLine)
-				cy = font.GetLineSpacing();
 
-			size.Width = (float)cx;
-			size.Height = (float)cy;
+			size.Width = cx;
+			// For anything other than the first line, the line spacing
+			// needs to be considered rather than just the height of the text.
+			if (FirstLine)
+				size.Height = font.GetCapHeight();
+			else
+				size.Height = font.GetHeight();
 
 			// Append width, and make maximum height the height.
 			Feedback.m_Size.Width += size.Width;
@@ -228,6 +245,17 @@ void CGUIString::GenerateTextCall(const CGUI& pGUI, SFeedback& Feedback, CStrInt
 
 			if (!TextCall.m_String.empty() && TextCall.m_String[0] == '\n')
 				Feedback.m_NewLine = true;
+			// Multiple empty spaces are treated as individual words (one per space),
+			// and for coherence we'll do the 'ignore space after the word' thing
+			// only if the word actually has some other text in it, so process this only if size >= 2
+			else if (TextCall.m_String.size() >= 2)
+			{
+				const wchar_t lastChar = TextCall.m_String.back();
+				// If the last word ends with a 'space', we'll ignore it when aligning, so mark it.
+				Feedback.m_EndsWithSpace = lastChar == ' ' || lastChar == 0x3000;
+			}
+			else
+				Feedback.m_EndsWithSpace = false;
 
 			// Add text-chunk
 			Feedback.m_TextCalls.emplace_back(std::move(TextCall));
@@ -251,6 +279,8 @@ CGUIString::TextChunk::Tag::TagType CGUIString::TextChunk::Tag::GetTagType(const
 		return TAG_COLOR;
 	if (tagtype == L"font")
 		return TAG_FONT;
+	if (tagtype == L"locale")
+		return TAG_LOCALE;
 	if (tagtype == L"icon")
 		return TAG_ICON;
 	if (tagtype == L"imgleft")
@@ -332,7 +362,7 @@ void CGUIString::SetValue(const CStrW& str)
 						LOGERROR("Parameter without value at pos %d '%s'", p, utf8_from_wstring(str));
 						break;
 					}
-					FALLTHROUGH;
+					[[fallthrough]];
 				case L'=':
 					// parse a quoted parameter
 					if (closing) // We still parse them to make error handling cleaner
@@ -359,7 +389,7 @@ void CGUIString::SetValue(const CStrW& str)
 								break;
 							}
 							// NOTE: We do not support \n in tag parameters
-							FALLTHROUGH;
+							[[fallthrough]];
 						default:
 							param.push_back(str[p]);
 						}
@@ -424,7 +454,7 @@ void CGUIString::SetValue(const CStrW& str)
 				m_RawString.push_back(L'\n');
 				break;
 			}
-			FALLTHROUGH;
+			[[fallthrough]];
 		default:
 			++rawpos;
 			m_RawString.push_back(str[p]);

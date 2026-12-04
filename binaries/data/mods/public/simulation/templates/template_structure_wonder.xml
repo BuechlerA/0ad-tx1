@@ -40,25 +40,32 @@
     <Classes datatype="tokens">ConquestCritical</Classes>
     <VisibleClasses datatype="tokens">City Wonder</VisibleClasses>
     <Icon>structures/wonder.png</Icon>
-    <RequiredTechnology>phase_city</RequiredTechnology>
+    <Requirements>
+      <Techs datatype="tokens">phase_city</Techs>
+    </Requirements>
   </Identity>
   <Loot>
     <wood>200</wood>
     <stone>300</stone>
     <metal>200</metal>
   </Loot>
+  <Minimap>
+    <Type>structure</Type>
+    <Icon size="16.0">wonder.png</Icon>
+  </Minimap>
   <Obstruction>
     <Static width="30.0" depth="30.0"/>
   </Obstruction>
-  <ProductionQueue>
+  <ProductionQueue/>
+  <Researcher>
     <Technologies datatype="tokens">
       wonder_population_cap
     </Technologies>
-  </ProductionQueue>
+  </Researcher>
   <Resistance>
     <Entity>
       <Damage>
-        <Hack>15</Hack>
+        <Hack>19</Hack>
         <Pierce>25</Pierce>
         <Crush>3</Crush>
       </Damage>
@@ -88,7 +95,7 @@
     <Range>72</Range>
   </Vision>
   <VisualActor>
-    <FoundationActor>structures/fndn_9x9.xml</FoundationActor>
+    <FoundationActor>structures/fndn_stonehenge.xml</FoundationActor>
   </VisualActor>
   <Wonder/>
 </Entity>

@@ -1,4 +1,4 @@
-/* Copyright (C) 2018 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,8 +20,10 @@
 #include "ICmpRallyPoint.h"
 
 #include "maths/FixedVector2D.h"
-#include "simulation2/system/InterfaceScripted.h"
 #include "simulation2/scripting/ScriptComponent.h"
+#include "simulation2/system/InterfaceScripted.h"
+
+#include <string>
 
 BEGIN_INTERFACE_WRAPPER(RallyPoint)
 END_INTERFACE_WRAPPER(RallyPoint)
@@ -31,12 +33,12 @@ class CCmpRallyPointScripted : public ICmpRallyPoint
 public:
 	DEFAULT_SCRIPT_WRAPPER(RallyPointScripted)
 
-	virtual bool HasPositions()
+	bool HasPositions() override
 	{
 		return m_Script.Call<bool>("HasPositions");
 	}
 
-	virtual CFixedVector2D GetFirstPosition()
+	CFixedVector2D GetFirstPosition() override
 	{
 		return m_Script.Call<CFixedVector2D>("GetFirstPosition");
 	}

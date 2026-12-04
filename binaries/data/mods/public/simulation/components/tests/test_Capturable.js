@@ -2,6 +2,7 @@ Engine.LoadHelperScript("Player.js");
 Engine.LoadHelperScript("ValueModification.js");
 Engine.LoadComponentScript("interfaces/Auras.js");
 Engine.LoadComponentScript("interfaces/Capturable.js");
+Engine.LoadComponentScript("interfaces/Diplomacy.js");
 Engine.LoadComponentScript("interfaces/GarrisonHolder.js");
 Engine.LoadComponentScript("interfaces/StatisticsTracker.js");
 Engine.LoadComponentScript("interfaces/ModifiersManager.js");
@@ -14,48 +15,53 @@ var testData = {
 	"playerID": 1,
 	"regenRate": 2,
 	"garrisonedEntities": [30, 31, 32, 33],
-	"garrisonRegenRate": 5,
+	"garrisonRegenRate": 2,
 	"decay": false,
 	"decayRate": 30,
 	"maxCapturePoints": 3000,
 	"neighbours": [20, 0, 20, 10]
 };
 
-function testCapturable(testData, test_function)
+const testCaptureAttacks = {
+	"30": 1.5,
+	"32": 2.0
+};
+
+function testCapturable(data, test_function)
 {
 	ResetState();
 
 	AddMock(SYSTEM_ENTITY, IID_Timer, {
-		"SetInterval": (ent, iid, funcname, time, repeattime, data) => {},
+		"SetInterval": (ent, iid, funcname, time, repeattime, payload) => {},
 		"CancelTimer": timer => {}
 	});
 
-	AddMock(testData.structure, IID_Ownership, {
-		"GetOwner": () => testData.playerID,
+	AddMock(data.structure, IID_Ownership, {
+		"GetOwner": () => data.playerID,
 		"SetOwner": id => {}
 	});
 
-	AddMock(testData.structure, IID_GarrisonHolder, {
-		"GetEntities": () => testData.garrisonedEntities
+	AddMock(data.structure, IID_GarrisonHolder, {
+		"GetEntities": () => data.garrisonedEntities
 	});
 
-	AddMock(testData.structure, IID_Fogging, {
+	AddMock(data.structure, IID_Fogging, {
 		"Activate": () => {}
 	});
 
-	AddMock(10, IID_Player, {
+	AddMock(10, IID_Diplomacy, {
 		"IsEnemy": id => id != 0
 	});
 
-	AddMock(11, IID_Player, {
+	AddMock(11, IID_Diplomacy, {
 		"IsEnemy": id => id != 1 && id != 2
 	});
 
-	AddMock(12, IID_Player, {
+	AddMock(12, IID_Diplomacy, {
 		"IsEnemy": id => id != 1 && id != 2
 	});
 
-	AddMock(13, IID_Player, {
+	AddMock(13, IID_Diplomacy, {
 		"IsEnemy": id => id != 3
 	});
 
@@ -64,24 +70,37 @@ function testCapturable(testData, test_function)
 		"GetPlayerByID": id => 10 + id
 	});
 
-	AddMock(testData.structure, IID_StatisticsTracker, {
+	AddMock(data.structure, IID_StatisticsTracker, {
 		"LostEntity": () => {},
 		"CapturedBuilding": () => {}
 	});
 
-	let cmpCapturable = ConstructComponent(testData.structure, "Capturable", {
-		"CapturePoints": testData.maxCapturePoints,
-		"RegenRate": testData.regenRate,
-		"GarrisonRegenRate": testData.garrisonRegenRate
+	const cmpCapturable = ConstructComponent(data.structure, "Capturable", {
+		"CapturePoints": data.maxCapturePoints,
+		"RegenRate": data.regenRate,
+		"GarrisonRegenRate": data.garrisonRegenRate
 	});
 
-	AddMock(testData.structure, IID_TerritoryDecay, {
-		"IsDecaying": () => testData.decay,
-		"GetDecayRate": () => testData.decayRate,
-		"GetConnectedNeighbours": () => testData.neighbours
+	AddMock(data.structure, IID_TerritoryDecay, {
+		"IsDecaying": () => data.decay,
+		"GetDecayRate": () => data.decayRate,
+		"GetConnectedNeighbours": () => data.neighbours
 	});
 
-	TS_ASSERT_EQUALS(cmpCapturable.GetRegenRate(), testData.regenRate + testData.garrisonRegenRate * testData.garrisonedEntities.length);
+	let regenRate = data.regenRate;
+	for (const entity of data.garrisonedEntities)
+	{
+		if (testCaptureAttacks[entity] === undefined)
+			continue;
+		AddMock(entity, IID_Attack, {
+			"GetAttackEffectsData": (type) => {
+				return type === "Capture" ? { "Capture": testCaptureAttacks[entity] } : undefined;
+			},
+		});
+		regenRate += testCaptureAttacks[entity] * data.garrisonRegenRate;
+	}
+
+	TS_ASSERT_EQUALS(cmpCapturable.GetRegenRate(), regenRate);
 	test_function(cmpCapturable);
 	Engine.PostMessage = (ent, iid, message) => {};
 }
@@ -128,9 +147,9 @@ testCapturable(testData, cmpCapturable => {
 	TS_ASSERT_UNEVAL_EQUALS(cmpCapturable.GetCapturePoints(), [0, 0, 0, 3000]);
 });
 
-function testRegen(testData, capturePointsIn, capturePointsOut, regenerating)
+function testRegen(data, capturePointsIn, capturePointsOut, regenerating)
 {
-	testCapturable(testData, cmpCapturable => {
+	testCapturable(data, cmpCapturable => {
 		cmpCapturable.SetCapturePoints(capturePointsIn);
 		cmpCapturable.CheckTimer();
 		Engine.PostMessage = function(ent, iid, message) {
@@ -142,39 +161,41 @@ function testRegen(testData, capturePointsIn, capturePointsOut, regenerating)
 	});
 }
 
-// With our testData, the total regen rate is 22. That should be taken from the ennemies
-testRegen(testData, [12, 2950, 2, 36], [1, 2972, 2, 25], true);
+// With our testData, the total regen rate is 9. That should be taken from the enemies
+testRegen(testData, [12, 2950, 2, 36], [7.5, 2959, 2, 31.5], true);
 testRegen(testData, [0, 2994, 2, 4], [0, 2998, 2, 0], true);
 testRegen(testData, [0, 2998, 2, 0], [0, 2998, 2, 0], false);
 
 // If the regeneration rate becomes negative, capture points are given in favour of gaia
-testData.regenRate = -32;
+testData.regenRate = -19;
 // With our testData, the total regen rate is -12. That should be taken from all players to gaia
 testRegen(testData, [100, 2800, 50, 50], [112, 2796, 46, 46], true);
 testData.regenRate = 2;
 
-function testDecay(testData, capturePointsIn, capturePointsOut)
+function testDecay(data, capturePointsIn, capturePointsOut)
 {
-	testCapturable(testData, cmpCapturable => {
+	testCapturable(data, cmpCapturable => {
 		cmpCapturable.SetCapturePoints(capturePointsIn);
 		cmpCapturable.CheckTimer();
 		Engine.PostMessage = function(ent, iid, message) {
 			if (iid == MT_CaptureRegenStateChanged)
-				TS_ASSERT_UNEVAL_EQUALS(message.territoryDecay, testData.decayRate);
+				TS_ASSERT_UNEVAL_EQUALS(message.territoryDecay, data.decayRate);
 		};
 		cmpCapturable.TimerTick();
 		TS_ASSERT_UNEVAL_EQUALS(cmpCapturable.GetCapturePoints(), capturePointsOut);
 	});
 }
 testData.decay = true;
+testData.regenRate = 8;
+testData.garrisonRegenRate = 4;
 // With our testData, the decay rate is 30, that should be given to all neighbours with weights [20/50, 0, 20/50, 10/50], then it regens.
 testDecay(testData, [2900, 35, 10, 55], [2901, 27, 22, 50]);
 testData.decay = false;
 
 // Tests Reduce
-function testReduce(testData, amount, player, taken)
+function testReduce(data, amount, player, taken)
 {
-	testCapturable(testData, cmpCapturable => {
+	testCapturable(data, cmpCapturable => {
 		cmpCapturable.SetCapturePoints([0, 2000, 0, 1000]);
 		cmpCapturable.CheckTimer();
 		TS_ASSERT_UNEVAL_EQUALS(cmpCapturable.Reduce(amount, player), taken);

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -104,11 +104,17 @@ library and IO layer. Read and write are zero-copy.
 #ifndef INCLUDED_TEX
 #define INCLUDED_TEX
 
-#include "lib/res/handle.h"
-#include "lib/os_path.h"
+#include "lib/code_annotation.h"
 #include "lib/file/vfs/vfs_path.h"
-#include "lib/allocators/dynarray.h"
+#include "lib/os_path.h"
+#include "lib/status.h"
+#include "lib/types.h"
 
+#include <cstddef>
+#include <memory>
+#include <vector>
+
+struct DynArray;
 
 namespace ERR
 {
@@ -202,12 +208,21 @@ enum TexFlags
 };
 
 /**
- * stores all data describing an image.
- * we try to minimize size, since this is stored in OglTex resources
- * (which are big and pushing the h_mgr limit).
+ * Stores all data describing an image.
+ * TODO: rename to TextureData.
  **/
-struct Tex
+class Tex
 {
+public:
+	struct MIPLevel
+	{
+		// A pointer to the mip level image data (pixels).
+		u8* data;
+		u32 dataSize;
+		u32 width;
+		u32 height;
+	};
+
 	/**
 	 * file buffer or image data. note: during the course of transforms
 	 * (which may occur when being loaded), this may be replaced with
@@ -328,9 +343,11 @@ struct Tex
 	 * return a pointer to the image data (pixels), taking into account any
 	 * header(s) that may come before it.
 	 *
-	 * @return pointer to data returned by mem_get_ptr (holds reference)!
+	 * @return pointer to the data.
 	 **/
 	u8* get_data();
+
+	const std::vector<MIPLevel>& GetMIPLevels() const { return m_MIPLevels; }
 
 	/**
 	 * return the ARGB value of the 1x1 mipmap level of the texture.
@@ -348,6 +365,10 @@ struct Tex
 	 **/
 	size_t img_size() const;
 
+private:
+	void UpdateMIPLevels();
+
+	std::vector<MIPLevel> m_MIPLevels;
 };
 
 

@@ -10,8 +10,10 @@
   <Identity>
     <GenericName>Fin Whale</GenericName>
     <SpecificName>Balaenoptera physalus</SpecificName>
-    <Icon>gaia/fauna_fish.png</Icon>
   </Identity>
+  <Loot>
+    <xp>40</xp>
+  </Loot>
   <Position>
     <Altitude>-0.5</Altitude>
   </Position>

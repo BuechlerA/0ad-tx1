@@ -7,9 +7,9 @@ class Cheats
 	constructor()
 	{
 		this.cheats = {};
-		for (let fileName of Engine.ListDirectoryFiles(this.Directory, "*.json", false))
+		for (const fileName of Engine.ListDirectoryFiles(this.Directory, "*.json", false))
 		{
-			let cheat = Engine.ReadJSONFile(fileName);
+			const cheat = Engine.ReadJSONFile(fileName);
 			if (this.cheats[cheat.Name])
 				warn("Cheat name '" + cheat.Name + "' is already present");
 			else
@@ -23,23 +23,40 @@ class Cheats
 	 */
 	executeCheat(text)
 	{
-		if (!controlsPlayer(Engine.GetPlayerID()) ||
-		    !g_Players[Engine.GetPlayerID()].cheatsEnabled)
+		const player = Engine.GetPlayerID();
+		if (!controlsPlayer(player) ||
+		    !g_InitAttributes.settings.CheatsEnabled)
 			return false;
 
 		// Find the cheat code that is a prefix of the user input
-		let cheatCode = Object.keys(this.cheats).find(code => text.indexOf(code) == 0);
+		const cheatCode = Object.keys(this.cheats).find(code => text.indexOf(code) == 0);
 		if (!cheatCode)
 			return false;
 
-		let cheat = this.cheats[cheatCode];
+		const cheat = this.cheats[cheatCode];
 
 		let parameter = text.substr(cheatCode.length + 1);
-		if (cheat.isNumeric)
-			parameter = +parameter;
 
-		if (cheat.DefaultParameter && !parameter)
+		if (cheat.DefaultParameter && parameter === "")
 			parameter = cheat.DefaultParameter;
+
+		if (parameter !== "" && cheat.isNumeric)
+		{
+			parameter = +parameter;
+			if (isNaN(parameter))
+			{
+				addChatMessage({
+					"type": "message",
+					"guid": -1,
+					"player": player,
+					"text": this.NoNumericMessage,
+					"translate": true,
+					"translateParameters": [],
+					"parameters": {}
+				});
+				return false;
+			}
+		}
 
 		Engine.PostNetworkCommand({
 			"type": "cheat",
@@ -56,3 +73,6 @@ class Cheats
 }
 
 Cheats.prototype.Directory = "simulation/data/cheats/";
+
+Cheats.prototype.NoNumericMessage =
+	markForTranslation("This cheat requires a numeric parameter.");

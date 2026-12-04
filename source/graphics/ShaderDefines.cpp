@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,12 +19,25 @@
 
 #include "ShaderDefines.h"
 
-#include "graphics/ShaderProgram.h"
+#include "lib/debug.h"
 #include "lib/hash.h"
 #include "maths/Vector4D.h"
+#include "ps/CStr.h"
 #include "ps/ThreadUtil.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
 
+#include <algorithm>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <version>
+
+#if defined(__cpp_lib_to_chars)
+#include <charconv>
+#else
 #include <sstream>
+#endif
 
 namespace std
 {
@@ -54,28 +67,10 @@ bool operator==(const CShaderParams<CVector4D>::SItems& a, const CShaderParams<C
 }
 
 template<typename value_t>
-struct ItemNameCmp
+bool CShaderParams<value_t>::SItems::NameLess(const Item& a, const Item& b)
 {
-	typedef typename CShaderParams<value_t>::SItems::Item Item;
-
-	typedef Item first_argument_type;
-	typedef Item second_argument_type;
-	bool operator()(const Item& a, const Item& b) const
-	{
-		return a.first < b.first;
-	}
-};
-
-template<typename value_t>
-struct ItemNameGeq
-{
-	typedef typename CShaderParams<value_t>::SItems::Item Item;
-
-	bool operator()(const Item& a, const Item& b) const
-	{
-		return !(b.first < a.first);
-	}
-};
+	return a.first < b.first;
+}
 
 template<typename value_t>
 typename CShaderParams<value_t>::SItems* CShaderParams<value_t>::GetInterned(const SItems& items)
@@ -88,8 +83,7 @@ typename CShaderParams<value_t>::SItems* CShaderParams<value_t>::GetInterned(con
 
 	// Sanity test: the items list is meant to be sorted by name.
 	// This is a reasonable place to verify that, since this will be called once per distinct SItems.
-	typedef ItemNameCmp<value_t> Cmp;
-	ENSURE(std::adjacent_find(items.items.begin(), items.items.end(), std::binary_negate<Cmp>(Cmp())) == items.items.end());
+	ENSURE(std::is_sorted(items.items.begin(), items.items.end(), SItems::NameLess));
 
 	std::shared_ptr<SItems> ptr = std::make_shared<SItems>(items);
 	s_InternedItems.insert(std::make_pair(items, ptr));
@@ -123,7 +117,7 @@ void CShaderParams<value_t>::Set(CStrIntern name, const value_t& value)
 	typename SItems::Item addedItem = std::make_pair(name, value);
 
 	// Add the new item in a way that preserves the sortedness and uniqueness of item names
-	for (typename std::vector<typename SItems::Item>::iterator it = items.items.begin(); ; ++it)
+	for (typename SItems::ItemsContainers::iterator it = items.items.begin(); ; ++it)
 	{
 		if (it == items.items.end() || addedItem.first < it->first)
 		{
@@ -152,7 +146,7 @@ void CShaderParams<value_t>::SetMany(const CShaderParams& params)
 		params.m_Items->items.begin(), params.m_Items->items.end(),
 		m_Items->items.begin(), m_Items->items.end(),
 		std::inserter(items.items, items.items.begin()),
-		ItemNameCmp<value_t>());
+		SItems::NameLess);
 	items.RecalcHash();
 	m_Items = GetInterned(items);
 }
@@ -161,8 +155,8 @@ template<typename value_t>
 std::map<CStrIntern, value_t> CShaderParams<value_t>::GetMap() const
 {
 	std::map<CStrIntern, value_t> ret;
-	for (size_t i = 0; i < m_Items->items.size(); ++i)
-		ret[m_Items->items[i].first] = m_Items->items[i].second;
+	for (const typename SItems::Item& item : m_Items->items)
+		ret[item.first] = item.second;
 	return ret;
 }
 
@@ -176,10 +170,10 @@ template<typename value_t>
 void CShaderParams<value_t>::SItems::RecalcHash()
 {
 	size_t h = 0;
-	for (size_t i = 0; i < items.size(); ++i)
+	for (const Item& item : items)
 	{
-		hash_combine(h, items[i].first);
-		hash_combine(h, items[i].second);
+		hash_combine(h, item.first);
+		hash_combine(h, item.second);
 	}
 	hash = h;
 }
@@ -193,13 +187,17 @@ void CShaderDefines::Add(CStrIntern name, CStrIntern value)
 int CShaderDefines::GetInt(const char* name) const
 {
 	CStrIntern nameIntern(name);
-	for (size_t i = 0; i < m_Items->items.size(); ++i)
+	for (const SItems::Item& item : m_Items->items)
 	{
-		if (m_Items->items[i].first == nameIntern)
+		if (item.first == nameIntern)
 		{
-			int ret;
-			std::stringstream str(m_Items->items[i].second.c_str());
+			int ret{};
+#if defined(__cpp_lib_to_chars)
+			std::from_chars(item.second.c_str(), item.second.c_str() + item.second.string().size(), ret);
+#else
+			std::stringstream str(item.second.c_str());
 			str >> ret;
+#endif
 			return ret;
 		}
 	}
@@ -215,27 +213,25 @@ void CShaderUniforms::Add(const char* name, const CVector4D& value)
 CVector4D CShaderUniforms::GetVector(const char* name) const
 {
 	CStrIntern nameIntern(name);
-	for (size_t i = 0; i < m_Items->items.size(); ++i)
+	for (const SItems::Item& item : m_Items->items)
 	{
-		if (m_Items->items[i].first == nameIntern)
+		if (item.first == nameIntern)
 		{
-			return m_Items->items[i].second;
+			return item.second;
 		}
 	}
 	return CVector4D();
 }
 
-void CShaderUniforms::BindUniforms(const CShaderProgramPtr& shader) const
+void CShaderUniforms::BindUniforms(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IShaderProgram* shader) const
 {
-	const std::vector<SItems::Item>& items = m_Items->items;
-	for (size_t i = 0; i < items.size(); ++i)
+	for (const SItems::Item& item : m_Items->items)
 	{
-		CShaderProgram::Binding binding = shader->GetUniformBinding(items[i].first);
-		if (binding.Active())
-		{
-			CVector4D v = items[i].second;
-			shader->Uniform(binding, v.X, v.Y, v.Z, v.W);
-		}
+		const CVector4D& v = item.second;
+		deviceCommandContext->SetUniform(
+			shader->GetBindingSlot(item.first), v.AsFloatArray());
 	}
 }
 
@@ -254,18 +250,6 @@ void CShaderRenderQueries::Add(const char* name)
 		m_Items.emplace_back(RQUERY_SKY_CUBE, CStrIntern(name));
 	}
 }
-
-void CShaderConditionalDefines::Add(const char* defname, const char* defvalue, int type, std::vector<float> &args)
-{
-	CondDefine cd;
-	cd.m_DefName = CStrIntern(defname);
-	cd.m_DefValue = CStrIntern(defvalue);
-	cd.m_CondArgs = args;
-	cd.m_CondType = type;
-
-	m_Defines.push_back(cd);
-}
-
 
 // Explicit instantiations:
 

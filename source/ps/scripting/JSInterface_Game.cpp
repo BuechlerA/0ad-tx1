@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,7 +19,13 @@
 
 #include "JSInterface_Game.h"
 
+#include "graphics/HeightMipmap.h"
 #include "graphics/Terrain.h"
+#include "lib/config2.h"
+#include "lib/debug.h"
+#include "lib/file/vfs/vfs.h"
+#include "lib/os_path.h"
+#include "lib/path.h"
 #include "network/NetClient.h"
 #include "network/NetServer.h"
 #include "ps/CLogger.h"
@@ -29,25 +35,29 @@
 #include "ps/Replay.h"
 #include "ps/World.h"
 #include "scriptinterface/FunctionWrapper.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "scriptinterface/StructuredClone.h"
-#include "simulation2/system/TurnManager.h"
 #include "simulation2/Simulation2.h"
-#include "soundmanager/SoundManager.h"
+#include "simulation2/system/TurnManager.h"
+#include "soundmanager/ISoundManager.h"
+
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <stdexcept>
+#include <string>
+
+class ScriptInterface;
 
 namespace JSI_Game
 {
-bool IsGameStarted()
-{
-	return g_Game;
-}
-
-void StartGame(const ScriptInterface& guiInterface, JS::HandleValue attribs, int playerID)
+void StartGame(const ScriptInterface& guiInterface, JS::HandleValue attribs, int playerID, bool storeReplay)
 {
 	ENSURE(!g_NetServer);
 	ENSURE(!g_NetClient);
 	ENSURE(!g_Game);
 
-	g_Game = new CGame(true);
+	g_Game = new CGame(storeReplay);
 
 	// Convert from GUI script context to sim script context/
 	CSimulation2* sim = g_Game->GetSimulation2();
@@ -77,15 +87,27 @@ void SetPlayerID(int id)
 	if (!g_Game)
 		return;
 
-	g_Game->SetPlayerID(id);
+	int currentID = g_Game->GetPlayerID();
+	if (currentID == id)
+		return;
+
+	if (g_Game->CheatsEnabled() || g_Game->IsVisualReplay())
+		g_Game->SetPlayerID(id);
+	else
+		throw std::logic_error{"Changing player ID with cheats disabled is prohibited"};
 }
 
 void SetViewedPlayer(int id)
 {
-	if (!g_Game)
+	if (!g_Game || g_Game->GetViewedPlayerID() == id)
 		return;
 
-	g_Game->SetViewedPlayerID(id);
+	int playerID = g_Game->GetPlayerID();
+	// Forbid active players to reveal the map by changing perspective, unless cheats are allowed.
+	if (playerID == -1 || g_Game->CheatsEnabled() || g_Game->PlayerFinished(playerID) || g_Game->IsVisualReplay())
+		g_Game->SetViewedPlayerID(id);
+	else
+		throw std::logic_error{"Changing the perspective with cheats disabled is prohibited"};
 }
 
 float GetSimRate()
@@ -106,24 +128,18 @@ int GetPendingTurns()
 	return g_Game->GetTurnManager()->GetPendingTurns();
 }
 
-bool IsPaused(const ScriptRequest& rq)
+bool IsPaused()
 {
 	if (!g_Game)
-	{
-		ScriptException::Raise(rq, "Game is not started");
-		return false;
-	}
+		throw std::logic_error{"Game is not started"};
 
 	return g_Game->m_Paused;
 }
 
-void SetPaused(const ScriptRequest& rq, bool pause, bool sendMessage)
+void SetPaused(bool pause, bool sendMessage)
 {
 	if (!g_Game)
-	{
-		ScriptException::Raise(rq, "Game is not started");
-		return;
-	}
+		throw std::logic_error{"Game is not started"};
 
 	g_Game->m_Paused = pause;
 
@@ -171,7 +187,7 @@ void RewindTimeWarp()
 void DumpTerrainMipmap()
 {
 	VfsPath filename(L"screenshots/terrainmipmap.png");
-	g_Game->GetWorld()->GetTerrain()->GetHeightMipmap().DumpToDisk(filename);
+	g_Game->GetWorld()->GetTerrain().GetHeightMipmap().DumpToDisk(filename);
 	OsPath realPath;
 	g_VFS->GetRealPath(filename, realPath);
 	LOGMESSAGERENDER("Terrain mipmap written to '%s'", realPath.string8());
@@ -179,7 +195,6 @@ void DumpTerrainMipmap()
 
 void RegisterScriptFunctions(const ScriptRequest& rq)
 {
-	ScriptFunction::Register<&IsGameStarted>(rq, "IsGameStarted");
 	ScriptFunction::Register<&StartGame>(rq, "StartGame");
 	ScriptFunction::Register<&Script_EndGame>(rq, "EndGame");
 	ScriptFunction::Register<&GetPlayerID>(rq, "GetPlayerID");

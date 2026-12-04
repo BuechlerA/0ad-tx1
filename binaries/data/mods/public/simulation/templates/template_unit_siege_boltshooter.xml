@@ -6,9 +6,9 @@
       <Damage>
         <Pierce>240</Pierce>
       </Damage>
-      <MaxRange>90</MaxRange>
+      <MaxRange>80</MaxRange>
       <MinRange>15</MinRange>
-      <PrepareTime>5000</PrepareTime>
+      <PrepareTime>2000</PrepareTime>
       <RepeatTime>6000</RepeatTime>
       <Projectile>
         <Speed>150</Speed>
@@ -43,7 +43,7 @@
   </Cost>
   <Footprint replace="">
     <Square width="5.0" depth="12.0"/>
-    <Height>2.0</Height>
+    <Height>3.0</Height>
   </Footprint>
   <Health>
     <Max>200</Max>
@@ -58,7 +58,7 @@
     <metal>50</metal>
   </Loot>
   <Pack>
-    <Time>10000</Time>
+    <Time>5000</Time>
   </Pack>
   <Sound>
     <SoundGroups>
@@ -70,7 +70,8 @@
     <DefaultStance>standground</DefaultStance>
   </UnitAI>
   <UnitMotion>
-    <WalkSpeed op="mul">0.9</WalkSpeed>
+    <WalkSpeed op="mul">0.75</WalkSpeed>
+    <Acceleration op="mul">0.75</Acceleration>
   </UnitMotion>
   <Vision>
     <Range>100</Range>

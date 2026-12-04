@@ -3,23 +3,24 @@
 <Scenario version="7">
 	<Environment>
 		<SkySet>sunset</SkySet>
-		<SunColor r="1.30078" g="0.652941" b="0"/>
-		<SunElevation angle="0.368155"/>
-		<SunRotation angle="-1.03084"/>
-		<AmbientColor r="0.392157" g="0.47451" b="0.654902"/>
+		<SunColor r="1.07805" g="0.884" b="0.526088"/>
+		<SunElevation angle="0.426447"/>
+		<SunRotation angle="-0.908117"/>
+		<AmbientColor r="0.329412" g="0.423529" b="0.505882"/>
 		<Fog>
-			<FogFactor>0.00386719</FogFactor>
+			<FogFactor>0.00287109</FogFactor>
 			<FogThickness>0.101563</FogThickness>
 			<FogColor r="0.737255" g="0.592157" b="0.27451"/>
 		</Fog>
 		<Water>
 			<WaterBody>
 				<Type>ocean</Type>
-				<Color r="0.219608" g="0.247059" b="0.356863"/>
-				<Height>21.0885</Height>
-				<Waviness>4.0</Waviness>
-				<Murkiness>0.871094</Murkiness>
+				<Color r="0.317647" g="0.247059" b="0.141176"/>
 				<Tint r="0.592157" g="0.639216" b="0.756863"/>
+				<Height>21.0885</Height>
+				<Waviness>4</Waviness>
+				<Murkiness>0.970703</Murkiness>
+				<WindAngle>1.87759</WindAngle>
 			</WaterBody>
 		</Water>
 		<Postproc>
@@ -31,7 +32,7 @@
 		</Postproc>
 	</Environment>
 	<Camera>
-		<Position x="537.619" y="64.0602" z="407.17"/>
+		<Position x="548.962" y="56.7998" z="385.933"/>
 		<Rotation angle="0"/>
 		<Declination angle="0.610865"/>
 	</Camera>
@@ -45,13 +46,13 @@
   "LockTeams": false,
   "Name": "Sandbox - The Britons",
   "PlayerData": [
+    null,
     {
-      "AI": "",
       "Civ": "brit",
       "Color": {
-        "b": 200,
-        "g": 46,
-        "r": 46
+        "b": 255,
+        "g": 128,
+        "r": 0
       },
       "Name": "Player 1",
       "Resources": {
@@ -75,7 +76,6 @@
       "Team": 0
     },
     {
-      "AI": "",
       "Civ": "brit",
       "Color": {
         "b": 64,
@@ -104,7 +104,6 @@
       "Team": 1
     },
     {
-      "AI": "",
       "Civ": "brit",
       "Color": {
         "b": 5,
@@ -133,7 +132,6 @@
       "Team": 2
     },
     {
-      "AI": "",
       "Civ": "rome",
       "Color": {
         "b": 39,
@@ -4647,14 +4645,12 @@
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="828">
-			<Template>structures/bridge_wooden</Template>
-			<Player>0</Player>
+			<Template>actor|props/special/eyecandy/bridge_edge_wooden.xml</Template>
 			<Position x="916.6037" z="531.7107"/>
 			<Orientation y="3.10434"/>
 		</Entity>
 		<Entity uid="829">
-			<Template>structures/bridge_wooden</Template>
-			<Player>0</Player>
+			<Template>actor|props/special/eyecandy/bridge_edge_wooden.xml</Template>
 			<Position x="917.3625" z="544.38178"/>
 			<Orientation y="-0.0089"/>
 		</Entity>
@@ -6747,73 +6743,73 @@
 			<Orientation y="0.98452"/>
 		</Entity>
 		<Entity uid="1181">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="165.62598" z="415.83698"/>
 			<Orientation y="1.34702"/>
 		</Entity>
 		<Entity uid="1182">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="799.87183" z="323.32953"/>
 			<Orientation y="0.43871"/>
 		</Entity>
 		<Entity uid="1183">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="465.51719" z="895.96827"/>
 			<Orientation y="-2.38521"/>
 		</Entity>
 		<Entity uid="1186">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="273.85502" z="826.4563"/>
 			<Orientation y="1.78231"/>
 		</Entity>
 		<Entity uid="1187">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="308.97324" z="519.42872"/>
 			<Orientation y="0.52384"/>
 		</Entity>
 		<Entity uid="1188">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="308.79114" z="188.61"/>
 			<Orientation y="1.29139"/>
 		</Entity>
 		<Entity uid="1189">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="636.45606" z="95.61957"/>
 			<Orientation y="0.0028"/>
 		</Entity>
 		<Entity uid="1190">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="719.24244" z="903.42359"/>
 			<Orientation y="-2.2581"/>
 		</Entity>
 		<Entity uid="1191">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="780.1006" z="533.87775"/>
 			<Orientation y="-0.2191"/>
 		</Entity>
 		<Entity uid="1192">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="816.77698" z="660.37989"/>
 			<Orientation y="1.1207"/>
 		</Entity>
 		<Entity uid="1193">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="494.50178" z="237.17551"/>
 			<Orientation y="-2.22135"/>
 		</Entity>
 		<Entity uid="1194">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="283.1005" z="683.2494"/>
 			<Orientation y="-1.15635"/>
@@ -21559,19 +21555,19 @@
 			<Orientation y="-2.36197"/>
 		</Entity>
 		<Entity uid="3804">
-			<Template>gaia/rock/temperate_large_02</Template>
+			<Template>gaia/rock/aegean_large</Template>
 			<Player>0</Player>
 			<Position x="306.60395" z="290.9133"/>
 			<Orientation y="2.35621"/>
 		</Entity>
 		<Entity uid="3805">
-			<Template>gaia/rock/temperate_large_02</Template>
+			<Template>gaia/rock/aegean_large</Template>
 			<Player>0</Player>
 			<Position x="434.14145" z="741.19977"/>
 			<Orientation y="-1.49477"/>
 		</Entity>
 		<Entity uid="3806">
-			<Template>gaia/rock/temperate_large_02</Template>
+			<Template>gaia/rock/aegean_large</Template>
 			<Player>0</Player>
 			<Position x="719.625" z="430.80335"/>
 			<Orientation y="0.67426"/>
@@ -22137,210 +22133,210 @@
 			<Actor seed="43564"/>
 		</Entity>
 		<Entity uid="3891">
-			<Template>units/brit/ship_trireme</Template>
+			<Template>units/brit/ship_arrow</Template>
 			<Player>1</Player>
 			<Position x="967.08112" z="289.26856"/>
 			<Orientation y="-0.95791"/>
 			<Actor seed="21454"/>
 		</Entity>
 		<Entity uid="3892">
-			<Template>units/brit/ship_trireme</Template>
+			<Template>units/brit/ship_arrow</Template>
 			<Player>1</Player>
 			<Position x="963.66565" z="296.45179"/>
 			<Orientation y="-0.86065"/>
 			<Actor seed="49508"/>
 		</Entity>
 		<Entity uid="3893">
-			<Template>units/brit/ship_trireme</Template>
+			<Template>units/brit/ship_arrow</Template>
 			<Player>1</Player>
 			<Position x="921.06928" z="709.50824"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="36292"/>
 		</Entity>
 		<Entity uid="3894">
-			<Template>units/brit/ship_trireme</Template>
+			<Template>units/brit/ship_arrow</Template>
 			<Player>1</Player>
 			<Position x="913.95038" z="377.01395"/>
 			<Orientation y="2.61129"/>
 			<Actor seed="10502"/>
 		</Entity>
 		<Entity uid="3895">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="505.59806" z="440.39103"/>
 			<Orientation y="-2.83347"/>
 			<Actor seed="13282"/>
 		</Entity>
 		<Entity uid="3896">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="502.2928" z="436.87165"/>
 			<Orientation y="2.50927"/>
 			<Actor seed="38218"/>
 		</Entity>
 		<Entity uid="3897">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="503.8891" z="433.03"/>
 			<Orientation y="0.62058"/>
 			<Actor seed="42338"/>
 		</Entity>
 		<Entity uid="3898">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="505.17347" z="435.70798"/>
 			<Orientation y="-1.93557"/>
 			<Actor seed="50316"/>
 		</Entity>
 		<Entity uid="3899">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="502.69584" z="440.28592"/>
 			<Orientation y="2.55536"/>
 			<Actor seed="13212"/>
 		</Entity>
 		<Entity uid="3900">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="505.35187" z="438.3061"/>
 			<Orientation y="-1.11788"/>
 			<Actor seed="53286"/>
 		</Entity>
 		<Entity uid="3901">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="507.36716" z="437.95151"/>
 			<Orientation y="-2.01107"/>
 			<Actor seed="53048"/>
 		</Entity>
 		<Entity uid="3902">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="498.4162" z="439.7068"/>
 			<Orientation y="1.3783"/>
 			<Actor seed="7762"/>
 		</Entity>
 		<Entity uid="3903">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="499.90836" z="441.73276"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="27882"/>
 		</Entity>
 		<Entity uid="3904">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="532.51874" z="406.50666"/>
 			<Orientation y="1.65508"/>
 			<Actor seed="60106"/>
 		</Entity>
 		<Entity uid="3905">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="534.6078" z="405.62052"/>
 			<Orientation y="1.01882"/>
 			<Actor seed="23572"/>
 		</Entity>
 		<Entity uid="3906">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="536.33869" z="407.31968"/>
 			<Orientation y="-0.70966"/>
 			<Actor seed="20448"/>
 		</Entity>
 		<Entity uid="3907">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="533.9795" z="409.8412"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="1112"/>
 		</Entity>
 		<Entity uid="3908">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="576.43525" z="415.08616"/>
 			<Orientation y="0.50174"/>
 			<Actor seed="33470"/>
 		</Entity>
 		<Entity uid="3909">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="582.01423" z="423.95701"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="53762"/>
 		</Entity>
 		<Entity uid="3910">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="583.44666" z="426.91922"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="11062"/>
 		</Entity>
 		<Entity uid="3911">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="584.76197" z="425.9892"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="55170"/>
 		</Entity>
 		<Entity uid="3912">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="587.48523" z="433.1402"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="33862"/>
 		</Entity>
 		<Entity uid="3913">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="582.1684" z="432.21653"/>
 			<Orientation y="0.2583"/>
 			<Actor seed="23766"/>
 		</Entity>
 		<Entity uid="3914">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="587.94684" z="429.6637"/>
 			<Orientation y="-1.68519"/>
 			<Actor seed="56050"/>
 		</Entity>
 		<Entity uid="3915">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="586.68195" z="424.61377"/>
 			<Orientation y="-1.34084"/>
 			<Actor seed="56358"/>
 		</Entity>
 		<Entity uid="3916">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="584.59675" z="423.8537"/>
 			<Orientation y="-0.96572"/>
 			<Actor seed="11596"/>
 		</Entity>
 		<Entity uid="3917">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="554.68848" z="482.172"/>
 			<Orientation y="-2.77549"/>
 			<Actor seed="25974"/>
 		</Entity>
 		<Entity uid="3918">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="551.89142" z="473.01294"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="15488"/>
 		</Entity>
 		<Entity uid="3919">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="561.26734" z="485.57483"/>
 			<Orientation y="-0.24291"/>
 			<Actor seed="45478"/>
 		</Entity>
 		<Entity uid="3920">
-			<Template>units/brit/support_female_citizen</Template>
+			<Template>units/brit/support_civilian</Template>
 			<Player>1</Player>
 			<Position x="593.78919" z="501.47394"/>
 			<Orientation y="-1.52683"/>

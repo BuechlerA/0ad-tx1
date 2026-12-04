@@ -1,4 +1,4 @@
-/* Copyright (C) 2017 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,8 +19,11 @@
 
 #include "ICmpAIInterface.h"
 
-#include "simulation2/system/InterfaceScripted.h"
 #include "simulation2/scripting/ScriptComponent.h"
+#include "simulation2/system/InterfaceScripted.h"
+
+#include <js/RootingAPI.h>
+#include <string>
 
 BEGIN_INTERFACE_WRAPPER(AIInterface)
 END_INTERFACE_WRAPPER(AIInterface)
@@ -30,11 +33,11 @@ class CCmpAIInterfaceScripted : public ICmpAIInterface
 public:
 	DEFAULT_SCRIPT_WRAPPER(AIInterfaceScripted)
 
-	virtual void GetRepresentation(JS::MutableHandleValue ret)
+	void GetRepresentation(JS::MutableHandleValue ret) override
 	{
 		m_Script.CallRef("GetRepresentation", ret);
 	}
-	virtual void GetFullRepresentation(JS::MutableHandleValue ret, bool flushEvents = false)
+	void GetFullRepresentation(JS::MutableHandleValue ret, bool flushEvents = false) override
 	{
 		m_Script.CallRef("GetFullRepresentation", ret, flushEvents);
 	}

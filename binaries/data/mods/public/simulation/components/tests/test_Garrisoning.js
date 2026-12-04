@@ -1,6 +1,7 @@
 Engine.LoadHelperScript("ValueModification.js");
 Engine.LoadHelperScript("Player.js");
 Engine.LoadHelperScript("Position.js");
+Engine.LoadComponentScript("interfaces/Diplomacy.js");
 Engine.LoadComponentScript("interfaces/Garrisonable.js");
 Engine.LoadComponentScript("interfaces/GarrisonHolder.js");
 Engine.LoadComponentScript("interfaces/Health.js");
@@ -16,7 +17,7 @@ const friendlyPlayer = 3;
 const garrison = 10;
 const holder = 11;
 
-let createGarrisonCmp = entity => {
+const createGarrisonCmp = entity => {
 	AddMock(entity, IID_Identity, {
 		"GetClassesList": () => ["Ranged"],
 		"GetSelectionGroupName": () => "mace_infantry_archer_a"
@@ -50,16 +51,14 @@ AddMock(holder, IID_Ownership, {
 	"GetOwner": () => player
 });
 
-AddMock(player, IID_Player, {
+AddMock(player, IID_Diplomacy, {
 	"IsAlly": id => id != enemyPlayer,
 	"IsMutualAlly": id => id != enemyPlayer,
-	"GetPlayerID": () => player
 });
 
-AddMock(friendlyPlayer, IID_Player, {
+AddMock(friendlyPlayer, IID_Diplomacy, {
 	"IsAlly": id => true,
 	"IsMutualAlly": id => true,
-	"GetPlayerID": () => friendlyPlayer
 });
 
 AddMock(SYSTEM_ENTITY, IID_Timer, {
@@ -89,11 +88,11 @@ AddMock(garrison, IID_Position, {
 	"SetYRotation": angle => {}
 });
 
-let cmpGarrisonable = ConstructComponent(garrison, "Garrisonable", {
+const cmpGarrisonable = ConstructComponent(garrison, "Garrisonable", {
 	"Size": "1"
 });
 
-let cmpGarrisonHolder = ConstructComponent(holder, "GarrisonHolder", {
+const cmpGarrisonHolder = ConstructComponent(holder, "GarrisonHolder", {
 	"Max": "10",
 	"List": { "_string": "Ranged" },
 	"EjectHealth": "0.1",
@@ -123,8 +122,8 @@ TS_ASSERT(cmpGarrisonHolder.Unload(garrison));
 TS_ASSERT_EQUALS(cmpGarrisonHolder.GetGarrisonedEntitiesCount(), 0);
 
 // Test initGarrison.
-let entities = [21, 22, 23, 24];
-for (let entity of entities)
+const entities = [21, 22, 23, 24];
+for (const entity of entities)
 	createGarrisonCmp(entity);
 cmpGarrisonHolder.SetInitGarrison(entities);
 cmpGarrisonHolder.OnGlobalInitGame();

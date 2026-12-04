@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Entity parent="template_unit_fauna_hunt_defensive_bull">
+<Entity parent="template_unit_fauna_hunt_passive-defensive_bull">
   <Attack>
     <Melee>
       <AttackName>Horns</AttackName>
@@ -26,6 +26,9 @@
     <SpecificName>Bos taurus taurus</SpecificName>
     <Icon>gaia/fauna_bull.png</Icon>
   </Identity>
+  <Loot>
+    <xp>30</xp>
+  </Loot>
   <StatusBars>
     <HeightOffset>4.5</HeightOffset>
   </StatusBars>

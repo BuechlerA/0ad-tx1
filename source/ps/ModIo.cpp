@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -25,7 +25,10 @@
 #include "ModIo.h"
 
 #include "i18n/L10n.h"
+#include "lib/code_generation.h"
+#include "lib/debug.h"
 #include "lib/file/file_system.h"
+#include "lib/status.h"
 #include "lib/sysdep/filesystem.h"
 #include "lib/sysdep/sysdep.h"
 #include "maths/MD5.h"
@@ -36,13 +39,26 @@
 #include "ps/Mod.h"
 #include "ps/ModInstaller.h"
 #include "ps/Util.h"
-#include "scriptinterface/ScriptConversions.h"
-#include "scriptinterface/ScriptContext.h"
-#include "scriptinterface/ScriptRequest.h"
 #include "scriptinterface/JSON.h"
+#include "scriptinterface/ScriptContext.h"
+#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptRequest.h"
 
-#include <boost/algorithm/string.hpp>
-#include <iomanip>
+#include <algorithm>
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/algorithm/string/split.hpp>
+#include <cstdio>
+#include <cstring>
+#include <fmt/printf.h>
+#include <initializer_list>
+#include <js/Array.h>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+
+class ScriptInterface;
 
 ModIo* g_ModIo = nullptr;
 
@@ -184,7 +200,8 @@ size_t ModIo::DownloadCallback(void* buffer, size_t size, size_t nmemb, void* us
 	return written;
 }
 
-int ModIo::DownloadProgressCallback(void* clientp, curl_off_t dltotal, curl_off_t dlnow, curl_off_t UNUSED(ultotal), curl_off_t UNUSED(ulnow))
+int ModIo::DownloadProgressCallback(void* clientp, curl_off_t dltotal, curl_off_t dlnow,
+	curl_off_t /*ultotal*/, curl_off_t /*ulnow*/)
 {
 	DownloadProgressData* data = static_cast<DownloadProgressData*>(clientp);
 
@@ -235,7 +252,17 @@ CURLMcode ModIo::SetupRequest(const std::string& url, bool fileDownload)
 
 void ModIo::TearDownRequest()
 {
-	ENSURE(curl_multi_remove_handle(m_CurlMulti, m_Curl) == CURLM_OK);
+	const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
+	const CURLMcode code = curl_multi_remove_handle(m_CurlMulti, m_Curl);
+	if (info->version_num >= 0x080a00 && info->version_num < 0x080b02)
+	{
+		// Version 8.10.0 through 8.11.1 return CURLM_BAD_EASY_HANDLE
+		ENSURE(code == CURLM_OK || code == CURLM_BAD_EASY_HANDLE);
+	}
+	else
+	{
+		ENSURE(code == CURLM_OK);
+	}
 
 	if (m_CallbackData)
 	{
@@ -631,9 +658,6 @@ bool ModIo::ParseGameIdResponse(const ScriptInterface& scriptInterface, const st
 	JS::RootedValue idProperty(rq.cx);
 	ENSURE(JS_GetProperty(rq.cx, firstObj, "id", &idProperty));
 
-	// Make sure the property is not set to something that could be converted to a bogus value
-	// TODO: We should be able to convert JS::Values to C++ variables in a way that actually
-	// fails when types do not match (see https://trac.wildfiregames.com/ticket/5128).
 	if (!idProperty.isNumber())
 		FAIL("id property not a number.");
 
@@ -708,7 +732,7 @@ bool ModIo::ParseModsResponse(const ScriptInterface& scriptInterface, const std:
 		bool ok = true;
 		std::string copyStringError;
 #define COPY_STRINGS_ELSE_CONTINUE(prefix, obj, ...) \
-	for (const std::string& prop : { __VA_ARGS__ }) \
+	for (const std::string prop : { __VA_ARGS__ }) \
 	{ \
 		std::string val; \
 		if (!Script::FromJSProperty(rq, obj, prop.c_str(), val, true)) \
@@ -853,7 +877,7 @@ bool ModIo::ParseSignature(const std::vector<std::string>& minisigs, SigStruct& 
 		return true;
 	}
 
-	return false;
+	FAIL("Invalid signature.");
 #undef CLEANUP
 }
 

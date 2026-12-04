@@ -22,6 +22,8 @@
     </variant>
   </group>
   <group>
+	<variant file="biped/base_axeman_shield_fast_ready.xml" name="Axeman-Shield-Fast-Ready" frequency="1"/>
+    <variant file="biped/base_axeman_shield_fast_relax.xml" name="Axeman-Shield-Fast-Relax" frequency="1"/>
     <variant file="biped/base_spearman_shield_relax_ptol.xml" name="Spearman-Shield-Relax-Ptol" frequency="1"/>
     <variant file="biped/base_spearman_shield_ready.xml" name="Spearman-Shield-Ready" frequency="1"/>
     <variant file="biped/base_spearman_shield_relax.xml" name="Spearman-Shield-Relax" frequency="1"/>
@@ -51,6 +53,14 @@
     <variant file="biped/cape_carry_wood.xml"/>
     <variant file="biped/cape_carry_stone.xml"/>
     <variant file="biped/cape_carry_metal.xml"/>
+    <variant file="capes/approach_tree.xml"/>
+    <variant file="capes/approach_grain.xml"/>
+    <variant file="capes/approach_fruit.xml"/>
+    <variant file="capes/approach_meat.xml"/>
+    <variant file="capes/approach_rock.xml"/>
+    <variant file="capes/approach_ore.xml"/>
+    <variant file="capes/approach_ruins.xml"/>
+    <variant file="capes/approach_praise.xml"/>
     <variant file="biped/formations/phalanx_front.xml"/>
     <variant file="biped/formations/phalanx_mid.xml"/>
     <variant file="biped/formations/phalanx_back.xml"/>
@@ -78,10 +88,18 @@
     <variant file="biped/cape_gather_rock.xml"/>
     <variant file="biped/cape_gather_ore.xml"/>
     <variant file="biped/cape_gather_ruins.xml"/>
-    <variant file="biped/gather_praise.xml"/>
+    <variant file="biped/cape_gather_praise.xml"/>
     <variant file="biped/cape_build.xml"/>
     <variant file="biped/cape_build_farm.xml"/>
     <variant file="biped/death_cape.xml"/>
   </group>
-  <material>basic_trans.xml</material>
+  <group>
+    <variant>
+      <textures>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
+    </variant>
+  </group>
+  <material>basic_trans_norm_spec.xml</material>
 </actor>

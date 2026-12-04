@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2024 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,11 +20,26 @@
 #include "COList.h"
 
 #include "gui/CGUI.h"
+#include "gui/CGUIText.h"
 #include "gui/IGUIScrollBar.h"
+#include "gui/ObjectBases/IGUIScrollBarOwner.h"
+#include "gui/SGUIMessage.h"
 #include "gui/SettingTypes/CGUIColor.h"
 #include "gui/SettingTypes/CGUIList.h"
+#include "gui/SettingTypes/CGUIString.h"
 #include "i18n/L10n.h"
+#include "lib/debug.h"
+#include "maths/Rect.h"
+#include "maths/Size2D.h"
+#include "maths/Vector2D.h"
 #include "ps/CLogger.h"
+#include "ps/XMB/XMBData.h"
+#include "ps/XML/Xeromyces.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <string_view>
+#include <utility>
 
 const float SORT_SPRITE_DIM = 16.0f;
 const CVector2D COLUMN_SHIFT = CVector2D(0, 4);
@@ -126,6 +141,14 @@ void COList::HandleMessage(SGUIMessage& Message)
 
 	switch (Message.type)
 	{
+
+	case GUIM_SETTINGS_UPDATED:
+	{
+		if (Message.value.find("heading_") == 0)
+			SetupText();
+		break;
+	}
+
 	// If somebody clicks on the column heading
 	case GUIM_MOUSE_PRESS_LEFT:
 	{
@@ -153,7 +176,7 @@ void COList::HandleMessage(SGUIMessage& Message)
 			{
 				if (column.m_Id != static_cast<CStr>(m_SelectedColumn))
 				{
-					m_SelectedColumnOrder.Set(-1, true);
+					m_SelectedColumnOrder.Set(column.m_SortOrder, true);
 					CStr selected_column = column.m_Id;
 					m_SelectedColumn.Set(selected_column, true);
 				}
@@ -206,9 +229,14 @@ bool COList::HandleAdditionalChildren(const XMBData& xmb, const XMBElement& chil
 			std::string_view attr_name(xmb.GetAttributeStringView(attr.Name));
 			CStr attr_value(attr.Value);
 
-			if (attr_name == "color")
+			if (attr_name == "textcolor")
 			{
 				if (!CGUI::ParseString<CGUIColor>(&m_pGUI, attr_value.FromUTF8(), column.m_TextColor))
+					LOGERROR("GUI: Error parsing '%s' (\"%s\")", attr_name.data(), attr_value.c_str());
+			}
+			else if (attr_name == "textcolor_selected")
+			{
+				if (!CGUI::ParseString<CGUIColor>(&m_pGUI, attr_value.FromUTF8(), column.m_TextColorSelected))
 					LOGERROR("GUI: Error parsing '%s' (\"%s\")", attr_name.data(), attr_value.c_str());
 			}
 			else if (attr_name == "hidden")
@@ -234,7 +262,11 @@ bool COList::HandleAdditionalChildren(const XMBData& xmb, const XMBElement& chil
 			}
 			else if (attr_name == "heading")
 			{
-				column.m_Heading = attr_value.FromUTF8();
+				column.m_Heading.Set(attr_value.FromUTF8(), false);
+			}
+			else if (attr_name == "sort_order")
+			{
+				column.m_SortOrder.Set(attr_value == "desc" ? -1 : 1, false);
 			}
 		}
 
@@ -259,12 +291,12 @@ bool COList::HandleAdditionalChildren(const XMBData& xmb, const XMBElement& chil
 			if (!context.empty())
 			{
 				CStr translatedValue(g_L10n.TranslateWithContext(context, value));
-				column.m_Heading = translatedValue.FromUTF8();
+				column.m_Heading.Set(translatedValue.FromUTF8(), false);
 			}
 			else
 			{
 				CStr translatedValue(g_L10n.Translate(value));
-				column.m_Heading = translatedValue.FromUTF8();
+				column.m_Heading.Set(translatedValue.FromUTF8(), false);
 			}
 		}
 
@@ -285,7 +317,7 @@ void COList::DrawList(CCanvas2D& canvas, const int& selected, const CGUISpriteIn
 {
 	CRect rect = GetListRect();
 
-	m_pGUI.DrawSprite(sprite, canvas, rect);
+	m_pGUI.DrawSprite(sprite, canvas, rect, m_VisibleArea);
 
 	float scroll = 0.f;
 	if (m_ScrollBar)
@@ -324,7 +356,7 @@ void COList::DrawList(CCanvas2D& canvas, const int& selected, const CGUISpriteIn
 			}
 
 			// Draw item selection
-			m_pGUI.DrawSprite(spriteSelectArea, canvas, rectSel);
+			m_pGUI.DrawSprite(spriteSelectArea, canvas, rectSel, m_VisibleArea);
 			drawSelected = true;
 		}
 	}
@@ -332,7 +364,7 @@ void COList::DrawList(CCanvas2D& canvas, const int& selected, const CGUISpriteIn
 	// Draw line above column header
 	CRect rect_head(m_CachedActualSize.left, m_CachedActualSize.top, m_CachedActualSize.right,
 									m_CachedActualSize.top + m_HeadingHeight);
-	m_pGUI.DrawSprite(m_SpriteHeading, canvas, rect_head);
+	m_pGUI.DrawSprite(m_SpriteHeading, canvas, rect_head, m_VisibleArea);
 
 	// Draw column headers
 	float xpos = 0;
@@ -369,7 +401,7 @@ void COList::DrawList(CCanvas2D& canvas, const int& selected, const CGUISpriteIn
 			else
 				pSprite = &*m_SpriteNotSorted;
 
-			m_pGUI.DrawSprite(*pSprite, canvas, CRect(leftTopCorner + CVector2D(width - SORT_SPRITE_DIM, 0), leftTopCorner + CVector2D(width, SORT_SPRITE_DIM)));
+			m_pGUI.DrawSprite(*pSprite, canvas, CRect(leftTopCorner + CVector2D(width - SORT_SPRITE_DIM, 0), leftTopCorner + CVector2D(width, SORT_SPRITE_DIM)), m_VisibleArea);
 		}
 
 		// Draw column header text
@@ -423,8 +455,10 @@ void COList::DrawList(CCanvas2D& canvas, const int& selected, const CGUISpriteIn
 			cliparea2.right = std::min(cliparea2.right, textPos.X + width);
 			cliparea2.bottom = std::min(cliparea2.bottom, textPos.Y + rowHeight);
 
+			const CGUIColor& finalTextColor = (drawSelected && static_cast<size_t>(selected) == i && column.m_TextColorSelected) ? column.m_TextColorSelected : column.m_TextColor;
+
 			// Draw list item
-			DrawText(canvas, objectsCount * (i +/*Heading*/1) + colIdx, column.m_TextColor, textPos, cliparea2);
+			DrawText(canvas, objectsCount * (i +/*Heading*/1) + colIdx, finalTextColor, textPos, cliparea2);
 			xpos += width;
 		}
 	}
@@ -434,7 +468,7 @@ void COList::DrawList(CCanvas2D& canvas, const int& selected, const CGUISpriteIn
 		IGUIScrollBarOwner::Draw(canvas);
 
 	// Draw the overlays last
-	m_pGUI.DrawSprite(spriteOverlay, canvas, rect);
+	m_pGUI.DrawSprite(spriteOverlay, canvas, rect, m_VisibleArea);
 	if (drawSelected)
-		m_pGUI.DrawSprite(spriteSelectAreaOverlay, canvas, rectSel);
+		m_pGUI.DrawSprite(spriteSelectAreaOverlay, canvas, rectSel, m_VisibleArea);
 }

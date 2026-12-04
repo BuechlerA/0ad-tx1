@@ -1,1 +1,4 @@
-Engine.PushGuiPage("regainFocus/page_emptyPage.xml", {}, () => Engine.PopGuiPage());
+function init()
+{
+	return Engine.OpenChildPage("regainFocus/page_emptyPage.xml");
+}

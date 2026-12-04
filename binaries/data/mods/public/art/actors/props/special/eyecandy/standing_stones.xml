@@ -20,7 +20,12 @@
   </group>
   <group>
     <variant frequency="100" name="texture">
-      <textures><texture file="structural/celt_temple.png" name="baseTex"/></textures>
+      <textures>
+        <texture file="structural/celt_temple.png" name="baseTex"/>
+        <texture file="structural/celt_temple_norm.png" name="normTex"/>
+        <texture file="structural/celt_temple_spec.png" name="specTex"/>
+      </textures>
     </variant>
   </group>
+  <material>no_trans_norm_spec.xml</material>
 </actor>

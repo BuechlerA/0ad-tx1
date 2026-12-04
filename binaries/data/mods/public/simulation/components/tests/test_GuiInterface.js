@@ -6,10 +6,11 @@ Engine.LoadComponentScript("interfaces/Barter.js");
 Engine.LoadComponentScript("interfaces/Builder.js");
 Engine.LoadComponentScript("interfaces/Capturable.js");
 Engine.LoadComponentScript("interfaces/CeasefireManager.js");
-Engine.LoadComponentScript("interfaces/Resistance.js");
 Engine.LoadComponentScript("interfaces/DeathDamage.js");
+Engine.LoadComponentScript("interfaces/Diplomacy.js");
 Engine.LoadComponentScript("interfaces/EndGameManager.js");
 Engine.LoadComponentScript("interfaces/EntityLimits.js");
+Engine.LoadComponentScript("interfaces/Formation.js");
 Engine.LoadComponentScript("interfaces/Foundation.js");
 Engine.LoadComponentScript("interfaces/Garrisonable.js");
 Engine.LoadComponentScript("interfaces/GarrisonHolder.js");
@@ -21,15 +22,19 @@ Engine.LoadComponentScript("interfaces/Loot.js");
 Engine.LoadComponentScript("interfaces/Market.js");
 Engine.LoadComponentScript("interfaces/Pack.js");
 Engine.LoadComponentScript("interfaces/Population.js");
+Engine.LoadComponentScript("interfaces/PopulationCapManager.js");
 Engine.LoadComponentScript("interfaces/ProductionQueue.js");
 Engine.LoadComponentScript("interfaces/Promotion.js");
 Engine.LoadComponentScript("interfaces/Repairable.js");
+Engine.LoadComponentScript("interfaces/Researcher.js");
+Engine.LoadComponentScript("interfaces/Resistance.js");
 Engine.LoadComponentScript("interfaces/ResourceDropsite.js");
 Engine.LoadComponentScript("interfaces/ResourceGatherer.js");
 Engine.LoadComponentScript("interfaces/ResourceTrickle.js");
 Engine.LoadComponentScript("interfaces/ResourceSupply.js");
 Engine.LoadComponentScript("interfaces/TechnologyManager.js");
 Engine.LoadComponentScript("interfaces/Trader.js");
+Engine.LoadComponentScript("interfaces/Trainer.js");
 Engine.LoadComponentScript("interfaces/TurretHolder.js");
 Engine.LoadComponentScript("interfaces/Timer.js");
 Engine.LoadComponentScript("interfaces/Treasure.js");
@@ -91,14 +96,18 @@ AddMock(SYSTEM_ENTITY, IID_TemplateManager, {
 	"GetTemplate": function(name) { return ""; }
 });
 
+AddMock(SYSTEM_ENTITY, IID_PopulationCapManager, {
+	"GetPopulationCapType": function() { return "player"; },
+	"GetPopulationCap": function() { return 200; }
+});
+
 AddMock(SYSTEM_ENTITY, IID_Timer, {
 	"GetTime": function() { return 0; },
 	"SetTimeout": function(ent, iid, funcname, time, data) { return 0; }
 });
 
 AddMock(100, IID_Player, {
-	"GetName": function() { return "Player 1"; },
-	"GetCiv": function() { return "gaia"; },
+	"entity": 100,
 	"GetColor": function() { return { "r": 1, "g": 1, "b": 1, "a": 1 }; },
 	"CanControlAllUnits": function() { return false; },
 	"GetPopulationCount": function() { return 10; },
@@ -109,20 +118,28 @@ AddMock(100, IID_Player, {
 	"GetPanelEntities": function() { return []; },
 	"IsTrainingBlocked": function() { return false; },
 	"GetState": function() { return "active"; },
-	"GetTeam": function() { return -1; },
-	"GetLockTeams": function() { return false; },
-	"GetCheatsEnabled": function() { return false; },
-	"GetDiplomacy": function() { return [-1, 1]; },
-	"IsAlly": function() { return false; },
-	"IsMutualAlly": function() { return false; },
-	"IsNeutral": function() { return false; },
-	"IsEnemy": function() { return true; },
 	"GetDisabledTemplates": function() { return {}; },
 	"GetDisabledTechnologies": function() { return {}; },
 	"CanBarter": function() { return false; },
-	"GetSpyCostMultiplier": function() { return 1; },
-	"HasSharedDropsites": function() { return false; },
-	"HasSharedLos": function() { return false; }
+	"GetSpyCostMultiplier": function() { return 1; }
+});
+
+AddMock(100, IID_Diplomacy, {
+	"GetTeam": () => -1,
+	"IsTeamLocked": () => false,
+	"GetDiplomacy": () => [-1, 1],
+	"IsAlly": () => false,
+	"IsMutualAlly": () => false,
+	"IsNeutral": () => false,
+	"IsEnemy": () => true,
+	"HasSharedDropsites": () => false,
+	"HasSharedLos": () => false,
+});
+
+AddMock(100, IID_Identity, {
+	"GetName": function() { return "Player 1"; },
+	"GetCiv": function() { return "gaia"; },
+	"GetRankTechName": function() { return undefined; }
 });
 
 AddMock(100, IID_EntityLimits, {
@@ -185,8 +202,7 @@ AddMock(100, IID_StatisticsTracker, {
 });
 
 AddMock(101, IID_Player, {
-	"GetName": function() { return "Player 2"; },
-	"GetCiv": function() { return "mace"; },
+	"entity": 101,
 	"GetColor": function() { return { "r": 1, "g": 0, "b": 0, "a": 1 }; },
 	"CanControlAllUnits": function() { return true; },
 	"GetPopulationCount": function() { return 40; },
@@ -197,20 +213,28 @@ AddMock(101, IID_Player, {
 	"GetPanelEntities": function() { return []; },
 	"IsTrainingBlocked": function() { return false; },
 	"GetState": function() { return "active"; },
-	"GetTeam": function() { return -1; },
-	"GetLockTeams": function() {return false; },
-	"GetCheatsEnabled": function() { return false; },
-	"GetDiplomacy": function() { return [-1, 1]; },
-	"IsAlly": function() { return true; },
-	"IsMutualAlly": function() {return false; },
-	"IsNeutral": function() { return false; },
-	"IsEnemy": function() { return false; },
 	"GetDisabledTemplates": function() { return {}; },
 	"GetDisabledTechnologies": function() { return {}; },
 	"CanBarter": function() { return false; },
 	"GetSpyCostMultiplier": function() { return 1; },
-	"HasSharedDropsites": function() { return false; },
-	"HasSharedLos": function() { return false; }
+});
+
+AddMock(101, IID_Diplomacy, {
+	"GetTeam": () => -1,
+	"IsTeamLocked": () => false,
+	"GetDiplomacy": () => [-1, 1],
+	"IsAlly": () => true,
+	"IsMutualAlly": () => false,
+	"IsNeutral": () => false,
+	"IsEnemy": () => false,
+	"HasSharedDropsites": () => false,
+	"HasSharedLos": () => false,
+});
+
+AddMock(101, IID_Identity, {
+	"GetName": function() { return "Player 2"; },
+	"GetCiv": function() { return "mace"; },
+	"GetRankTechName": function() { return undefined; }
 });
 
 AddMock(101, IID_EntityLimits, {
@@ -281,6 +305,7 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetSimulationState(), {
 			"name": "Player 1",
 			"civ": "gaia",
 			"color": { "r": 1, "g": 1, "b": 1, "a": 1 },
+			"entity": 100,
 			"controlsAll": false,
 			"popCount": 10,
 			"popLimit": 20,
@@ -291,8 +316,7 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetSimulationState(), {
 			"trainingBlocked": false,
 			"state": "active",
 			"team": -1,
-			"teamsLocked": false,
-			"cheatsEnabled": false,
+			"teamLocked": false,
 			"disabledTemplates": {},
 			"disabledTechnologies": {},
 			"hasSharedDropsites": false,
@@ -308,7 +332,6 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetSimulationState(), {
 			"matchEntityCounts": { "Bar": 0 },
 			"entityLimitChangers": { "Foo": {} },
 			"researchQueued": new Map(),
-			"researchStarted": new Set(),
 			"researchedTechs": new Set(),
 			"classCounts": {},
 			"typeCountsByClass": {},
@@ -332,6 +355,7 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetSimulationState(), {
 			"name": "Player 2",
 			"civ": "mace",
 			"color": { "r": 1, "g": 0, "b": 0, "a": 1 },
+			"entity": 101,
 			"controlsAll": true,
 			"popCount": 40,
 			"popLimit": 30,
@@ -342,8 +366,7 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetSimulationState(), {
 			"trainingBlocked": false,
 			"state": "active",
 			"team": -1,
-			"teamsLocked": false,
-			"cheatsEnabled": false,
+			"teamLocked": false,
 			"disabledTemplates": {},
 			"disabledTechnologies": {},
 			"hasSharedDropsites": false,
@@ -359,7 +382,6 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetSimulationState(), {
 			"matchEntityCounts": { "Foo": 0 },
 			"entityLimitChangers": { "Bar": {} },
 			"researchQueued": new Map(),
-			"researchStarted": new Set(),
 			"researchedTechs": new Set(),
 			"classCounts": {},
 			"typeCountsByClass": {},
@@ -384,7 +406,8 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetSimulationState(), {
 	"timeElapsed": 0,
 	"victoryConditions": ["conquest", "wonder"],
 	"alliedVictory": false,
-	"maxWorldPopulation": undefined
+	"populationCapType": "player",
+	"populationCap": 200
 });
 
 TS_ASSERT_UNEVAL_EQUALS(cmp.GetExtendedSimulationState(), {
@@ -393,6 +416,7 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetExtendedSimulationState(), {
 			"name": "Player 1",
 			"civ": "gaia",
 			"color": { "r": 1, "g": 1, "b": 1, "a": 1 },
+			"entity": 100,
 			"controlsAll": false,
 			"popCount": 10,
 			"popLimit": 20,
@@ -403,8 +427,7 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetExtendedSimulationState(), {
 			"trainingBlocked": false,
 			"state": "active",
 			"team": -1,
-			"teamsLocked": false,
-			"cheatsEnabled": false,
+			"teamLocked": false,
 			"disabledTemplates": {},
 			"disabledTechnologies": {},
 			"hasSharedDropsites": false,
@@ -420,7 +443,6 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetExtendedSimulationState(), {
 			"matchEntityCounts": { "Bar": 0 },
 			"entityLimitChangers": { "Foo": {} },
 			"researchQueued": new Map(),
-			"researchStarted": new Set(),
 			"researchedTechs": new Set(),
 			"classCounts": {},
 			"typeCountsByClass": {},
@@ -467,6 +489,7 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetExtendedSimulationState(), {
 			"name": "Player 2",
 			"civ": "mace",
 			"color": { "r": 1, "g": 0, "b": 0, "a": 1 },
+			"entity": 101,
 			"controlsAll": true,
 			"popCount": 40,
 			"popLimit": 30,
@@ -477,8 +500,7 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetExtendedSimulationState(), {
 			"trainingBlocked": false,
 			"state": "active",
 			"team": -1,
-			"teamsLocked": false,
-			"cheatsEnabled": false,
+			"teamLocked": false,
 			"disabledTemplates": {},
 			"disabledTechnologies": {},
 			"hasSharedDropsites": false,
@@ -494,7 +516,6 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetExtendedSimulationState(), {
 			"matchEntityCounts": { "Foo": 0 },
 			"entityLimitChangers": { "Bar": {} },
 			"researchQueued": new Map(),
-			"researchStarted": new Set(),
 			"researchedTechs": new Set(),
 			"classCounts": {},
 			"typeCountsByClass": {},
@@ -542,7 +563,8 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetExtendedSimulationState(), {
 	"timeElapsed": 0,
 	"victoryConditions": ["conquest", "wonder"],
 	"alliedVictory": false,
-	"maxWorldPopulation": undefined
+	"populationCapType": "player",
+	"populationCap": 200
 });
 
 
@@ -566,8 +588,7 @@ AddMock(10, IID_Identity, {
 	"HasClass": function() { return true; },
 	"IsUndeletable": function() { return false; },
 	"IsControllable": function() { return true; },
-	"HasSomeFormation": function() { return false; },
-	"GetFormationsList": function() { return []; },
+	"GetRankTechName": function() { return undefined; }
 });
 
 AddMock(10, IID_Position, {
@@ -594,11 +615,10 @@ TS_ASSERT_UNEVAL_EQUALS(cmp.GetEntityState(-1, 10), {
 	"template": "example",
 	"identity": {
 		"rank": "foo",
+		"rankTechName": undefined,
 		"classes": ["class1", "class2"],
 		"selectionGroupName": "Selection Group Name",
 		"canDelete": true,
-		"hasSomeFormation": false,
-		"formations": [],
 		"controllable": true,
 	},
 	"position": { "x": 1, "y": 2, "z": 3 },

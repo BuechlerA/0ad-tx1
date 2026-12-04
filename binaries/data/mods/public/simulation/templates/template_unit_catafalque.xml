@@ -14,7 +14,6 @@
   <Identity>
     <Classes datatype="tokens">-Organic -ConquestCritical</Classes>
     <VisibleClasses datatype="tokens">Relic</VisibleClasses>
-    <Formations disable=""/>
     <GenericName>Catafalque</GenericName>
     <Icon>units/catafalque.png</Icon>
     <SelectionGroupName>template_unit_catafalque</SelectionGroupName>
@@ -22,7 +21,7 @@
     <Undeletable>true</Undeletable>
   </Identity>
   <Minimap>
-    <Color r="148" g="0" b="211"/>
+    <Icon size="16.0">relic.png</Icon>
   </Minimap>
   <Position>
     <Anchor>pitch-roll</Anchor>
@@ -48,10 +47,13 @@
   <UnitAI>
     <DefaultStance>standground</DefaultStance>
     <CanGuard>false</CanGuard>
+    <Formations disable=""/>
   </UnitAI>
   <UnitMotion>
     <PassabilityClass>large</PassabilityClass>
     <WalkSpeed op="mul">0.55</WalkSpeed>
+    <Acceleration op="mul">0.275</Acceleration>
+    <Weight op="mul">10.0</Weight>
   </UnitMotion>
   <VisualActor>
     <Actor>units/global/catafalque.xml</Actor>

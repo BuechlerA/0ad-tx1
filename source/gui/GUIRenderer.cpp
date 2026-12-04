@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -23,18 +23,18 @@
 #include "graphics/TextureManager.h"
 #include "gui/CGUI.h"
 #include "gui/CGUISprite.h"
-#include "gui/GUIMatrix.h"
 #include "gui/SettingTypes/CGUIColor.h"
+#include "gui/SettingTypes/CGUISize.h"
 #include "i18n/L10n.h"
-#include "lib/ogl.h"
-#include "lib/res/graphics/ogl_tex.h"
-#include "lib/res/h_mgr.h"
-#include "lib/tex/tex.h"
+#include "lib/file/vfs/vfs_path.h"
 #include "lib/utf8.h"
+#include "maths/Vector2D.h"
 #include "ps/CLogger.h"
-#include "ps/CStrInternStatic.h"
-#include "ps/Filesystem.h"
+#include "ps/CStr.h"
 #include "renderer/Renderer.h"
+
+#include <string>
+#include <utility>
 
 using namespace GUIRenderer;
 
@@ -60,7 +60,7 @@ DrawCalls& DrawCalls::operator=(const DrawCalls&)
 }
 
 
-void GUIRenderer::UpdateDrawCallCache(const CGUI& pGUI, DrawCalls& Calls, const CStr& SpriteName, const CRect& Size, std::map<CStr, std::unique_ptr<const CGUISprite>>& Sprites)
+void GUIRenderer::UpdateDrawCallCache(const CGUI& pGUI, DrawCalls& Calls, const CStr& SpriteName, const CRect& Size, const bool RoundCoordinates, std::map<CStr, std::unique_ptr<const CGUISprite>>& Sprites)
 {
 	// This is called only when something has changed (like the size of the
 	// sprite), so it doesn't need to be particularly efficient.
@@ -170,7 +170,7 @@ void GUIRenderer::UpdateDrawCallCache(const CGUI& pGUI, DrawCalls& Calls, const 
 			LOGERROR("Trying to use a sprite that doesn't exist (\"%s\").", SpriteName.c_str());
 			return;
 		}
-		
+
 		it = Sprites.emplace(SpriteName, std::move(sprite)).first;
 	}
 
@@ -192,7 +192,7 @@ void GUIRenderer::UpdateDrawCallCache(const CGUI& pGUI, DrawCalls& Calls, const 
 		}
 
 		Call.m_Vertices = ObjectSize;
-		if ((*cit)->m_RoundCoordinates)
+		if ((*cit)->m_RoundCoordinates && RoundCoordinates)
 		{
 			// Round the vertex coordinates to integers, to avoid ugly filtering artifacts
 			Call.m_Vertices.left = (int)(Call.m_Vertices.left + 0.5f);
@@ -205,7 +205,8 @@ void GUIRenderer::UpdateDrawCallCache(const CGUI& pGUI, DrawCalls& Calls, const 
 		if (!(*cit)->m_TextureName.empty())
 		{
 			CTextureProperties textureProps(g_L10n.LocalizePath((*cit)->m_TextureName));
-			textureProps.SetWrap((*cit)->m_WrapMode);
+			textureProps.SetAddressMode((*cit)->m_AddressMode);
+			textureProps.SetIgnoreQuality(true);
 			CTexturePtr texture = g_Renderer.GetTextureManager().CreateTexture(textureProps);
 			texture->Prefetch();
 			hasTexture = true;
@@ -324,9 +325,8 @@ void GUIRenderer::Draw(DrawCalls& Calls, CCanvas2D& canvas)
 	// Iterate through each DrawCall, and execute whatever drawing code is being called
 	for (DrawCalls::const_iterator cit = Calls.begin(); cit != Calls.end(); ++cit)
 	{
-		// A hack to preload the handle to get a correct texture size.
-		GLuint h;
-		ogl_tex_get_texture_id(cit->m_Texture->GetHandle(), &h);
+		// A hack to get a correct backend texture size.
+		cit->m_Texture->UploadBackendTextureIfNeeded(g_Renderer.GetDeviceCommandContext());
 
 		CRect texCoords = cit->ComputeTexCoords().Scale(
 			cit->m_Texture->GetWidth(), cit->m_Texture->GetHeight());

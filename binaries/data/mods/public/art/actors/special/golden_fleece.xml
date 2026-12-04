@@ -6,8 +6,10 @@
       <mesh>skeletal/goat_male.dae</mesh>
       <textures>
         <texture file="skeletal/special_fleece.png" name="baseTex"/>
+        <texture file="skeletal/special_fleece.png" name="specTex"/>
+        <texture file="default_norm.png" name="normTex"/>
       </textures>
     </variant>
   </group>
-  <material>basic_spec.xml</material>
+  <material>no_trans_norm_spec.xml</material>
 </actor>

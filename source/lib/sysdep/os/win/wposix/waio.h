@@ -1,4 +1,4 @@
-/* Copyright (C) 2011 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -29,8 +29,9 @@
 
 #include "lib/status.h"
 #include "lib/os_path.h"
-#include "lib/posix/posix_time.h"	// timespec
 #include "lib/sysdep/os/win/wposix/wposix_types.h"
+
+#include <ctime>
 
 // Note: transfer buffers, offsets, and lengths must be sector-aligned
 // (we don't bother copying to an align buffer because our block cache
@@ -138,6 +139,6 @@ extern Status waio_close(int fd);
 // this function sets the valid data length to avoid the synchronous zero-fill.
 // to avoid exposing the previous disk contents until the application
 // successfully writes to the file, deny sharing when opening the file.
-LIB_API Status waio_Preallocate(int fd, off_t size);
+Status waio_Preallocate(int fd, off_t size);
 
 #endif	// #ifndef INCLUDED_WAIO

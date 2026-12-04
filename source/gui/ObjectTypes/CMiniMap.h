@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -20,16 +20,20 @@
 
 #include "graphics/Color.h"
 #include "graphics/Texture.h"
+#include "gui/CGUISetting.h"
 #include "gui/ObjectBases/IGUIObject.h"
+#include "lib/posix/posix_types.h"
+#include "lib/types.h"
 #include "maths/Vector2D.h"
-#include "renderer/VertexArray.h"
+#include "ps/CStr.h"
 
 #include <deque>
 #include <vector>
 
-class CCamera;
-class CMatrix3D;
-class CTerrain;
+class CCanvas2D;
+class CGUI;
+class CRect;
+class CVector3D;
 
 class CMiniMap : public IGUIObject
 {
@@ -37,7 +41,6 @@ class CMiniMap : public IGUIObject
 
 public:
 	CMiniMap(CGUI& pGUI);
-	virtual ~CMiniMap();
 
 	bool Flare(const CVector2D& pos, const CStr& colorStr);
 
@@ -82,6 +85,8 @@ private:
 	CGUISimpleSetting<bool> m_FlareInterleave;
 	CGUISimpleSetting<float> m_FlareAnimationSpeed;
 	CGUISimpleSetting<float> m_FlareLifetimeSeconds;
+	CGUISimpleSetting<float> m_FlareStartFadeSeconds;
+	CGUISimpleSetting<float> m_FlareStopFadeSeconds;
 
 	// Whether to draw a black square around and under the minimap.
 	CGUISimpleSetting<bool> m_Mask;
@@ -94,25 +99,15 @@ private:
 
 	void RecreateFlareTextures();
 
-	void DrawViewRect(const CMatrix3D& transform) const;
+	void DrawViewRect(CCanvas2D& canvas) const;
 
-	void DrawFlare(CCanvas2D& canvas, const MapFlare& flare, double curentTime) const;
+	void DrawFlare(CCanvas2D& canvas, const MapFlare& flare, double currentTime) const;
+	void DrawFlareFrame(CCanvas2D& canvas, const u32 frameIndex, const CRect& destination, const CColor& color, float alpha) const;
 
 	void GetMouseWorldCoordinates(float& x, float& z) const;
 
 	float GetAngle() const;
-
-	VertexIndexArray m_IndexArray;
-	VertexArray m_VertexArray;
-	VertexArray::Attribute m_AttributePos;
-	VertexArray::Attribute m_AttributeColor;
-
-	size_t m_EntitiesDrawn;
-
-	double m_PingDuration;
-	double m_HalfBlinkDuration;
-	double m_NextBlinkTime;
-	bool m_BlinkState;
+	CVector2D WorldSpaceToMiniMapSpace(const CVector3D& worldPosition) const;
 };
 
 #endif // INCLUDED_MINIMAP

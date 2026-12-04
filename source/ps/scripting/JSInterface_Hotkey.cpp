@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,17 +19,27 @@
 
 #include "JSInterface_Hotkey.h"
 
-#include "lib/external_libraries/libsdl.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "ps/ConfigDB.h"
 #include "ps/Hotkey.h"
 #include "ps/KeyName.h"
+#include "ps/containers/StaticVector.h"
 #include "scriptinterface/FunctionWrapper.h"
 #include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptRequest.h"
 
-#include <unordered_map>
-#include <vector>
+#include <SDL_scancode.h>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <jsapi.h>
 #include <set>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 /**
  * Convert an unordered map to a JS object, mapping keys to values.
@@ -46,7 +56,7 @@ static void ToJSVal_unordered_map(const ScriptRequest& rq, JS::MutableHandleValu
 		ret.setUndefined();
 		return;
 	}
-	for (const std::pair<T, U>& item : val)
+	for (const std::pair<const T, U>& item : val)
 	{
 		JS::RootedValue el(rq.cx);
 		Script::ToJSVal<U>(rq, &el, item.second);
@@ -83,7 +93,7 @@ JS::Value GetHotkeyMap(const ScriptRequest& rq)
 			std::vector<std::string> keymap;
 			if (key.first != UNUSED_HOTKEY_CODE)
 				keymap.push_back(FindScancodeName(static_cast<SDL_Scancode>(key.first)));
-			for (const SKey& secondary_key : mapping.requires)
+			for (const SKey& secondary_key : mapping.required)
 				keymap.push_back(FindScancodeName(static_cast<SDL_Scancode>(secondary_key.code)));
 			// If keymap is empty (== unused) or size 1, push the combination.
 			// Otherwise, all permutations of the combination will exist, so pick one using an arbitrary order.
@@ -149,7 +159,7 @@ JS::Value GetConflicts(const ScriptRequest& rq, JS::HandleValue combination)
 	// since we at least have one matching key.
 	for (const SHotkeyMapping& keymap : it->second)
 	{
-		std::set<SKey> match(keymap.requires.begin(), keymap.requires.end());
+		std::set<SKey> match(keymap.required.begin(), keymap.required.end());
 		if (codes == match)
 			conflicts.emplace_back(keymap.name);
 	}

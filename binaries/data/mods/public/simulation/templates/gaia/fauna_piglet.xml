@@ -10,6 +10,9 @@
   <Identity>
     <GenericName>Piglet</GenericName>
   </Identity>
+  <Loot>
+    <xp>3</xp>
+  </Loot>
   <ResourceSupply>
     <Max>10</Max>
     <MaxGatherers>1</MaxGatherers>
@@ -19,6 +22,7 @@
   </StatusBars>
   <UnitMotion>
     <WalkSpeed op="mul">0.25</WalkSpeed>
+    <Acceleration op="mul">0.25</Acceleration>
   </UnitMotion>
   <VisualActor>
     <Actor>fauna/piglet.xml</Actor>

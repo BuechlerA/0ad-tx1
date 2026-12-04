@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,15 +18,39 @@
 #ifndef INCLUDED_FUNCTIONWRAPPER
 #define INCLUDED_FUNCTIONWRAPPER
 
-#include "Object.h"
-#include "ScriptConversions.h"
-#include "ScriptExceptions.h"
-#include "ScriptRequest.h"
+#include "lib/types.h"
+#include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptExceptions.h"
+#include "scriptinterface/ScriptRequest.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <fmt/format.h>
+#include <js/CallAndConstruct.h>
+#include <js/CallArgs.h>
+#include <js/Class.h>
+#include <js/GCVector.h>
+#include <js/Object.h>
+#include <js/PropertyAndElement.h>
+#include <js/PropertyDescriptor.h>
+#include <js/PropertySpec.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <jsapi.h>
+#include <memory>
+#include <stdexcept>
+#include <string>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
+class JSFunction;
+class JSObject;
 class ScriptInterface;
+namespace JS { class GCContext; }
+struct JSContext;
 
 /**
  * This class introduces templates to conveniently wrap C++ functions in JSNative functions.
@@ -36,7 +60,8 @@ class ScriptInterface;
  * and they are default-constructible (TODO: that can probably changed).
  * (This could be a namespace, but I like being able to specify public/private).
  */
-class ScriptFunction {
+class ScriptFunction
+{
 private:
 	ScriptFunction() = delete;
 	ScriptFunction(const ScriptFunction&) = delete;
@@ -60,13 +85,12 @@ private:
 
 	/**
 	 * Convenient struct to get info on a [class] [const] function pointer.
-	 * TODO VS19: I ran into a really weird bug with an auto specialisation on this taking function pointers.
-	 * It'd be good to add it back once we upgrade.
 	 */
-	template <class T> struct args_info;
+	template <class T> struct args_info_t;
+	template <auto T> using args_info = args_info_t<decltype(T)>;
 
 	template<typename R, typename ...Types>
-	struct args_info<R(*)(Types ...)>
+	struct args_info_t<R(*)(Types ...)>
 	{
 		static constexpr const size_t nb_args = sizeof...(Types);
 		using return_type = R;
@@ -75,9 +99,20 @@ private:
 	};
 
 	template<typename C, typename R, typename ...Types>
-	struct args_info<R(C::*)(Types ...)> : public args_info<R(*)(Types ...)> { using object_type = C; };
+	struct args_info_t<R(C::*)(Types ...)> : public args_info_t<R(*)(Types ...)> { using object_type = C; };
 	template<typename C, typename R, typename ...Types>
-	struct args_info<R(C::*)(Types ...) const> : public args_info<R(C::*)(Types ...)> {};
+	struct args_info_t<R(C::*)(Types ...) const> : public args_info_t<R(C::*)(Types ...)> {};
+
+	struct IteratorResultError : std::runtime_error
+	{
+		IteratorResultError(const std::string& property) :
+			IteratorResultError{property.c_str()}
+		{}
+		IteratorResultError(const char* property) :
+			std::runtime_error{fmt::format("Failed to get `{}` from an `IteratorResult`.", property)}
+		{}
+		using std::runtime_error::runtime_error;
+	};
 
 	///////////////////////////////////////////////////////////////////////////
 	///////////////////////////////////////////////////////////////////////////
@@ -86,10 +121,11 @@ private:
 	 * DoConvertFromJS takes a type, a JS argument, and converts.
 	 * The type T must be default constructible (except for HandleValue, which is handled specially).
 	 * (possible) TODO: this could probably be changed if FromJSVal had a different signature.
-	 * @param went_ok - true if the conversion succeeded and went_ok was true before, false otherwise.
+	 * @param wentOk - true if the conversion succeeded and wentOk was true before, false otherwise.
 	 */
 	template<size_t idx, typename T>
-	static std::tuple<T> DoConvertFromJS(const ScriptRequest& rq, JS::CallArgs& args, bool& went_ok)
+	static T DoConvertFromJS([[maybe_unused]] const ScriptRequest& rq,
+		[[maybe_unused]] JS::CallArgs& args, [[maybe_unused]] bool& wentOk)
 	{
 		// No need to convert JS values.
 		if constexpr (std::is_same_v<T, JS::HandleValue>)
@@ -97,86 +133,66 @@ private:
 			// Default-construct values that aren't passed by JS.
 			// TODO: this should perhaps be removed, as it's distinct from C++ default values and kind of tricky.
 			if (idx >= args.length())
-				return std::forward_as_tuple(JS::UndefinedHandleValue);
+				return JS::UndefinedHandleValue;
 			else
-			{
-				// GCC (at least < 9) & VS17 prints warnings if arguments are not used in some constexpr branch.
-				UNUSED2(rq); UNUSED2(args); UNUSED2(went_ok);
-				return std::forward_as_tuple(args[idx]); // This passes the null handle value if idx is beyond the length of args.
-			}
+				return args[idx]; // This passes the null handle value if idx is beyond the length of args.
 		}
 		else
 		{
 			// Default-construct values that aren't passed by JS.
 			// TODO: this should perhaps be removed, as it's distinct from C++ default values and kind of tricky.
 			if (idx >= args.length())
-				return std::forward_as_tuple(T{});
+				return {};
 			else
 			{
 				T ret;
-				went_ok &= Script::FromJSVal<T>(rq, args[idx], ret);
-				return std::forward_as_tuple(ret);
+				wentOk &= Script::FromJSVal<T>(rq, args[idx], ret);
+				return ret;
 			}
 		}
 	}
 
 	/**
-	 * Recursive wrapper: calls DoConvertFromJS for type T and recurses.
+	 * Wrapper: calls DoConvertFromJS for each element in T.
 	 */
-	template<size_t idx, typename T, typename V, typename ...Types>
-	static std::tuple<T, V, Types...> DoConvertFromJS(const ScriptRequest& rq, JS::CallArgs& args, bool& went_ok)
+	template<typename... T, size_t... idx>
+	static std::tuple<T...> DoConvertFromJS(std::index_sequence<idx...>, const ScriptRequest& rq,
+		JS::CallArgs& args, bool& wentOk)
 	{
-		return std::tuple_cat(DoConvertFromJS<idx, T>(rq, args, went_ok), DoConvertFromJS<idx + 1, V, Types...>(rq, args, went_ok));
+		return {DoConvertFromJS<idx, T>(rq, args, wentOk)...};
 	}
 
 	/**
-	 * ConvertFromJS is a wrapper around DoConvertFromJS, and serves to:
-	 *  - unwrap the tuple types as a parameter pack
-	 *  - handle specific cases for the first argument (ScriptRequest, ...).
+	 * ConvertFromJS is a wrapper around DoConvertFromJS, and handles specific cases for the
+	 * first argument (ScriptRequest, ...).
 	 *
 	 * Trick: to unpack the types of the tuple as a parameter pack, we deduce them from the function signature.
 	 * To do that, we want the tuple in the arguments, but we don't want to actually have to default-instantiate,
 	 * so we'll pass a nullptr that's static_cast to what we want.
 	 */
 	template<typename ...Types>
-	static std::tuple<Types...> ConvertFromJS(const ScriptRequest& rq, JS::CallArgs& args, bool& went_ok, std::tuple<Types...>*)
+	static std::tuple<Types...> ConvertFromJS(const ScriptRequest& rq, JS::CallArgs& args, bool& wentOk,
+		std::tuple<Types...>*)
 	{
-		if constexpr (sizeof...(Types) == 0)
-		{
-			// GCC (at least < 9) & VS17 prints warnings if arguments are not used in some constexpr branch.
-			UNUSED2(rq); UNUSED2(args); UNUSED2(went_ok);
-			return {};
-		}
-		else
-			return DoConvertFromJS<0, Types...>(rq, args, went_ok);
+		return DoConvertFromJS<Types...>(std::index_sequence_for<Types...>(), rq, args, wentOk);
 	}
 
 	// Overloads for ScriptRequest& first argument.
 	template<typename ...Types>
-	static std::tuple<const ScriptRequest&, Types...> ConvertFromJS(const ScriptRequest& rq, JS::CallArgs& args, bool& went_ok, std::tuple<const ScriptRequest&, Types...>*)
+	static std::tuple<const ScriptRequest&, Types...> ConvertFromJS(const ScriptRequest& rq,
+		JS::CallArgs& args, bool& wentOk, std::tuple<const ScriptRequest&, Types...>*)
 	{
-		if constexpr (sizeof...(Types) == 0)
-		{
-			// GCC (at least < 9) & VS17 prints warnings if arguments are not used in some constexpr branch.
-			UNUSED2(args); UNUSED2(went_ok);
-			return std::forward_as_tuple(rq);
-		}
-		else
-			return std::tuple_cat(std::forward_as_tuple(rq), DoConvertFromJS<0, Types...>(rq, args, went_ok));
+		return std::tuple_cat(std::tie(rq), DoConvertFromJS<Types...>(
+			std::index_sequence_for<Types...>(), rq, args, wentOk));
 	}
 
 	// Overloads for ScriptInterface& first argument.
 	template<typename ...Types>
-	static std::tuple<const ScriptInterface&, Types...> ConvertFromJS(const ScriptRequest& rq, JS::CallArgs& args, bool& went_ok, std::tuple<const ScriptInterface&, Types...>*)
+	static std::tuple<const ScriptInterface&, Types...> ConvertFromJS(const ScriptRequest& rq,
+		JS::CallArgs& args, bool& wentOk, std::tuple<const ScriptInterface&, Types...>*)
 	{
-		if constexpr (sizeof...(Types) == 0)
-		{
-			// GCC (at least < 9) & VS17 prints warnings if arguments are not used in some constexpr branch.
-			UNUSED2(rq); UNUSED2(args); UNUSED2(went_ok);
-			return std::forward_as_tuple(rq.GetScriptInterface());
-		}
-		else
-			return std::tuple_cat(std::forward_as_tuple(rq.GetScriptInterface()), DoConvertFromJS<0, Types...>(rq, args, went_ok));
+		return std::tuple_cat(std::tie(rq.GetScriptInterface()),
+			DoConvertFromJS<Types...>(std::index_sequence_for<Types...>(), rq, args, wentOk));
 	}
 
 	///////////////////////////////////////////////////////////////////////////
@@ -186,14 +202,10 @@ private:
 	 * Wrap std::apply for the case where we have an object method or a regular function.
 	 */
 	template <auto callable, typename T, typename tuple>
-	static typename args_info<decltype(callable)>::return_type call(T* object, tuple& args)
+	static typename args_info<callable>::return_type call([[maybe_unused]] T* object, tuple& args)
 	{
 		if constexpr(std::is_same_v<T, void>)
-		{
-			// GCC (at least < 9) & VS17 prints warnings if arguments are not used in some constexpr branch.
-			UNUSED2(object);
 			return std::apply(callable, args);
-		}
 		else
 			return std::apply(callable, std::tuple_cat(std::forward_as_tuple(*object), args));
 	}
@@ -205,20 +217,17 @@ private:
 	static inline IgnoreResult_t IgnoreResult;
 
 	/**
-	 * Recursive helper to call AssignOrToJSVal
+	 * Converts any number of arguments to a `JS::MutableHandleValueVector`.
+	 * If `idx` is empty this function does nothing. For that case there is a
+	 * `[[maybe_unused]]` on `argv`. GCC would issue a
+	 * "-Wunused-but-set-parameter" warning.
+	 * For references like `rq` this warning isn't issued.
 	 */
-	template<int i, typename T, typename... Ts>
-	static void AssignOrToJSValHelper(const ScriptRequest& rq, JS::MutableHandleValueVector argv, const T& a, const Ts&... params)
+	template<typename... Types, size_t... idx>
+	static void ToJSValVector(std::index_sequence<idx...>, const ScriptRequest& rq,
+		[[maybe_unused]] JS::MutableHandleValueVector argv, const Types&... params)
 	{
-		Script::ToJSVal(rq, argv[i], a);
-		AssignOrToJSValHelper<i+1>(rq, argv, params...);
-	}
-
-	template<int i, typename... Ts>
-	static void AssignOrToJSValHelper(const ScriptRequest& UNUSED(rq), JS::MutableHandleValueVector UNUSED(argv))
-	{
-		static_assert(sizeof...(Ts) == 0);
-		// Nop, for terminating the template recursion.
+		(Script::ToJSVal(rq, argv[idx], params), ...);
 	}
 
 	/**
@@ -228,40 +237,45 @@ private:
 	 * This could be worked around with more templates, but it doesn't seem particularly worth doing.
 	 */
 	template<typename R, typename ...Args>
-	static bool Call_(const ScriptRequest& rq, JS::HandleValue val, const char* name, R& ret, const Args&... args)
+	static bool Call_(const ScriptRequest& rq, JS::HandleValue val, const char* name,
+		[[maybe_unused]] R& ret, const Args&... args)
 	{
 		JS::RootedObject obj(rq.cx);
 		if (!JS_ValueToObject(rq.cx, val, &obj) || !obj)
 			return false;
 
-		// Check that the named function actually exists, to avoid ugly JS error reports
-		// when calling an undefined value
-		bool found;
-		if (!JS_HasProperty(rq.cx, obj, name, &found) || !found)
+		// Fetch the property explicitly - this avoids converting the arguments if it doesn't exist.
+		JS::RootedValue func(rq.cx);
+		if (!JS_GetProperty(rq.cx, obj, name, &func) || func.isUndefined())
 			return false;
 
 		JS::RootedValueVector argv(rq.cx);
-		ignore_result(argv.resize(sizeof...(Args)));
-		AssignOrToJSValHelper<0>(rq, &argv, args...);
+		std::ignore = argv.resize(sizeof...(Args));
+		ToJSValVector(std::index_sequence_for<Args...>{}, rq, &argv, args...);
 
 		bool success;
 		if constexpr (std::is_same_v<R, JS::MutableHandleValue>)
-			success = JS_CallFunctionName(rq.cx, obj, name, argv, ret);
+			success = JS_CallFunctionValue(rq.cx, obj, func, argv, ret);
 		else
 		{
 			JS::RootedValue jsRet(rq.cx);
-			success = JS_CallFunctionName(rq.cx, obj, name, argv, &jsRet);
+			success = JS_CallFunctionValue(rq.cx, obj, func, argv, &jsRet);
 			if constexpr (!std::is_same_v<R, IgnoreResult_t>)
 			{
 				if (success)
-					Script::FromJSVal(rq, jsRet, ret);
+					success = Script::FromJSVal(rq, jsRet, ret);
 			}
-			else
-				UNUSED2(ret); // VS2017 complains.
 		}
 		// Even if everything succeeded, there could be pending exceptions
 		return !ScriptException::CatchPending(rq) && success;
 	}
+
+	struct StatefullCallbackPrivateSlot
+	{
+		static constexpr size_t callback{0};
+		static constexpr size_t classInfo{1};
+		static constexpr uint32_t count{2};
+	};
 
 	///////////////////////////////////////////////////////////////////////////
 	///////////////////////////////////////////////////////////////////////////
@@ -269,10 +283,8 @@ public:
 	template <typename T>
 	using ObjectGetter = T*(*)(const ScriptRequest&, JS::CallArgs&);
 
-	// TODO: the fact that this takes class and not auto is to work around an odd VS17 bug.
-	// It can be removed with VS19.
-	template <class callableType>
-	using GetterFor = ObjectGetter<typename args_info<callableType>::object_type>;
+	template <auto callable>
+	using GetterFor = ObjectGetter<typename args_info<callable>::object_type>;
 
 	/**
 	 * The meat of this file. This wraps a C++ function into a JSNative,
@@ -287,16 +299,16 @@ public:
 	 *
 	 * @param thisGetter to get the object, if necessary.
 	 */
-	template <auto callable, GetterFor<decltype(callable)> thisGetter = nullptr>
+	template <auto callable, GetterFor<callable> thisGetter = nullptr>
 	static bool ToJSNative(JSContext* cx, unsigned argc, JS::Value* vp)
 	{
-		using ObjType = typename args_info<decltype(callable)>::object_type;
+		using ObjType = typename args_info<callable>::object_type;
 
 		JS::CallArgs args = JS::CallArgsFromVp(argc, vp);
 		ScriptRequest rq(cx);
 
 		// If the callable is an object method, we must specify how to fetch the object.
-		static_assert(std::is_same_v<typename args_info<decltype(callable)>::object_type, void> || thisGetter != nullptr,
+		static_assert(std::is_same_v<typename args_info<callable>::object_type, void> || thisGetter != nullptr,
 					  "ScriptFunction::Register - No getter specified for object method");
 
 // GCC 7 triggers spurious warnings
@@ -315,25 +327,32 @@ public:
 #pragma GCC diagnostic pop
 #endif
 
-		bool went_ok = true;
-		typename args_info<decltype(callable)>::arg_types outs = ConvertFromJS(rq, args, went_ok, static_cast<typename args_info<decltype(callable)>::arg_types*>(nullptr));
-		if (!went_ok)
+		bool wentOk = true;
+		typename args_info<callable>::arg_types outs = ConvertFromJS(rq, args, wentOk,
+			static_cast<typename args_info<callable>::arg_types*>(nullptr));
+		if (!wentOk)
 			return false;
 
-		/**
-		 * TODO: error handling isn't standard, and since this can call any C++ function,
-		 * there's no simple obvious way to deal with it.
-		 * For now we check for pending JS exceptions, but it would probably be nicer
-		 * to standardise on something, or perhaps provide an "errorHandler" here.
-		 */
-		if constexpr (std::is_same_v<void, typename args_info<decltype(callable)>::return_type>)
-			call<callable>(obj, outs);
-		else if constexpr (std::is_same_v<JS::Value, typename args_info<decltype(callable)>::return_type>)
-			args.rval().set(call<callable>(obj, outs));
-		else
-			Script::ToJSVal(rq, args.rval(), call<callable>(obj, outs));
+		try
+		{
+			if constexpr (std::is_same_v<void, typename args_info<callable>::return_type>)
+				call<callable>(obj, outs);
+			else if constexpr (std::is_same_v<JS::Value, typename args_info<callable>::return_type>)
+				args.rval().set(call<callable>(obj, outs));
+			else
+				Script::ToJSVal(rq, args.rval(), call<callable>(obj, outs));
 
-		return !ScriptException::IsPending(rq);
+			return !ScriptException::IsPending(rq);
+		}
+		catch (const std::exception& e)
+		{
+			ScriptException::Raise(rq, "%s", e.what());
+		}
+		catch (...)
+		{
+			ScriptException::Raise(rq, "Unknown error occured in an Engine callback.");
+		}
+		return false;
 	}
 
 	/**
@@ -365,30 +384,86 @@ public:
 	}
 
 	/**
+	 * Call a JS function @a name, property of object @a val, with the argument @a args. Repeatetly
+	 * invokes @a yieldCallback with the yielded value.
+	 * @return the final value of the generator.
+	 */
+	template<typename Callback>
+	static JS::Value RunGenerator(const ScriptRequest& rq, JS::HandleValue val, const char* name,
+		JS::HandleValue arg, Callback yieldCallback)
+	{
+		JS::RootedValue generator{rq.cx};
+		if (!ScriptFunction::Call(rq, val, name, &generator, arg))
+			throw std::runtime_error{fmt::format("Failed to call the generator `{}`.", name)};
+
+		const auto continueGenerator = [&](const char* property, auto... args) -> JS::Value
+			{
+				JS::RootedValue iteratorResult{rq.cx};
+				if (!ScriptFunction::Call(rq, generator, property, &iteratorResult, args...))
+					throw std::runtime_error{fmt::format("Failed to call `{}`.", name)};
+				return iteratorResult;
+			};
+
+		JS::PersistentRootedValue error{rq.cx, JS::UndefinedValue()};
+		while (true)
+		{
+			JS::RootedValue iteratorResult{rq.cx, error.isUndefined() ? continueGenerator("next") :
+				continueGenerator("throw", std::exchange(error, JS::UndefinedValue()))};
+
+			try
+			{
+				JS::RootedObject iteratorResultObject{rq.cx, &iteratorResult.toObject()};
+
+				bool done;
+				if (!Script::FromJSProperty(rq, iteratorResult, "done", done, true))
+					throw IteratorResultError{"done"};
+
+				JS::RootedValue value{rq.cx};
+				if (!JS_GetProperty(rq.cx, iteratorResultObject, "value", &value))
+					throw IteratorResultError{"value"};
+
+				if (done)
+					return value;
+
+				yieldCallback(value);
+			}
+			catch (const std::exception& e)
+			{
+				JS::RootedValue global{rq.cx, rq.globalValue()};
+				if (!ScriptFunction::Call(rq, global, "Error", &error, e.what()))
+					throw std::runtime_error{"Failed to construct `Error`."};
+			}
+		}
+	}
+
+	/**
 	 * Return a function spec from a C++ function.
 	 */
-	template <auto callable, GetterFor<decltype(callable)> thisGetter = nullptr, u16 flags = JSPROP_ENUMERATE|JSPROP_READONLY|JSPROP_PERMANENT>
-	static JSFunctionSpec Wrap(const char* name)
+	template <auto callable, GetterFor<callable> thisGetter = nullptr>
+	static JSFunctionSpec Wrap(const char* name,
+		const u16 flags = JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT)
 	{
-		return JS_FN(name, (&ToJSNative<callable, thisGetter>), args_info<decltype(callable)>::nb_args, flags);
+		return JS_FN(name, (&ToJSNative<callable, thisGetter>), args_info<callable>::nb_args, flags);
 	}
 
 	/**
 	 * Return a JSFunction from a C++ function.
 	 */
-	template <auto callable, GetterFor<decltype(callable)> thisGetter = nullptr, u16 flags = JSPROP_ENUMERATE|JSPROP_READONLY|JSPROP_PERMANENT>
-	static JSFunction* Create(const ScriptRequest& rq, const char* name)
+	template <auto callable, GetterFor<callable> thisGetter = nullptr>
+	static JSFunction* Create(const ScriptRequest& rq, const char* name,
+		const u16 flags = JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT)
 	{
-		return JS_NewFunction(rq.cx, &ToJSNative<callable, thisGetter>, args_info<decltype(callable)>::nb_args, flags, name);
+		return JS_NewFunction(rq.cx, &ToJSNative<callable, thisGetter>, args_info<callable>::nb_args, flags, name);
 	}
 
 	/**
 	 * Register a function on the native scope (usually 'Engine').
 	 */
-	template <auto callable, GetterFor<decltype(callable)> thisGetter = nullptr, u16 flags = JSPROP_ENUMERATE|JSPROP_READONLY|JSPROP_PERMANENT>
-	static void Register(const ScriptRequest& rq, const char* name)
+	template <auto callable, GetterFor<callable> thisGetter = nullptr>
+	static void Register(const ScriptRequest& rq, const char* name,
+		const u16 flags = JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT)
 	{
-		JS_DefineFunction(rq.cx, rq.nativeScope, name, &ToJSNative<callable, thisGetter>, args_info<decltype(callable)>::nb_args, flags);
+		JS_DefineFunction(rq.cx, rq.nativeScope, name, &ToJSNative<callable, thisGetter>, args_info<callable>::nb_args, flags);
 	}
 
 	/**
@@ -396,10 +471,97 @@ public:
 	 * Prefer the version taking ScriptRequest unless you have a good reason not to.
 	 * @see Register
 	 */
-	template <auto callable, GetterFor<decltype(callable)> thisGetter = nullptr, u16 flags = JSPROP_ENUMERATE|JSPROP_READONLY|JSPROP_PERMANENT>
-	static void Register(JSContext* cx, JS::HandleObject scope, const char* name)
+	template <auto callable, GetterFor<callable> thisGetter = nullptr>
+	static void Register(JSContext* cx, JS::HandleObject scope, const char* name,
+		const u16 flags = JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT)
 	{
-		JS_DefineFunction(cx, scope, name, &ToJSNative<callable, thisGetter>, args_info<decltype(callable)>::nb_args, flags);
+		JS_DefineFunction(cx, scope, name, &ToJSNative<callable, thisGetter>, args_info<callable>::nb_args, flags);
+	}
+
+	template<typename Callable>
+	class StatefulCallback
+	{
+		class ClassInfo
+		{
+		public:
+			ClassInfo(std::string className) :
+				name{std::move(className)}
+			{}
+
+			JSClassOps classOps{nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+				/*.finalize = */finalize, /*.call = */&ToJSNative<&Callable::operator(), getter>,
+				nullptr, nullptr};
+			std::string name;
+			JSClass jsClass{name.c_str(),
+				JSCLASS_HAS_RESERVED_SLOTS(StatefullCallbackPrivateSlot::count) |
+					JSCLASS_BACKGROUND_FINALIZE,
+				&classOps};
+		};
+	public:
+		explicit StatefulCallback(const ScriptRequest& rq, std::string name, Callable callable) :
+			StatefulCallback{rq, std::move(name),
+				JSPROP_ENUMERATE | JSPROP_READONLY | JSPROP_PERMANENT, std::move(callable)}
+		{}
+
+		explicit StatefulCallback(const ScriptRequest& rq, std::string name, const unsigned flags,
+			Callable callable) :
+			callback{std::move(callable)},
+			functionObject{rq.cx}
+		{
+			auto classInfo = std::make_unique<ClassInfo>(std::move(name));
+			functionObject.set(JS_NewObject(rq.cx, &classInfo->jsClass));
+			JS::RootedValue functionValue{rq.cx, JS::ObjectValue(*functionObject)};
+			if (!JS_DefineProperty(rq.cx, rq.nativeScope, classInfo->name.c_str(), functionValue,
+				flags))
+			{
+				throw std::runtime_error{fmt::format(
+					"Failed defining function {:?} on the native scope.", classInfo->name)};
+			}
+			JS::SetReservedSlot(functionObject, StatefullCallbackPrivateSlot::classInfo,
+				JS::PrivateValue(classInfo.release()));
+			JS::SetReservedSlot(functionObject, StatefullCallbackPrivateSlot::callback,
+				JS::PrivateValue(&callback));
+		}
+		StatefulCallback(const StatefulCallback&) = delete;
+		StatefulCallback& operator=(const StatefulCallback&) = delete;
+		StatefulCallback(StatefulCallback&&) = delete;
+		StatefulCallback& operator=(StatefulCallback&&) = delete;
+
+		~StatefulCallback()
+		{
+			JS::SetReservedSlot(functionObject, StatefullCallbackPrivateSlot::callback,
+				JS::UndefinedValue());
+		}
+
+	private:
+		static Callable* getter(const ScriptRequest&, JS::CallArgs& args)
+		{
+			return JS::GetMaybePtrFromReservedSlot<Callable>(&args.callee(),
+				StatefullCallbackPrivateSlot::callback);
+		}
+
+		static void finalize(JS::GCContext*, JSObject* obj)
+		{
+			delete JS::GetMaybePtrFromReservedSlot<ClassInfo>(obj,
+				StatefullCallbackPrivateSlot::classInfo);
+		}
+
+		Callable callback;
+		JS::RootedObject functionObject;
+	};
+
+	template<typename Callable>
+	static StatefulCallback<Callable> Register(const ScriptRequest& rq, std::string name,
+		const unsigned flags, Callable callable)
+	{
+		return StatefulCallback{rq, std::move(name), flags, std::move(callable)};
+	}
+
+	template<typename Callable>
+	static StatefulCallback<Callable> Register(const ScriptRequest& rq, std::string name,
+		Callable callable)
+	{
+		return StatefulCallback{rq, std::move(name), std::move(callable)};
 	}
 };
 

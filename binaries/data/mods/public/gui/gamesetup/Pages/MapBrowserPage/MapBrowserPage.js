@@ -25,9 +25,9 @@ SetupWindowPages.MapBrowserPage = class extends MapBrowser
 		this.gameSettingsController.setNetworkInitAttributes();
 	}
 
-	openPage()
+	openPage(enabled)
 	{
-		super.openPage();
+		super.openPage(g_IsController && enabled);
 
 		this.controls.MapFiltering.select(
 			this.gameSettingsController.guiData.mapFilter.filter,

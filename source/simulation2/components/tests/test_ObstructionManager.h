@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -15,10 +15,26 @@
  * along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "simulation2/system/ComponentTest.h"
+#include "lib/self_test.h"
 
-#include "simulation2/components/ICmpObstructionManager.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector2D.h"
+#include "ps/XML/Xeromyces.h"
+#include "scriptinterface/ScriptInterface.h"
 #include "simulation2/components/ICmpObstruction.h"
+#include "simulation2/components/ICmpObstructionManager.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/ComponentTest.h"
+#include "simulation2/system/Entity.h"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 class MockObstruction : public ICmpObstruction
 {
@@ -26,38 +42,40 @@ public:
 	DEFAULT_MOCK_COMPONENT()
 	ICmpObstructionManager::ObstructionSquare obstruction;
 
-	virtual ICmpObstructionManager::tag_t GetObstruction() const { return ICmpObstructionManager::tag_t(); }
-	virtual bool GetObstructionSquare(ICmpObstructionManager::ObstructionSquare& out) const { out = obstruction; return true; }
-	virtual bool GetPreviousObstructionSquare(ICmpObstructionManager::ObstructionSquare& UNUSED(out)) const { return true; }
-	virtual entity_pos_t GetSize() const { return entity_pos_t::Zero(); }
-	virtual CFixedVector2D GetStaticSize() const { return CFixedVector2D(); }
-	virtual EObstructionType GetObstructionType() const { return ICmpObstruction::STATIC; }
-	virtual void SetUnitClearance(const entity_pos_t& UNUSED(clearance)) { }
-	virtual bool IsControlPersistent() const { return true; }
-	virtual bool CheckShorePlacement() const { return true; }
-	virtual EFoundationCheck CheckFoundation(const std::string& UNUSED(className)) const { return EFoundationCheck(); }
-	virtual EFoundationCheck CheckFoundation(const std::string& UNUSED(className), bool UNUSED(onlyCenterPoint)) const { return EFoundationCheck(); }
-	virtual std::string CheckFoundation_wrapper(const std::string& UNUSED(className), bool UNUSED(onlyCenterPoint)) const { return std::string(); }
-	virtual bool CheckDuplicateFoundation() const { return true; }
-	virtual std::vector<entity_id_t> GetEntitiesByFlags(ICmpObstructionManager::flags_t UNUSED(flags)) const { return std::vector<entity_id_t>(); }
-	virtual std::vector<entity_id_t> GetEntitiesBlockingMovement() const { return std::vector<entity_id_t>(); }
-	virtual std::vector<entity_id_t> GetEntitiesBlockingConstruction() const { return std::vector<entity_id_t>(); }
-	virtual std::vector<entity_id_t> GetEntitiesDeletedUponConstruction() const { return std::vector<entity_id_t>(); }
-	virtual void ResolveFoundationCollisions() const { }
-	virtual void SetActive(bool UNUSED(active)) { }
-	virtual void SetMovingFlag(bool UNUSED(enabled)) { }
-	virtual void SetDisableBlockMovementPathfinding(bool UNUSED(movementDisabled), bool UNUSED(pathfindingDisabled), int32_t UNUSED(shape)) { }
-	virtual bool GetBlockMovementFlag(bool) const { return true; }
-	virtual void SetControlGroup(entity_id_t UNUSED(group)) { }
-	virtual entity_id_t GetControlGroup() const { return INVALID_ENTITY; }
-	virtual void SetControlGroup2(entity_id_t UNUSED(group2)) { }
-	virtual entity_id_t GetControlGroup2() const { return INVALID_ENTITY; }
+	ICmpObstructionManager::tag_t GetObstruction() const override { return ICmpObstructionManager::tag_t(); }
+	bool GetObstructionSquare(ICmpObstructionManager::ObstructionSquare& out) const override { out = obstruction; return true; }
+	bool GetPreviousObstructionSquare(ICmpObstructionManager::ObstructionSquare& /*out*/) const override { return true; }
+	entity_pos_t GetSize() const override { return entity_pos_t::Zero(); }
+	CFixedVector2D GetStaticSize() const override { return CFixedVector2D(); }
+	EObstructionType GetObstructionType() const override { return ICmpObstruction::STATIC; }
+	void SetUnitClearance(const entity_pos_t& /*clearance*/) override { }
+	bool IsControlPersistent() const override { return true; }
+	bool CheckShorePlacement() const override { return true; }
+	EFoundationCheck CheckFoundation(const std::string& /*className*/) const override { return EFoundationCheck(); }
+	EFoundationCheck CheckFoundation(const std::string& /*className*/, bool /*onlyCenterPoint*/) const override { return EFoundationCheck(); }
+	std::string CheckFoundation_wrapper(const std::string& /*className*/, bool /*onlyCenterPoint*/) const override { return std::string(); }
+	bool CheckDuplicateFoundation() const override { return true; }
+	std::vector<entity_id_t> GetEntitiesByFlags(ICmpObstructionManager::flags_t) const override { return std::vector<entity_id_t>(); }
+	std::vector<entity_id_t> GetEntitiesBlockingMovement() const override { return std::vector<entity_id_t>(); }
+	std::vector<entity_id_t> GetEntitiesBlockingConstruction() const override { return std::vector<entity_id_t>(); }
+	std::vector<entity_id_t> GetEntitiesDeletedUponConstruction() const override { return std::vector<entity_id_t>(); }
+	void ResolveFoundationCollisions() const override { }
+	void SetActive(bool /*active*/) override { }
+	void SetMovingFlag(bool /*enabled*/) override { }
+	void SetDisableBlockMovementPathfinding(bool /*movementDisabled*/, bool /*pathfindingDisabled*/, int32_t /*shape*/) override { }
+	bool GetBlockMovementFlag(bool) const override { return true; }
+	void SetControlGroup(entity_id_t /*group*/) override { }
+	entity_id_t GetControlGroup() const override { return INVALID_ENTITY; }
+	void SetControlGroup2(entity_id_t /*group2*/) override { }
+	entity_id_t GetControlGroup2() const override { return INVALID_ENTITY; }
 };
 
 class TestCmpObstructionManager : public CxxTest::TestSuite
 {
 	typedef ICmpObstructionManager::tag_t tag_t;
 	typedef ICmpObstructionManager::ObstructionSquare ObstructionSquare;
+
+	std::optional<CXeromycesEngine> xeromycesEngine;
 
 	// some variables for setting up a scene with 3 shapes
 	entity_id_t ent1, ent2, ent3; // entity IDs
@@ -75,7 +93,7 @@ class TestCmpObstructionManager : public CxxTest::TestSuite
 public:
 	void setUp()
 	{
-		CXeromyces::Startup();
+		xeromycesEngine.emplace();
 		CxxTest::setAbortTestOnFail(true);
 
 		// set up a simple scene with some predefined obstruction shapes
@@ -103,7 +121,7 @@ public:
 		ent3z = ent2z + ent2c + ent3c; // ensure it just touches the border of ent2
 		ent3g = ent3;
 
-		testHelper = new ComponentTestHelper(g_ScriptContext);
+		testHelper = new ComponentTestHelper(*g_ScriptContext);
 		cmp = testHelper->Add<ICmpObstructionManager>(CID_ObstructionManager, "", SYSTEM_ENTITY);
 		cmp->SetBounds(fixed::FromInt(0), fixed::FromInt(0), fixed::FromInt(1000), fixed::FromInt(1000));
 
@@ -126,7 +144,7 @@ public:
 		delete testHelper;
 		cmp = NULL; // not our responsibility to deallocate
 
-		CXeromyces::Terminate();
+		xeromycesEngine.reset();
 	}
 
 	/**

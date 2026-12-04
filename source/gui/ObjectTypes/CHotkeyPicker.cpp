@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,12 +19,24 @@
 
 #include "CHotkeyPicker.h"
 
+#include "gui/CGUI.h"
 #include "gui/ObjectBases/IGUIObject.h"
+#include "gui/SGUIMessage.h"
+#include "lib/external_libraries/libsdl.h"
 #include "lib/timer.h"
 #include "ps/CLogger.h"
-#include "ps/Hotkey.h"
 #include "ps/KeyName.h"
 #include "scriptinterface/ScriptConversions.h"
+#include "scriptinterface/ScriptRequest.h"
+
+#include <SDL_events.h>
+#include <SDL_mouse.h>
+#include <algorithm>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <js/ValueArray.h>
+#include <memory>
 
 
 const CStr CHotkeyPicker::EventNameCombination = "Combination";
@@ -49,10 +61,6 @@ CHotkeyPicker::CHotkeyPicker(CGUI& pGUI) : IGUIObject(pGUI), m_TimeToCombination
 {
 	// 8 keys at the same time is probably more than we'll ever need.
 	m_KeysPressed.reserve(8);
-}
-
-CHotkeyPicker::~CHotkeyPicker()
-{
 }
 
 void CHotkeyPicker::FireEvent(const CStr& event)

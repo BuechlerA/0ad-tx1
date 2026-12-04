@@ -6,7 +6,7 @@
       <mesh>skeletal/new/m_naked.dae</mesh>
       <props>
         <prop actor="props/units/heads/new/head_celt.xml" attachpoint="head"/>
-        <prop actor="props/units/weapons/sheath_celt_iron.xml" attachpoint="sheath_01_L"/>
+        <prop actor="props/units/weapons/sheath_celt_iron.xml" attachpoint="sheath_01_R"/>
         <prop actor="props/units/weapons/spear.xml" attachpoint="weapon_R"/>
         <prop actor="props/units/capes/cape_long_gaul.xml" attachpoint="root"/>
       </props>
@@ -39,12 +39,12 @@
   <group>
     <variant frequency="3" name="nekkid 01">
       <textures>
-        <texture file="skeletal/gaul_naked_1.png" name="baseTex"/>
+        <texture file="skeletal/gaul/naked_01.png" name="baseTex"/>
       </textures>
     </variant>
     <variant frequency="1" name="nekkid 02">
       <textures>
-        <texture file="skeletal/gaul_naked_2.png" name="baseTex"/>
+        <texture file="skeletal/gaul/naked_02.png" name="baseTex"/>
       </textures>
     </variant>
   </group>
@@ -52,7 +52,16 @@
     <variant file="biped/base_spearman_shield_relax_celt_fast.xml" name="Spearman-Shield-Relax-Fast"/>
     <variant file="biped/attack_capture.xml"/>
     <variant file="biped/attack_slaughter.xml"/>
+    <variant file="biped/gather_praise.xml"/>
     <variant file="biped/death_cape_gaul.xml"/>
   </group>
-  <material>player_trans.xml</material>
+  <group>
+    <variant>
+      <textures>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
+    </variant>
+  </group>
+  <material>player_trans_norm_spec.xml</material>
 </actor>

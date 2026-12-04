@@ -25,15 +25,22 @@ class SetupWindow
 		if (initData?.backPage)
 			this.backPage = initData.backPage;
 
-		const mapCache = new MapCache();
-		g_GameSettings = new GameSettings().init(mapCache);
+		const savedGame = initData?.savedGame;
+		const isSavedGame = !!savedGame;
 
-		let netMessages = new NetMessages();
-		let mapFilters = new MapFilters(mapCache);
-		let playerAssignmentsController = new PlayerAssignmentsController(this, netMessages);
-		let gameSettingsController = new GameSettingsController(this, netMessages, playerAssignmentsController, mapCache);
-		let readyController = new ReadyController(netMessages, gameSettingsController, playerAssignmentsController);
-		let lobbyGameRegistrationController = Engine.HasXmppClient() &&
+		const mapCache = new MapCache();
+		g_GameSettings = new GameSettings();
+		g_GameSettings.init(mapCache, g_IsController ? savedGame : undefined);
+
+
+		const netMessages = new NetMessages();
+		const mapFilters = new MapFilters(mapCache);
+		const playerAssignmentsController =
+			new PlayerAssignmentsController(this, netMessages, isSavedGame);
+		const gameSettingsController = new GameSettingsController(this, netMessages,
+			playerAssignmentsController, mapCache, isSavedGame);
+		const readyController = new ReadyController(netMessages, gameSettingsController, playerAssignmentsController);
+		const lobbyGameRegistrationController = g_IsController && Engine.HasXmppClient() &&
 			new LobbyGameRegistrationController(initData, this, netMessages, mapCache, playerAssignmentsController);
 
 		// These class instances control central data and do not manage any GUI Object.
@@ -49,15 +56,15 @@ class SetupWindow
 
 		// These are the pages within the setup window that may use the controls defined above
 		this.pages = {};
-		for (let name in SetupWindowPages)
-			this.pages[name] = new SetupWindowPages[name](this);
+		for (const name in SetupWindowPages)
+			this.pages[name] = new SetupWindowPages[name](this, isSavedGame);
 
 		netMessages.registerNetMessageHandler("netwarn", addNetworkWarning);
 		setTimeout(displayGamestateNotifications, 1000);
 		Engine.GetGUIObjectByName("setupWindow").onTick = () => this.onTick();
 
 		// This event is triggered after all classes have been instantiated and subscribed to each others events
-		for (let handler of this.loadHandlers)
+		for (const handler of this.loadHandlers)
 			handler(initData, hotloadData);
 
 		Engine.ProfileStop();
@@ -95,8 +102,8 @@ class SetupWindow
 
 	getHotloadData()
 	{
-		let object = {};
-		for (let handler of this.getHotloadDataHandlers)
+		const object = {};
+		for (const handler of this.getHotloadDataHandlers)
 			handler(object);
 		return object;
 	}
@@ -109,7 +116,7 @@ class SetupWindow
 
 	closePage()
 	{
-		for (let handler of this.closePageHandlers)
+		for (const handler of this.closePageHandlers)
 			handler();
 
 		Engine.DisconnectNetworkGame();

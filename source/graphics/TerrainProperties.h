@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -27,15 +27,16 @@
 #ifndef INCLUDED_TERRAINPROPERTIES
 #define INCLUDED_TERRAINPROPERTIES
 
-#include <memory>
-
-#include "ps/CStr.h"
 #include "lib/file/vfs/vfs_path.h"
+#include "lib/types.h"
+
+#include <memory>
+#include <vector>
 
 class CTerrainGroup;
-class XMBElement;
-class CXeromyces;
 class CTerrainProperties;
+class CXeromyces;
+class XMBElement;
 
 typedef std::shared_ptr<CTerrainProperties> CTerrainPropertiesPtr;
 
@@ -54,8 +55,6 @@ private:
 	// produce be equivalent to the source file
 	u32 m_BaseColor;
 	bool m_HasBaseColor;
-
-	CStr m_MovementClass;
 
 	// Orientation of texture (in radians) (default pi/4 = 45 degrees)
 	float m_TextureAngle;
@@ -101,11 +100,6 @@ public:
 	float GetTextureSize()
 	{
 		return m_TextureSize;
-	}
-
-	CStr GetMovementClass() const
-	{
-		return m_MovementClass;
 	}
 
 	const GroupVector &GetGroups() const

@@ -5,9 +5,9 @@ function initTerms(terms)
 	g_Terms = terms;
 }
 
-function openTerms(page)
+async function openTerms(page)
 {
-	Engine.PushGuiPage(
+	const data = await Engine.OpenChildPage(
 		"page_termsdialog.xml",
 		{
 			"file": g_Terms[page].file,
@@ -16,25 +16,22 @@ function openTerms(page)
 			"urlButtons": g_Terms[page].urlButtons || [],
 			"termsURL": g_Terms[page].termsURL || undefined,
 			"page": page
-		},
-		data => {
-			g_Terms[data.page].accepted = data.accepted;
+		});
 
-			Engine.ConfigDB_CreateAndWriteValueToFile(
-				"user",
-				g_Terms[data.page].config,
-				data.accepted ? getTermsHash(data.page) : "0",
-				"config/user.cfg");
+	g_Terms[data.page].accepted = data.accepted;
 
-			if (g_Terms[data.page].callback)
-				g_Terms[data.page].callback(data);
-		}
-	);
+	Engine.ConfigDB_CreateAndSaveValue(
+		"user",
+		g_Terms[data.page].config,
+		data.accepted ? getTermsHash(data.page) : "0");
+
+	if (g_Terms[data.page].callback)
+		g_Terms[data.page].callback(data);
 }
 
 function checkTerms()
 {
-	for (let page in g_Terms)
+	for (const page in g_Terms)
 		if (!g_Terms[page].accepted)
 			return g_Terms[page].instruction || page;
 
@@ -50,6 +47,6 @@ function getTermsHash(page)
 
 function loadTermsAcceptance()
 {
-	for (let page in g_Terms)
+	for (const page in g_Terms)
 		g_Terms[page].accepted = Engine.ConfigDB_GetValue("user", g_Terms[page].config) == getTermsHash(page);
 }

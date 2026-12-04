@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,11 +18,23 @@
 #ifndef INCLUDED_SCRIPTCONVERSIONS
 #define INCLUDED_SCRIPTCONVERSIONS
 
-#include "ScriptRequest.h"
-#include "ScriptExceptions.h"
-#include "ScriptExtraHeaders.h" // for typed arrays
+#include "lib/code_generation.h"
+#include "lib/debug.h"
+#include "lib/types.h"
+#include "ps/CStr.h"
+#include "scriptinterface/ScriptExceptions.h"
+#include "scriptinterface/ScriptRequest.h"
 
+#include <js/Array.h>
+#include <js/PropertyAndElement.h>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <js/experimental/TypedData.h>
 #include <limits>
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace Script
@@ -31,6 +43,21 @@ namespace Script
  * Convert a JS::Value to a C++ type. (This might trigger GC.)
  */
 template<typename T> bool FromJSVal(const ScriptRequest& rq, const JS::HandleValue val, T& ret);
+
+template<typename T>
+bool FromJSVal(const ScriptRequest& rq, JS::HandleValue v, std::optional<T>& out)
+{
+	if (v.isNullOrUndefined())
+	{
+		out = std::nullopt;
+		return true;
+	}
+	T value;
+	if (!FromJSVal(rq, v, value))
+		return false;
+	out = std::move(value);
+	return true;
+}
 
 /**
  * Convert a C++ type to a JS::Value. (This might trigger GC. The return
@@ -41,26 +68,41 @@ template<typename T> bool FromJSVal(const ScriptRequest& rq, const JS::HandleVal
  */
 template<typename T> void ToJSVal(const ScriptRequest& rq, JS::MutableHandleValue ret, T const& val);
 
+template<std::size_t N>
+void ToJSVal(const ScriptRequest& rq, JS::MutableHandleValue ret, const char (&val)[N])
+{
+	ToJSVal(rq, ret, static_cast<const char*>(val));
+}
+template<std::size_t N>
+void ToJSVal(const ScriptRequest& rq, JS::MutableHandleValue ret, const wchar_t (&val)[N])
+{
+	ToJSVal(rq, ret, static_cast<const wchar_t*>(val));
+}
+
 template<>
-inline void ToJSVal<JS::PersistentRootedValue>(const ScriptRequest& UNUSED(rq), JS::MutableHandleValue handle, const JS::PersistentRootedValue& a)
+inline void ToJSVal<JS::PersistentRootedValue>(const ScriptRequest&, JS::MutableHandleValue handle,
+	const JS::PersistentRootedValue& a)
 {
 	handle.set(a);
 }
 
 template<>
-inline void ToJSVal<JS::Heap<JS::Value> >(const ScriptRequest& UNUSED(rq), JS::MutableHandleValue handle, const JS::Heap<JS::Value>& a)
+inline void ToJSVal<JS::Heap<JS::Value> >(const ScriptRequest&, JS::MutableHandleValue handle,
+	const JS::Heap<JS::Value>& a)
 {
 	handle.set(a);
 }
 
 template<>
-inline void ToJSVal<JS::RootedValue>(const ScriptRequest& UNUSED(rq), JS::MutableHandleValue handle, const JS::RootedValue& a)
+inline void ToJSVal<JS::RootedValue>(const ScriptRequest&, JS::MutableHandleValue handle,
+	const JS::RootedValue& a)
 {
 	handle.set(a);
 }
 
 template <>
-inline void ToJSVal<JS::HandleValue>(const ScriptRequest& UNUSED(rq), JS::MutableHandleValue handle, const JS::HandleValue& a)
+inline void ToJSVal<JS::HandleValue>(const ScriptRequest&, JS::MutableHandleValue handle,
+	const JS::HandleValue& a)
 {
 	handle.set(a);
 }
@@ -132,7 +174,7 @@ template<typename T> inline bool FromJSVal_vector(const ScriptRequest& rq, JS::H
 		JS::RootedValue el(rq.cx);
 		if (!JS_GetElement(rq.cx, obj, i, &el))
 			FAIL("Failed to read array element");
-		T el2;
+		T el2{};
 		if (!Script::FromJSVal<T>(rq, el, el2))
 			return false;
 		out.push_back(el2);

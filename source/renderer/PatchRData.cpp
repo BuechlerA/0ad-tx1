@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,35 +19,62 @@
 
 #include "renderer/PatchRData.h"
 
+#include "graphics/Camera.h"
+#include "graphics/Color.h"
 #include "graphics/GameView.h"
-#include "graphics/LightEnv.h"
-#include "graphics/LOSTexture.h"
+#include "graphics/Material.h"
+#include "graphics/MiniPatch.h"
 #include "graphics/Patch.h"
+#include "graphics/ShaderDefines.h"
 #include "graphics/ShaderManager.h"
+#include "graphics/ShaderTechnique.h"
+#include "graphics/ShaderTechniquePtr.h"
 #include "graphics/Terrain.h"
 #include "graphics/TerrainTextureEntry.h"
+#include "graphics/TerrainTextureManager.h"
 #include "graphics/TextRenderer.h"
-#include "lib/allocators/DynamicArena.h"
+#include "graphics/TextureManager.h"
+#include "lib/alignment.h"
 #include "lib/allocators/STLAllocators.h"
-#include "maths/MathUtil.h"
+#include "lib/code_generation.h"
+#include "lib/debug.h"
+#include "maths/Matrix3D.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
+#include "ps/CStrIntern.h"
 #include "ps/CStrInternStatic.h"
 #include "ps/Game.h"
-#include "ps/GameSetup/Config.h"
+#include "ps/memory/LinearAllocator.h"
 #include "ps/Profile.h"
-#include "ps/Pyrogenesis.h"
-#include "ps/World.h"
 #include "renderer/AlphaMapCalculator.h"
+#include "renderer/BlendShapes.h"
 #include "renderer/DebugRenderer.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
 #include "renderer/TerrainRenderer.h"
+#include "renderer/VertexBuffer.h"
 #include "renderer/WaterManager.h"
+#include "renderer/backend/Format.h"
+#include "renderer/backend/IBuffer.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
 #include "simulation2/components/ICmpWaterManager.h"
-#include "simulation2/Simulation2.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <iterator>
+#include <map>
+#include <memory>
 #include <numeric>
-#include <set>
+#include <string>
+#include <utility>
+
+namespace Renderer::Backend { class ITexture; }
 
 const ssize_t BlendOffsets[9][2] = {
 	{  0, -1 },
@@ -61,13 +88,147 @@ const ssize_t BlendOffsets[9][2] = {
 	{  0,  0 }
 };
 
+// static
+Renderer::Backend::IVertexInputLayout* CPatchRData::GetBaseVertexInputLayout()
+{
+	const uint32_t stride = sizeof(SBaseVertex);
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 3> attributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			Renderer::Backend::Format::R32G32B32_SFLOAT,
+			offsetof(SBaseVertex, m_Position), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::NORMAL,
+			Renderer::Backend::Format::R32G32B32_SFLOAT,
+			offsetof(SBaseVertex, m_Normal), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV0,
+			Renderer::Backend::Format::R32G32B32_SFLOAT,
+			offsetof(SBaseVertex, m_Position), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+	}};
+	return g_Renderer.GetVertexInputLayout(attributes);
+}
+
+// static
+Renderer::Backend::IVertexInputLayout* CPatchRData::GetBlendVertexInputLayout()
+{
+	const uint32_t stride = sizeof(SBlendVertex);
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 4> attributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			Renderer::Backend::Format::R32G32B32_SFLOAT,
+			offsetof(SBlendVertex, m_Position), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::NORMAL,
+			Renderer::Backend::Format::R32G32B32_SFLOAT,
+			offsetof(SBlendVertex, m_Normal), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV0,
+			Renderer::Backend::Format::R32G32B32_SFLOAT,
+			offsetof(SBlendVertex, m_Position), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV1,
+			Renderer::Backend::Format::R32G32_SFLOAT,
+			offsetof(SBlendVertex, m_AlphaUVs), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+	}};
+	return g_Renderer.GetVertexInputLayout(attributes);
+}
+
+// static
+Renderer::Backend::IVertexInputLayout* CPatchRData::GetStreamVertexInputLayout(
+	const bool bindPositionAsTexCoord)
+{
+	const uint32_t stride = sizeof(SBaseVertex);
+	if (bindPositionAsTexCoord)
+	{
+		const std::array<Renderer::Backend::SVertexAttributeFormat, 2> attributes{{
+			{Renderer::Backend::VertexAttributeStream::POSITION,
+				Renderer::Backend::Format::R32G32B32_SFLOAT,
+				offsetof(SBaseVertex, m_Position), stride,
+				Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+			{Renderer::Backend::VertexAttributeStream::UV0,
+				Renderer::Backend::Format::R32G32B32_SFLOAT,
+				offsetof(SBaseVertex, m_Position), stride,
+				Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+		}};
+		return g_Renderer.GetVertexInputLayout(attributes);
+	}
+	else
+	{
+		const std::array<Renderer::Backend::SVertexAttributeFormat, 1> attributes{{
+			{Renderer::Backend::VertexAttributeStream::POSITION,
+				Renderer::Backend::Format::R32G32B32_SFLOAT,
+				offsetof(SBaseVertex, m_Position), stride,
+				Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+		}};
+		return g_Renderer.GetVertexInputLayout(attributes);
+	}
+}
+
+// static
+Renderer::Backend::IVertexInputLayout* CPatchRData::GetSideVertexInputLayout()
+{
+	const uint32_t stride = sizeof(SSideVertex);
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 1> attributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			Renderer::Backend::Format::R32G32B32_SFLOAT,
+			offsetof(SSideVertex, m_Position), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+	}};
+	return g_Renderer.GetVertexInputLayout(attributes);
+}
+
+// static
+Renderer::Backend::IVertexInputLayout* CPatchRData::GetWaterSurfaceVertexInputLayout(
+	const bool bindWaterData)
+{
+	const uint32_t stride = sizeof(SWaterVertex);
+	if (bindWaterData)
+	{
+		const std::array<Renderer::Backend::SVertexAttributeFormat, 2> attributes{{
+			{Renderer::Backend::VertexAttributeStream::POSITION,
+				Renderer::Backend::Format::R32G32B32_SFLOAT,
+				offsetof(SWaterVertex, m_Position), stride,
+				Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+			// UV1 will be used only in case of bindWaterData.
+			{Renderer::Backend::VertexAttributeStream::UV1,
+				Renderer::Backend::Format::R32G32_SFLOAT,
+				offsetof(SWaterVertex, m_WaterData), stride,
+				Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+		}};
+		return g_Renderer.GetVertexInputLayout(attributes);
+	}
+	else
+	{
+		const std::array<Renderer::Backend::SVertexAttributeFormat, 1> attributes{{
+			{Renderer::Backend::VertexAttributeStream::POSITION,
+				Renderer::Backend::Format::R32G32B32_SFLOAT,
+				offsetof(SWaterVertex, m_Position), stride,
+				Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+		}};
+		return g_Renderer.GetVertexInputLayout(attributes);
+	}
+}
+
+// static
+Renderer::Backend::IVertexInputLayout* CPatchRData::GetWaterShoreVertexInputLayout()
+{
+	const uint32_t stride = sizeof(SWaterVertex);
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 2> attributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			Renderer::Backend::Format::R32G32B32_SFLOAT,
+			offsetof(SWaterVertex, m_Position), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0},
+		{Renderer::Backend::VertexAttributeStream::UV1,
+			Renderer::Backend::Format::R32G32_SFLOAT,
+			offsetof(SWaterVertex, m_WaterData), stride,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+	}};
+	return g_Renderer.GetVertexInputLayout(attributes);
+}
+
 CPatchRData::CPatchRData(CPatch* patch, CSimulation2* simulation) :
-	m_Patch(patch), m_VBSides(),
-	m_VBBase(), m_VBBaseIndices(),
-	m_VBBlends(), m_VBBlendIndices(),
-	m_VBWater(), m_VBWaterIndices(),
-	m_VBWaterShore(), m_VBWaterIndicesShore(),
-	m_Simulation(simulation)
+	m_Patch(patch), m_Simulation(simulation)
 {
 	ENSURE(patch);
 	Build();
@@ -283,14 +444,22 @@ void CPatchRData::BuildBlends()
 	{
 		// Construct vertex buffer
 
-		m_VBBlends = g_VBMan.AllocateChunk(sizeof(SBlendVertex), blendVertices.size(), GL_STATIC_DRAW, GL_ARRAY_BUFFER, nullptr, CVertexBufferManager::Group::TERRAIN);
+		m_VBBlends = g_Renderer.GetVertexBufferManager().AllocateChunk(
+			sizeof(SBlendVertex), blendVertices.size(),
+			Renderer::Backend::IBuffer::Type::VERTEX,
+			Renderer::Backend::IBuffer::Usage::TRANSFER_DST,
+			nullptr, CVertexBufferManager::Group::TERRAIN);
 		m_VBBlends->m_Owner->UpdateChunkVertices(m_VBBlends.Get(), &blendVertices[0]);
 
 		// Update the indices to include the base offset of the vertex data
 		for (size_t k = 0; k < blendIndices.size(); ++k)
 			blendIndices[k] += static_cast<u16>(m_VBBlends->m_Index);
 
-		m_VBBlendIndices = g_VBMan.AllocateChunk(sizeof(u16), blendIndices.size(), GL_STATIC_DRAW, GL_ELEMENT_ARRAY_BUFFER, nullptr, CVertexBufferManager::Group::TERRAIN);
+		m_VBBlendIndices = g_Renderer.GetVertexBufferManager().AllocateChunk(
+			sizeof(u16), blendIndices.size(),
+			Renderer::Backend::IBuffer::Type::INDEX,
+			Renderer::Backend::IBuffer::Usage::TRANSFER_DST,
+			nullptr, CVertexBufferManager::Group::TERRAIN);
 		m_VBBlendIndices->m_Owner->UpdateChunkVertices(m_VBBlendIndices.Get(), &blendIndices[0]);
 	}
 }
@@ -491,7 +660,10 @@ void CPatchRData::BuildIndices()
 	ENSURE(indices.size());
 
 	// Construct vertex buffer
-	m_VBBaseIndices = g_VBMan.AllocateChunk(sizeof(u16), indices.size(), GL_STATIC_DRAW, GL_ELEMENT_ARRAY_BUFFER, nullptr, CVertexBufferManager::Group::TERRAIN);
+	m_VBBaseIndices = g_Renderer.GetVertexBufferManager().AllocateChunk(
+		sizeof(u16), indices.size(),
+		Renderer::Backend::IBuffer::Type::INDEX,
+		Renderer::Backend::IBuffer::Usage::TRANSFER_DST, nullptr, CVertexBufferManager::Group::TERRAIN);
 	m_VBBaseIndices->m_Owner->UpdateChunkVertices(m_VBBaseIndices.Get(), &indices[0]);
 }
 
@@ -534,7 +706,13 @@ void CPatchRData::BuildVertices()
 
 	// upload to vertex buffer
 	if (!m_VBBase)
-		m_VBBase = g_VBMan.AllocateChunk(sizeof(SBaseVertex), vsize * vsize, GL_STATIC_DRAW, GL_ARRAY_BUFFER, nullptr, CVertexBufferManager::Group::TERRAIN);
+	{
+		m_VBBase = g_Renderer.GetVertexBufferManager().AllocateChunk(
+			sizeof(SBaseVertex), vsize * vsize,
+			Renderer::Backend::IBuffer::Type::VERTEX,
+			Renderer::Backend::IBuffer::Usage::TRANSFER_DST,
+			nullptr, CVertexBufferManager::Group::TERRAIN);
+	}
 
 	m_VBBase->m_Owner->UpdateChunkVertices(m_VBBase.Get(), &vertices[0]);
 }
@@ -571,17 +749,24 @@ void CPatchRData::BuildSide(std::vector<SSideVertex>& vertices, CPatchSideFlags 
 		v1.m_Position = pos;
 		v1.m_Position.Y = 0;
 
-		// If this is the start of this tristrip, but we've already got a partial
-		// tristrip, add a couple of degenerate triangles to join the strips properly
-		if (k == 0 && !vertices.empty())
+		if (k == 0)
 		{
-			vertices.push_back(vertices.back());
-			vertices.push_back(v1);
+			vertices.emplace_back(v1);
+			vertices.emplace_back(v0);
 		}
-
-		// Now add the new triangles
-		vertices.push_back(v1);
-		vertices.push_back(v0);
+		if (k > 0)
+		{
+			const size_t lastIndex = vertices.size() - 1;
+			vertices.emplace_back(v1);
+			vertices.emplace_back(vertices[lastIndex]);
+			vertices.emplace_back(v0);
+			vertices.emplace_back(v1);
+			if (k + 1 < vsize)
+			{
+				vertices.emplace_back(v1);
+				vertices.emplace_back(v0);
+			}
+		}
 	}
 }
 
@@ -616,7 +801,13 @@ void CPatchRData::BuildSides()
 		return;
 
 	if (!m_VBSides)
-		m_VBSides = g_VBMan.AllocateChunk(sizeof(SSideVertex), sideVertices.size(), GL_STATIC_DRAW, GL_ARRAY_BUFFER, nullptr, CVertexBufferManager::Group::DEFAULT);
+	{
+		m_VBSides = g_Renderer.GetVertexBufferManager().AllocateChunk(
+			sizeof(SSideVertex), sideVertices.size(),
+			Renderer::Backend::IBuffer::Type::VERTEX,
+			Renderer::Backend::IBuffer::Usage::TRANSFER_DST,
+			nullptr, CVertexBufferManager::Group::DEFAULT);
+	}
 	m_VBSides->m_Owner->UpdateChunkVertices(m_VBSides.Get(), &sideVertices[0]);
 }
 
@@ -646,22 +837,18 @@ void CPatchRData::Update(CSimulation2* simulation)
 	}
 }
 
-// Types used for glMultiDrawElements batching:
-
 // To minimise the cost of memory allocations, everything used for computing
 // batches uses a arena allocator. (All allocations are short-lived so we can
 // just throw away the whole arena at the end of each frame.)
 
-using Arena = Allocators::DynamicArena<1 * MiB>;
-
 // std::map types with appropriate arena allocators and default comparison operator
 template<class Key, class Value>
-using PooledBatchMap = std::map<Key, Value, std::less<Key>, ProxyAllocator<std::pair<Key const, Value>, Arena>>;
+using PooledBatchMap = std::map<Key, Value, std::less<Key>, ProxyAllocator<std::pair<Key const, Value>, PS::Memory::ScopedLinearAllocator>>;
 
 // Equivalent to "m[k]", when it returns a arena-allocated std::map (since we can't
 // use the default constructor in that case)
 template<typename M>
-typename M::mapped_type& PooledMapGet(M& m, const typename M::key_type& k, Arena& arena)
+typename M::mapped_type& PooledMapGet(M& m, const typename M::key_type& k, PS::Memory::ScopedLinearAllocator& arena)
 {
 	return m.insert(std::make_pair(k,
 		typename M::mapped_type(typename M::mapped_type::key_compare(), typename M::mapped_type::allocator_type(arena))
@@ -670,7 +857,7 @@ typename M::mapped_type& PooledMapGet(M& m, const typename M::key_type& k, Arena
 
 // Equivalent to "m[k]", when it returns a std::pair of arena-allocated std::vectors
 template<typename M>
-typename M::mapped_type& PooledPairGet(M& m, const typename M::key_type& k, Arena& arena)
+typename M::mapped_type& PooledPairGet(M& m, const typename M::key_type& k, PS::Memory::ScopedLinearAllocator& arena)
 {
 	return m.insert(std::make_pair(k, std::make_pair(
 			typename M::mapped_type::first_type(typename M::mapped_type::first_type::allocator_type(arena)),
@@ -679,7 +866,7 @@ typename M::mapped_type& PooledPairGet(M& m, const typename M::key_type& k, Aren
 }
 
 // Each multidraw batch has a list of index counts, and a list of pointers-to-first-indexes
-using BatchElements = std::pair<std::vector<GLint, ProxyAllocator<GLint, Arena>>, std::vector<void*, ProxyAllocator<void*, Arena>>>;
+using BatchElements = std::pair<std::vector<u32, ProxyAllocator<u32, PS::Memory::ScopedLinearAllocator>>, std::vector<u32, ProxyAllocator<u32, PS::Memory::ScopedLinearAllocator>>>;
 
 // Group batches by index buffer
 using IndexBufferBatches = PooledBatchMap<CVertexBuffer*, BatchElements>;
@@ -691,16 +878,19 @@ using VertexBufferBatches = PooledBatchMap<CVertexBuffer*, IndexBufferBatches>;
 using TextureBatches = PooledBatchMap<CTerrainTextureEntry*, VertexBufferBatches>;
 
 // Group batches by shaders.
-using ShaderTechniqueBatches = PooledBatchMap<CShaderTechniquePtr, TextureBatches>;
+using ShaderTechniqueBatches = PooledBatchMap<std::pair<CStrIntern, CShaderDefines>, TextureBatches>;
 
 void CPatchRData::RenderBases(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IVertexInputLayout* vertexInputLayout,
 	const std::vector<CPatchRData*>& patches, const CShaderDefines& context, ShadowMap* shadow)
 {
 	PROFILE3("render terrain bases");
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render terrain bases");
 
-	Arena arena;
+	PS::Memory::ScopedLinearAllocator scopedLinearAllocator{g_Renderer.GetLinearAllocator()};
 
-	ShaderTechniqueBatches batches(ShaderTechniqueBatches::key_compare(), (ShaderTechniqueBatches::allocator_type(arena)));
+	ShaderTechniqueBatches batches(ShaderTechniqueBatches::key_compare(), (ShaderTechniqueBatches::allocator_type(scopedLinearAllocator)));
 
 	PROFILE_START("compute batches");
 
@@ -717,24 +907,21 @@ void CPatchRData::RenderBases(
 				LOGERROR("Terrain renderer failed to load shader effect.\n");
 				continue;
 			}
-			CShaderTechniquePtr techBase = g_Renderer.GetShaderManager().LoadEffect(
-				material.GetShaderEffect(), context, material.GetShaderDefines(0));
 
 			BatchElements& batch = PooledPairGet(
 				PooledMapGet(
 					PooledMapGet(
-						PooledMapGet(batches, techBase, arena),
-						splat.m_Texture, arena
+						PooledMapGet(batches, std::make_pair(material.GetShaderEffect(), material.GetShaderDefines()), scopedLinearAllocator),
+						splat.m_Texture, scopedLinearAllocator
 					),
-					patch->m_VBBase->m_Owner, arena
+					patch->m_VBBase->m_Owner, scopedLinearAllocator
 				),
-				patch->m_VBBaseIndices->m_Owner, arena
+				patch->m_VBBaseIndices->m_Owner, scopedLinearAllocator
 			);
 
 			batch.first.push_back(splat.m_IndexCount);
 
-			u8* indexBase = nullptr;
-			batch.second.push_back(indexBase + sizeof(u16)*(patch->m_VBBaseIndices->m_Index + splat.m_IndexStart));
+			batch.second.push_back(patch->m_VBBaseIndices->m_Index + splat.m_IndexStart);
 		}
 	}
 
@@ -743,69 +930,82 @@ void CPatchRData::RenderBases(
 	// Render each batch
 	for (ShaderTechniqueBatches::iterator itTech = batches.begin(); itTech != batches.end(); ++itTech)
 	{
-		const CShaderTechniquePtr& techBase = itTech->first;
+		CShaderDefines defines = context;
+		defines.SetMany(itTech->first.second);
+		CShaderTechniquePtr techBase = g_Renderer.GetShaderManager().LoadEffect(
+			itTech->first.first, defines);
+
 		const int numPasses = techBase->GetNumPasses();
 		for (int pass = 0; pass < numPasses; ++pass)
 		{
-			techBase->BeginPass(pass);
-			const CShaderProgramPtr& shader = techBase->GetShader(pass);
-			TerrainRenderer::PrepareShader(shader, shadow);
+			deviceCommandContext->SetGraphicsPipelineState(
+				techBase->GetGraphicsPipelineState(pass));
+			deviceCommandContext->BeginPass();
+			Renderer::Backend::IShaderProgram* shader = techBase->GetShader(pass);
+			TerrainRenderer::PrepareShader(deviceCommandContext, shader, shadow);
+
+			const int32_t baseTexBindingSlot =
+				shader->GetBindingSlot(str_baseTex);
+			const int32_t textureTransformBindingSlot =
+				shader->GetBindingSlot(str_textureTransform);
 
 			TextureBatches& textureBatches = itTech->second;
 			for (TextureBatches::iterator itt = textureBatches.begin(); itt != textureBatches.end(); ++itt)
 			{
-				if (itt->first->GetMaterial().GetSamplers().size() != 0)
+				if (!itt->first->GetMaterial().GetSamplers().empty())
 				{
-					const CMaterial::SamplersVector& samplers = itt->first->GetMaterial().GetSamplers();
+					const CMaterial::SamplersVector& samplers =
+						itt->first->GetMaterial().GetSamplers();
 					for(const CMaterial::TextureSampler& samp : samplers)
-						shader->BindTexture(samp.Name, samp.Sampler);
+						samp.Sampler->UploadBackendTextureIfNeeded(deviceCommandContext);
+					for(const CMaterial::TextureSampler& samp : samplers)
+					{
+						deviceCommandContext->SetTexture(
+							shader->GetBindingSlot(samp.Name),
+							samp.Sampler->GetBackendTexture());
+					}
 
-					itt->first->GetMaterial().GetStaticUniforms().BindUniforms(shader);
+					itt->first->GetMaterial().GetStaticUniforms().BindUniforms(
+						deviceCommandContext, shader);
 
 					float c = itt->first->GetTextureMatrix()[0];
 					float ms = itt->first->GetTextureMatrix()[8];
-					shader->Uniform(str_textureTransform, c, ms, -ms, 0.f);
+					deviceCommandContext->SetUniform(
+						textureTransformBindingSlot, c, ms);
 				}
 				else
 				{
-					shader->BindTexture(str_baseTex, g_Renderer.GetTextureManager().GetErrorTexture());
+					deviceCommandContext->SetTexture(
+						baseTexBindingSlot,
+						g_Renderer.GetTextureManager().GetErrorTexture()->GetBackendTexture());
 				}
 
 				for (VertexBufferBatches::iterator itv = itt->second.begin(); itv != itt->second.end(); ++itv)
 				{
-					GLsizei stride = sizeof(SBaseVertex);
-					SBaseVertex *base = (SBaseVertex *)itv->first->Bind();
-					shader->VertexPointer(3, GL_FLOAT, stride, &base->m_Position[0]);
-					shader->NormalPointer(GL_FLOAT, stride, &base->m_Normal[0]);
-					shader->TexCoordPointer(GL_TEXTURE0, 3, GL_FLOAT, stride, &base->m_Position[0]);
+					ENSURE(!itv->first->GetBuffer()->IsDynamic());
 
-					shader->AssertPointersBound();
+					deviceCommandContext->SetVertexInputLayout(vertexInputLayout);
+
+					deviceCommandContext->SetVertexBuffer(0, itv->first->GetBuffer(), 0);
 
 					for (IndexBufferBatches::iterator it = itv->second.begin(); it != itv->second.end(); ++it)
 					{
-						it->first->Bind();
+						ENSURE(!it->first->GetBuffer()->IsDynamic());
+						deviceCommandContext->SetIndexBuffer(it->first->GetBuffer());
 
 						BatchElements& batch = it->second;
 
-						if (!g_Renderer.m_SkipSubmit)
-						{
-							// Don't use glMultiDrawElements here since it doesn't have a significant
-							// performance impact and it suffers from various driver bugs (e.g. it breaks
-							// in Mesa 7.10 swrast with index VBOs)
-							for (size_t i = 0; i < batch.first.size(); ++i)
-								glDrawElements(GL_TRIANGLES, batch.first[i], GL_UNSIGNED_SHORT, batch.second[i]);
-						}
+						for (size_t i = 0; i < batch.first.size(); ++i)
+							deviceCommandContext->DrawIndexed(batch.second[i], batch.first[i], 0);
 
 						g_Renderer.m_Stats.m_DrawCalls++;
 						g_Renderer.m_Stats.m_TerrainTris += std::accumulate(batch.first.begin(), batch.first.end(), 0) / 3;
 					}
 				}
 			}
-			techBase->EndPass();
+			deviceCommandContext->EndPass();
 		}
 	}
-
-	CVertexBuffer::Unbind();
 }
 
 /**
@@ -813,8 +1013,8 @@ void CPatchRData::RenderBases(
  */
 struct SBlendBatch
 {
-	SBlendBatch(Arena& arena) :
-		m_Batches(VertexBufferBatches::key_compare(), VertexBufferBatches::allocator_type(arena))
+	SBlendBatch(PS::Memory::ScopedLinearAllocator& allocator) :
+		m_Batches(VertexBufferBatches::key_compare(), VertexBufferBatches::allocator_type(allocator))
 	{
 	}
 
@@ -829,26 +1029,29 @@ struct SBlendBatch
 struct SBlendStackItem
 {
 	SBlendStackItem(CVertexBuffer::VBChunk* v, CVertexBuffer::VBChunk* i,
-			const std::vector<CPatchRData::SSplat>& s, Arena& arena) :
-		vertices(v), indices(i), splats(s.begin(), s.end(), SplatStack::allocator_type(arena))
+			const std::vector<CPatchRData::SSplat>& s, PS::Memory::ScopedLinearAllocator& allocator) :
+		vertices(v), indices(i), splats(s.begin(), s.end(), SplatStack::allocator_type(allocator))
 	{
 	}
 
-	using SplatStack = std::vector<CPatchRData::SSplat, ProxyAllocator<CPatchRData::SSplat, Arena>>;
+	using SplatStack = std::vector<CPatchRData::SSplat, ProxyAllocator<CPatchRData::SSplat, PS::Memory::ScopedLinearAllocator>>;
 	CVertexBuffer::VBChunk* vertices;
 	CVertexBuffer::VBChunk* indices;
 	SplatStack splats;
 };
 
 void CPatchRData::RenderBlends(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IVertexInputLayout* vertexInputLayout,
 	const std::vector<CPatchRData*>& patches, const CShaderDefines& context, ShadowMap* shadow)
 {
 	PROFILE3("render terrain blends");
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render terrain blends");
 
-	Arena arena;
+	PS::Memory::ScopedLinearAllocator scopedLinearAllocator{g_Renderer.GetLinearAllocator()};
 
-	using BatchesStack = std::vector<SBlendBatch, ProxyAllocator<SBlendBatch, Arena>>;
-	BatchesStack batches((BatchesStack::allocator_type(arena)));
+	using BatchesStack = std::vector<SBlendBatch, ProxyAllocator<SBlendBatch, PS::Memory::ScopedLinearAllocator>>;
+	BatchesStack batches((BatchesStack::allocator_type(scopedLinearAllocator)));
 
 	CShaderDefines contextBlend = context;
 	contextBlend.Add(str_BLEND, str_1);
@@ -859,8 +1062,8 @@ void CPatchRData::RenderBlends(
  	// to avoid heavy reallocations
  	batches.reserve(256);
 
-	using BlendStacks = std::vector<SBlendStackItem, ProxyAllocator<SBlendStackItem, Arena>>;
-	BlendStacks blendStacks((BlendStacks::allocator_type(arena)));
+	using BlendStacks = std::vector<SBlendStackItem, ProxyAllocator<SBlendStackItem, PS::Memory::ScopedLinearAllocator>>;
+	BlendStacks blendStacks((BlendStacks::allocator_type(scopedLinearAllocator)));
 	blendStacks.reserve(patches.size());
 
 	// Extract all the blend splats from each patch
@@ -869,8 +1072,7 @@ void CPatchRData::RenderBlends(
  		CPatchRData* patch = patches[i];
  		if (!patch->m_BlendSplats.empty())
  		{
-
- 			blendStacks.push_back(SBlendStackItem(patch->m_VBBlends.Get(), patch->m_VBBlendIndices.Get(), patch->m_BlendSplats, arena));
+			blendStacks.push_back(SBlendStackItem(patch->m_VBBlends.Get(), patch->m_VBBlendIndices.Get(), patch->m_BlendSplats, scopedLinearAllocator));
  			// Reverse the splats so the first to be rendered is at the back of the list
  			std::reverse(blendStacks.back().splats.begin(), blendStacks.back().splats.end());
  		}
@@ -895,11 +1097,10 @@ void CPatchRData::RenderBlends(
 					CVertexBuffer::VBChunk* vertices = blendStacks[k].vertices;
 					CVertexBuffer::VBChunk* indices = blendStacks[k].indices;
 
-					BatchElements& batch = PooledPairGet(PooledMapGet(batches.back().m_Batches, vertices->m_Owner, arena), indices->m_Owner, arena);
+					BatchElements& batch = PooledPairGet(PooledMapGet(batches.back().m_Batches, vertices->m_Owner, scopedLinearAllocator), indices->m_Owner, scopedLinearAllocator);
 					batch.first.push_back(splats.back().m_IndexCount);
 
-		 			u8* indexBase = nullptr;
-		 			batch.second.push_back(indexBase + sizeof(u16)*(indices->m_Index + splats.back().m_IndexStart));
+		 			batch.second.push_back(indices->m_Index + splats.back().m_IndexStart);
 
 					splats.pop_back();
 				}
@@ -922,23 +1123,26 @@ void CPatchRData::RenderBlends(
 		if (bestStackSize == 0)
 			break;
 
-		SBlendBatch layer(arena);
+		SBlendBatch layer(scopedLinearAllocator);
 		layer.m_Texture = bestTex;
 		if (!bestTex->GetMaterial().GetSamplers().empty())
 		{
+			CShaderDefines defines = contextBlend;
+			defines.SetMany(bestTex->GetMaterial().GetShaderDefines());
+			// TODO: move enabling blend to XML.
+			const CStrIntern shaderEffect = bestTex->GetMaterial().GetShaderEffect();
+			if (shaderEffect != str_terrain_base)
+				ONCE(LOGWARNING("Shader effect '%s' doesn't support semi-transparent terrain rendering.", shaderEffect.c_str()));
 			layer.m_ShaderTech = g_Renderer.GetShaderManager().LoadEffect(
-				bestTex->GetMaterial().GetShaderEffect(), contextBlend, bestTex->GetMaterial().GetShaderDefines(0));
+				shaderEffect == str_terrain_base ? str_terrain_blend : shaderEffect, defines);
 		}
 		batches.push_back(layer);
 	}
 
 	PROFILE_END("compute batches");
 
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
 	CVertexBuffer* lastVB = nullptr;
-	CShaderProgramPtr previousShader;
+	Renderer::Backend::IShaderProgram* previousShader = nullptr;
 	for (BatchesStack::iterator itTechBegin = batches.begin(), itTechEnd = batches.begin(); itTechBegin != batches.end(); itTechBegin = itTechEnd)
 	{
 		while (itTechEnd != batches.end() && itTechEnd->m_ShaderTech == itTechBegin->m_ShaderTech)
@@ -948,11 +1152,21 @@ void CPatchRData::RenderBlends(
 		const int numPasses = techBase->GetNumPasses();
 		for (int pass = 0; pass < numPasses; ++pass)
 		{
-			techBase->BeginPass(pass);
-			const CShaderProgramPtr& shader = techBase->GetShader(pass);
-			TerrainRenderer::PrepareShader(shader, shadow);
+			deviceCommandContext->SetGraphicsPipelineState(
+				techBase->GetGraphicsPipelineState(pass));
+			deviceCommandContext->BeginPass();
 
-			Handle lastBlendTex = 0;
+			Renderer::Backend::IShaderProgram* shader = techBase->GetShader(pass);
+			TerrainRenderer::PrepareShader(deviceCommandContext, shader, shadow);
+
+			Renderer::Backend::ITexture* lastBlendTex = nullptr;
+
+			const int32_t baseTexBindingSlot =
+				shader->GetBindingSlot(str_baseTex);
+			const int32_t blendTexBindingSlot =
+				shader->GetBindingSlot(str_blendTex);
+			const int32_t textureTransformBindingSlot =
+				shader->GetBindingSlot(str_textureTransform);
 
 			for (BatchesStack::iterator itt = itTechBegin; itt != itTechEnd; ++itt)
 			{
@@ -963,24 +1177,33 @@ void CPatchRData::RenderBlends(
 				{
 					const CMaterial::SamplersVector& samplers = itt->m_Texture->GetMaterial().GetSamplers();
 					for (const CMaterial::TextureSampler& samp : samplers)
-						shader->BindTexture(samp.Name, samp.Sampler);
+						samp.Sampler->UploadBackendTextureIfNeeded(deviceCommandContext);
+					for (const CMaterial::TextureSampler& samp : samplers)
+					{
+						deviceCommandContext->SetTexture(
+							shader->GetBindingSlot(samp.Name),
+							samp.Sampler->GetBackendTexture());
+					}
 
-					Handle currentBlendTex = itt->m_Texture->m_TerrainAlpha->second.m_hCompositeAlphaMap;
+					Renderer::Backend::ITexture* currentBlendTex = itt->m_Texture->m_TerrainAlpha->second.m_CompositeAlphaMap.get();
 					if (currentBlendTex != lastBlendTex)
 					{
-						shader->BindTexture(str_blendTex, currentBlendTex);
+						deviceCommandContext->SetTexture(
+							blendTexBindingSlot, currentBlendTex);
 						lastBlendTex = currentBlendTex;
 					}
 
-					itt->m_Texture->GetMaterial().GetStaticUniforms().BindUniforms(shader);
+					itt->m_Texture->GetMaterial().GetStaticUniforms().BindUniforms(deviceCommandContext, shader);
 
 					float c = itt->m_Texture->GetTextureMatrix()[0];
 					float ms = itt->m_Texture->GetTextureMatrix()[8];
-					shader->Uniform(str_textureTransform, c, ms, -ms, 0.f);
+					deviceCommandContext->SetUniform(
+						textureTransformBindingSlot, c, ms);
 				}
 				else
 				{
-					shader->BindTexture(str_baseTex, g_Renderer.GetTextureManager().GetErrorTexture());
+					deviceCommandContext->SetTexture(
+						baseTexBindingSlot, g_Renderer.GetTextureManager().GetErrorTexture()->GetBackendTexture());
 				}
 
 				for (VertexBufferBatches::iterator itv = itt->m_Batches.begin(); itv != itt->m_Batches.end(); ++itv)
@@ -990,28 +1213,23 @@ void CPatchRData::RenderBlends(
 					{
 						lastVB = itv->first;
 						previousShader = shader;
-						GLsizei stride = sizeof(SBlendVertex);
-						SBlendVertex *base = (SBlendVertex *)itv->first->Bind();
 
-						shader->VertexPointer(3, GL_FLOAT, stride, &base->m_Position[0]);
-						shader->NormalPointer(GL_FLOAT, stride, &base->m_Normal[0]);
-						shader->TexCoordPointer(GL_TEXTURE0, 3, GL_FLOAT, stride, &base->m_Position[0]);
-						shader->TexCoordPointer(GL_TEXTURE1, 2, GL_FLOAT, stride, &base->m_AlphaUVs[0]);
+						ENSURE(!itv->first->GetBuffer()->IsDynamic());
+
+						deviceCommandContext->SetVertexInputLayout(vertexInputLayout);
+
+						deviceCommandContext->SetVertexBuffer(0, itv->first->GetBuffer(), 0);
 					}
-
-					shader->AssertPointersBound();
 
 					for (IndexBufferBatches::iterator it = itv->second.begin(); it != itv->second.end(); ++it)
 					{
-						it->first->Bind();
+						ENSURE(!it->first->GetBuffer()->IsDynamic());
+						deviceCommandContext->SetIndexBuffer(it->first->GetBuffer());
 
 						BatchElements& batch = it->second;
 
-						if (!g_Renderer.m_SkipSubmit)
-						{
-							for (size_t i = 0; i < batch.first.size(); ++i)
-								glDrawElements(GL_TRIANGLES, batch.first[i], GL_UNSIGNED_SHORT, batch.second[i]);
-						}
+						for (size_t i = 0; i < batch.first.size(); ++i)
+							deviceCommandContext->DrawIndexed(batch.second[i], batch.first[i], 0);
 
 						g_Renderer.m_Stats.m_DrawCalls++;
 						g_Renderer.m_Stats.m_BlendSplats++;
@@ -1019,27 +1237,26 @@ void CPatchRData::RenderBlends(
 					}
 				}
 			}
-			techBase->EndPass();
+			deviceCommandContext->EndPass();
 		}
 	}
-
-	glDisable(GL_BLEND);
-
-	CVertexBuffer::Unbind();
 }
 
-void CPatchRData::RenderStreams(const std::vector<CPatchRData*>& patches, const CShaderProgramPtr& shader, int streamflags)
+void CPatchRData::RenderStreams(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IVertexInputLayout* vertexInputLayout,
+	const std::vector<CPatchRData*>& patches)
 {
 	PROFILE3("render terrain streams");
 
 	// Each batch has a list of index counts, and a list of pointers-to-first-indexes
-	using StreamBatchElements = std::pair<std::vector<GLint>, std::vector<void*> > ;
+	using StreamBatchElements = std::pair<std::vector<u32>, std::vector<u32>>;
 
 	// Group batches by index buffer
-	using StreamIndexBufferBatches = std::map<CVertexBuffer*, StreamBatchElements> ;
+	using StreamIndexBufferBatches = std::map<CVertexBuffer*, StreamBatchElements>;
 
 	// Group batches by vertex buffer
-	using StreamVertexBufferBatches = std::map<CVertexBuffer*, StreamIndexBufferBatches> ;
+	using StreamVertexBufferBatches = std::map<CVertexBuffer*, StreamIndexBufferBatches>;
 
 	StreamVertexBufferBatches batches;
 
@@ -1052,46 +1269,34 @@ void CPatchRData::RenderStreams(const std::vector<CPatchRData*>& patches, const 
 
 		batch.first.push_back(patch->m_VBBaseIndices->m_Count);
 
-		u8* indexBase = nullptr;
- 		batch.second.push_back(indexBase + sizeof(u16)*(patch->m_VBBaseIndices->m_Index));
+ 		batch.second.push_back(patch->m_VBBaseIndices->m_Index);
  	}
 
  	PROFILE_END("compute batches");
 
-	ENSURE(!(streamflags & ~(STREAM_POS|STREAM_POSTOUV0|STREAM_POSTOUV1)));
+	deviceCommandContext->SetVertexInputLayout(vertexInputLayout);
 
  	// Render each batch
 	for (const std::pair<CVertexBuffer* const, StreamIndexBufferBatches>& streamBatch : batches)
 	{
-		GLsizei stride = sizeof(SBaseVertex);
-		SBaseVertex *base = (SBaseVertex *)streamBatch.first->Bind();
+		ENSURE(!streamBatch.first->GetBuffer()->IsDynamic());
 
-		shader->VertexPointer(3, GL_FLOAT, stride, &base->m_Position);
-		if (streamflags & STREAM_POSTOUV0)
-			shader->TexCoordPointer(GL_TEXTURE0, 3, GL_FLOAT, stride, &base->m_Position);
-		if (streamflags & STREAM_POSTOUV1)
-			shader->TexCoordPointer(GL_TEXTURE1, 3, GL_FLOAT, stride, &base->m_Position);
-
-		shader->AssertPointersBound();
+		deviceCommandContext->SetVertexBuffer(0, streamBatch.first->GetBuffer(), 0);
 
 		for (const std::pair<CVertexBuffer* const, StreamBatchElements>& batchIndexBuffer : streamBatch.second)
 		{
-			batchIndexBuffer.first->Bind();
+			ENSURE(!batchIndexBuffer.first->GetBuffer()->IsDynamic());
+			deviceCommandContext->SetIndexBuffer(batchIndexBuffer.first->GetBuffer());
 
 			const StreamBatchElements& batch = batchIndexBuffer.second;
 
-			if (!g_Renderer.m_SkipSubmit)
-			{
-				for (size_t i = 0; i < batch.first.size(); ++i)
-					glDrawElements(GL_TRIANGLES, batch.first[i], GL_UNSIGNED_SHORT, batch.second[i]);
-			}
+			for (size_t i = 0; i < batch.first.size(); ++i)
+				deviceCommandContext->DrawIndexed(batch.second[i], batch.first[i], 0);
 
 			g_Renderer.m_Stats.m_DrawCalls++;
 			g_Renderer.m_Stats.m_TerrainTris += std::accumulate(batch.first.begin(), batch.first.end(), 0) / 3;
 		}
 	}
-
-	CVertexBuffer::Unbind();
 }
 
 void CPatchRData::RenderOutline()
@@ -1126,11 +1331,18 @@ void CPatchRData::RenderOutline()
 	g_Renderer.GetDebugRenderer().DrawLine(line, CColor(0.0f, 0.0f, 1.0f, 1.0f), 0.1f);
 }
 
-void CPatchRData::RenderSides(const std::vector<CPatchRData*>& patches, const CShaderProgramPtr& shader)
+void CPatchRData::RenderSides(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IVertexInputLayout* vertexInputLayout,
+	const std::vector<CPatchRData*>& patches)
 {
 	PROFILE3("render terrain sides");
+	GPU_SCOPED_LABEL(deviceCommandContext, "Render terrain sides");
 
-	glDisable(GL_CULL_FACE);
+	if (patches.empty())
+		return;
+
+	deviceCommandContext->SetVertexInputLayout(vertexInputLayout);
 
 	CVertexBuffer* lastVB = nullptr;
 	for (CPatchRData* patch : patches)
@@ -1141,26 +1353,16 @@ void CPatchRData::RenderSides(const std::vector<CPatchRData*>& patches, const CS
 		if (lastVB != patch->m_VBSides->m_Owner)
 		{
 			lastVB = patch->m_VBSides->m_Owner;
-			SSideVertex *base = (SSideVertex*)patch->m_VBSides->m_Owner->Bind();
-
-			// setup data pointers
-			GLsizei stride = sizeof(SSideVertex);
-			shader->VertexPointer(3, GL_FLOAT, stride, &base->m_Position);
+			ENSURE(!lastVB->GetBuffer()->IsDynamic());
+			deviceCommandContext->SetVertexBuffer(0, patch->m_VBSides->m_Owner->GetBuffer(), 0);
 		}
 
-		shader->AssertPointersBound();
-
-		if (!g_Renderer.m_SkipSubmit)
-			glDrawArrays(GL_TRIANGLE_STRIP, patch->m_VBSides->m_Index, (GLsizei)patch->m_VBSides->m_Count);
+		deviceCommandContext->Draw(patch->m_VBSides->m_Index, patch->m_VBSides->m_Count);
 
 		// bump stats
 		g_Renderer.m_Stats.m_DrawCalls++;
-		g_Renderer.m_Stats.m_TerrainTris += patch->m_VBSides->m_Count - 2;
+		g_Renderer.m_Stats.m_TerrainTris += patch->m_VBSides->m_Count / 3;
 	}
-
-	CVertexBuffer::Unbind();
-
-	glEnable(GL_CULL_FACE);
 }
 
 void CPatchRData::RenderPriorities(CTextRenderer& textRenderer)
@@ -1182,10 +1384,10 @@ void CPatchRData::RenderPriorities(CTextRenderer& textRenderer)
 			pos.X += TERRAIN_TILE_SIZE/4.f;
 			pos.Z += TERRAIN_TILE_SIZE/4.f;
 
-			float x, y;
-			camera.GetScreenCoordinates(pos, x, y);
+			const CVector2D screenPos{camera.GetScreenCoordinates(pos)};
 
-			textRenderer.PrintfAt(x, y, L"%d", m_Patch->m_MiniPatches[j][i].Priority);
+			textRenderer.PrintfAt(screenPos.X, screenPos.Y, L"%d",
+				m_Patch->m_MiniPatches[j][i].Priority);
 		}
 	}
 }
@@ -1217,17 +1419,17 @@ void CPatchRData::BuildWater()
 
 	// Build data for water
 	std::vector<SWaterVertex> water_vertex_data;
-	std::vector<GLushort> water_indices;
+	std::vector<u16> water_indices;
 	u16 water_index_map[PATCH_SIZE+1][PATCH_SIZE+1];
 	memset(water_index_map, 0xFF, sizeof(water_index_map));
 
 	// Build data for shore
 	std::vector<SWaterVertex> water_vertex_data_shore;
-	std::vector<GLushort> water_indices_shore;
+	std::vector<u16> water_indices_shore;
 	u16 water_shore_index_map[PATCH_SIZE+1][PATCH_SIZE+1];
 	memset(water_shore_index_map, 0xFF, sizeof(water_shore_index_map));
 
-	WaterManager* WaterMgr = g_Renderer.GetWaterManager();
+	const WaterManager& waterManager = g_Renderer.GetSceneRenderer().GetWaterManager();
 
 	CPatch* patch = m_Patch;
 	CTerrain* terrain = patch->m_Parent;
@@ -1298,7 +1500,7 @@ void CPatchRData::BuildWater()
 
 				m_WaterBounds += vertex.m_Position;
 
-				vertex.m_WaterData = CVector2D(WaterMgr->m_WindStrength[xx + zz*mapSize], depth);
+				vertex.m_WaterData = CVector2D(waterManager.m_WindStrength[xx + zz*mapSize], depth);
 
 				water_index_map[z+moves[i][1]][x+moves[i][0]] = static_cast<u16>(water_vertex_data.size());
 				water_vertex_data.push_back(vertex);
@@ -1360,81 +1562,90 @@ void CPatchRData::BuildWater()
 	// No vertex buffers if no data generated
 	if (!water_indices.empty())
 	{
-		m_VBWater = g_VBMan.AllocateChunk(sizeof(SWaterVertex), water_vertex_data.size(), GL_STATIC_DRAW, GL_ARRAY_BUFFER, nullptr, CVertexBufferManager::Group::WATER);
+		m_VBWater = g_Renderer.GetVertexBufferManager().AllocateChunk(
+			sizeof(SWaterVertex), water_vertex_data.size(),
+			Renderer::Backend::IBuffer::Type::VERTEX,
+			Renderer::Backend::IBuffer::Usage::TRANSFER_DST,
+			nullptr, CVertexBufferManager::Group::WATER);
 		m_VBWater->m_Owner->UpdateChunkVertices(m_VBWater.Get(), &water_vertex_data[0]);
 
-		m_VBWaterIndices = g_VBMan.AllocateChunk(sizeof(GLushort), water_indices.size(), GL_STATIC_DRAW, GL_ELEMENT_ARRAY_BUFFER, nullptr, CVertexBufferManager::Group::WATER);
+		m_VBWaterIndices = g_Renderer.GetVertexBufferManager().AllocateChunk(
+			sizeof(u16), water_indices.size(),
+			Renderer::Backend::IBuffer::Type::INDEX,
+			Renderer::Backend::IBuffer::Usage::TRANSFER_DST,
+			nullptr, CVertexBufferManager::Group::WATER);
 		m_VBWaterIndices->m_Owner->UpdateChunkVertices(m_VBWaterIndices.Get(), &water_indices[0]);
 	}
 
 	if (!water_indices_shore.empty())
 	{
-		m_VBWaterShore = g_VBMan.AllocateChunk(sizeof(SWaterVertex), water_vertex_data_shore.size(), GL_STATIC_DRAW, GL_ARRAY_BUFFER, nullptr, CVertexBufferManager::Group::WATER);
+		m_VBWaterShore = g_Renderer.GetVertexBufferManager().AllocateChunk(
+			sizeof(SWaterVertex), water_vertex_data_shore.size(),
+			Renderer::Backend::IBuffer::Type::VERTEX,
+			Renderer::Backend::IBuffer::Usage::TRANSFER_DST,
+			nullptr, CVertexBufferManager::Group::WATER);
 		m_VBWaterShore->m_Owner->UpdateChunkVertices(m_VBWaterShore.Get(), &water_vertex_data_shore[0]);
 
 		// Construct indices buffer
-		m_VBWaterIndicesShore = g_VBMan.AllocateChunk(sizeof(GLushort), water_indices_shore.size(), GL_STATIC_DRAW, GL_ELEMENT_ARRAY_BUFFER, nullptr, CVertexBufferManager::Group::WATER);
+		m_VBWaterIndicesShore = g_Renderer.GetVertexBufferManager().AllocateChunk(
+			sizeof(u16), water_indices_shore.size(),
+			Renderer::Backend::IBuffer::Type::INDEX,
+			Renderer::Backend::IBuffer::Usage::TRANSFER_DST,
+			nullptr, CVertexBufferManager::Group::WATER);
 		m_VBWaterIndicesShore->m_Owner->UpdateChunkVertices(m_VBWaterIndicesShore.Get(), &water_indices_shore[0]);
 	}
 }
 
-void CPatchRData::RenderWater(CShaderProgramPtr& shader, bool onlyShore, bool fixedPipeline)
+void CPatchRData::RenderWaterSurface(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IVertexInputLayout* vertexInputLayout)
 {
-	ASSERT(m_UpdateFlags==0);
+	ASSERT(m_UpdateFlags == 0);
 
-	if (g_Renderer.m_SkipSubmit || (!m_VBWater && !m_VBWaterShore))
+	if (!m_VBWater)
 		return;
 
-#if !CONFIG2_GLES
-	if (g_Renderer.GetWaterRenderMode() == WIREFRAME)
-		glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-#endif
+	ENSURE(!m_VBWater->m_Owner->GetBuffer()->IsDynamic());
+	ENSURE(!m_VBWaterIndices->m_Owner->GetBuffer()->IsDynamic());
 
-	if (m_VBWater && !onlyShore)
-	{
-		SWaterVertex *base=(SWaterVertex *)m_VBWater->m_Owner->Bind();
+	const uint32_t stride = sizeof(SWaterVertex);
+	const uint32_t firstVertexOffset = m_VBWater->m_Index * stride;
 
-		// setup data pointers
-		GLsizei stride = sizeof(SWaterVertex);
-		shader->VertexPointer(3, GL_FLOAT, stride, &base[m_VBWater->m_Index].m_Position);
-		if (!fixedPipeline)
-			shader->VertexAttribPointer(str_a_waterInfo, 2, GL_FLOAT, false, stride, &base[m_VBWater->m_Index].m_WaterData);
+	deviceCommandContext->SetVertexInputLayout(vertexInputLayout);
 
-		shader->AssertPointersBound();
+	deviceCommandContext->SetVertexBuffer(
+		0, m_VBWater->m_Owner->GetBuffer(), firstVertexOffset);
+	deviceCommandContext->SetIndexBuffer(m_VBWaterIndices->m_Owner->GetBuffer());
 
-		u8* indexBase = m_VBWaterIndices->m_Owner->Bind();
-		glDrawElements(GL_TRIANGLES, (GLsizei) m_VBWaterIndices->m_Count,
-					   GL_UNSIGNED_SHORT, indexBase + sizeof(u16)*(m_VBWaterIndices->m_Index));
+	deviceCommandContext->DrawIndexed(m_VBWaterIndices->m_Index, m_VBWaterIndices->m_Count, 0);
 
-		g_Renderer.m_Stats.m_DrawCalls++;
-		g_Renderer.m_Stats.m_WaterTris += m_VBWaterIndices->m_Count / 3;
-	}
+	g_Renderer.m_Stats.m_DrawCalls++;
+	g_Renderer.m_Stats.m_WaterTris += m_VBWaterIndices->m_Count / 3;
+}
 
-	if (m_VBWaterShore &&
-	    g_Renderer.GetWaterManager()->m_WaterEffects &&
-	    g_Renderer.GetWaterManager()->m_WaterFancyEffects)
-	{
-		SWaterVertex *base=(SWaterVertex *)m_VBWaterShore->m_Owner->Bind();
+void CPatchRData::RenderWaterShore(
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+	Renderer::Backend::IVertexInputLayout* vertexInputLayout)
+{
+	ASSERT(m_UpdateFlags == 0);
 
-		GLsizei stride = sizeof(SWaterVertex);
-		shader->VertexPointer(3, GL_FLOAT, stride, &base[m_VBWaterShore->m_Index].m_Position);
-		if (!fixedPipeline)
-			shader->VertexAttribPointer(str_a_waterInfo, 2, GL_FLOAT, false, stride, &base[m_VBWaterShore->m_Index].m_WaterData);
+	if (!m_VBWaterShore)
+		return;
 
-		shader->AssertPointersBound();
+	ENSURE(!m_VBWaterShore->m_Owner->GetBuffer()->IsDynamic());
+	ENSURE(!m_VBWaterIndicesShore->m_Owner->GetBuffer()->IsDynamic());
 
-		u8* indexBase = m_VBWaterIndicesShore->m_Owner->Bind();
-		glDrawElements(GL_TRIANGLES, (GLsizei) m_VBWaterIndicesShore->m_Count,
-					   GL_UNSIGNED_SHORT, indexBase + sizeof(u16)*(m_VBWaterIndicesShore->m_Index));
+	const uint32_t stride = sizeof(SWaterVertex);
+	const uint32_t firstVertexOffset = m_VBWaterShore->m_Index * stride;
 
-		g_Renderer.m_Stats.m_DrawCalls++;
-		g_Renderer.m_Stats.m_WaterTris += m_VBWaterIndicesShore->m_Count / 3;
-	}
+	deviceCommandContext->SetVertexInputLayout(vertexInputLayout);
 
-	CVertexBuffer::Unbind();
+	deviceCommandContext->SetVertexBuffer(
+		0, m_VBWaterShore->m_Owner->GetBuffer(), firstVertexOffset);
+	deviceCommandContext->SetIndexBuffer(m_VBWaterIndicesShore->m_Owner->GetBuffer());
 
-#if !CONFIG2_GLES
-	if (g_Renderer.GetWaterRenderMode() == WIREFRAME)
-		glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-#endif
+	deviceCommandContext->DrawIndexed(m_VBWaterIndicesShore->m_Index, m_VBWaterIndicesShore->m_Count, 0);
+
+	g_Renderer.m_Stats.m_DrawCalls++;
+	g_Renderer.m_Stats.m_WaterTris += m_VBWaterIndicesShore->m_Count / 3;
 }

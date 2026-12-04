@@ -1,4 +1,4 @@
-/* Copyright (C) 2013 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,15 +17,18 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpParticleManager.h"
-
-#include "simulation2/MessageTypes.h"
 
 #include "graphics/ParticleManager.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Message.h"
 
-class CCmpParticleManager : public ICmpParticleManager
+#include <string>
+
+class CCmpParticleManager final : public ICmpParticleManager
 {
 public:
 	static void ClassInit(CComponentManager& componentManager)
@@ -42,25 +45,25 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 		useSimTime = true;
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
-	virtual void Serialize(ISerializer& UNUSED(serialize))
+	void Serialize(ISerializer&) override
 	{
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& UNUSED(deserialize))
+	void Deserialize(const CParamNode& paramNode, IDeserializer&) override
 	{
 		Init(paramNode);
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{
@@ -70,14 +73,14 @@ public:
 			if (CRenderer::IsInitialised())
 			{
 				float time = useSimTime ? msgData.deltaSimTime : msgData.deltaRealTime;
-				g_Renderer.GetParticleManager().Interpolate(time);
+				g_Renderer.GetSceneRenderer().GetParticleManager().Interpolate(time);
 			}
 			break;
 		}
 		}
 	}
 
-	virtual void SetUseSimTime(bool flag)
+	void SetUseSimTime(bool flag) override
 	{
 		useSimTime = flag;
 	}

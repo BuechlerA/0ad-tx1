@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,31 +17,39 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpProjectileManager.h"
 
-#include "ICmpObstruction.h"
-#include "ICmpObstructionManager.h"
-#include "ICmpPosition.h"
-#include "ICmpRangeManager.h"
-#include "ICmpTerrain.h"
-#include "simulation2/helpers/Los.h"
-#include "simulation2/MessageTypes.h"
-
-#include "graphics/Model.h"
+#include "graphics/ModelAbstract.h"
 #include "graphics/Unit.h"
 #include "graphics/UnitManager.h"
+#include "lib/posix/posix_types.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector3D.h"
 #include "maths/Frustum.h"
 #include "maths/Matrix3D.h"
 #include "maths/Quaternion.h"
 #include "maths/Vector3D.h"
-#include "ps/CLogger.h"
+#include "ps/CStr.h"
 #include "renderer/Scene.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/components/ICmpRangeManager.h"
+#include "simulation2/components/ICmpTerrain.h"
+#include "simulation2/helpers/Los.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
+#include "simulation2/system/Message.h"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
 
 // Time (in seconds) before projectiles that stuck in the ground are destroyed
 const static float PROJECTILE_DECAY_TIME = 30.f;
 
-class CCmpProjectileManager : public ICmpProjectileManager
+class CCmpProjectileManager final : public ICmpProjectileManager
 {
 public:
 	static void ClassInit(CComponentManager& componentManager)
@@ -57,20 +65,20 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 		m_ActorSeed = 0;
 		m_NextId = 1;
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 		for (size_t i = 0; i < m_Projectiles.size(); ++i)
 			GetSimContext().GetUnitManager().DeleteUnit(m_Projectiles[i].unit);
 		m_Projectiles.clear();
 	}
 
-	virtual void Serialize(ISerializer& serialize)
+	void Serialize(ISerializer& serialize) override
 	{
 		// Because this is just graphical effects, and because it's all non-deterministic floating point,
 		// we don't do much serialization here.
@@ -80,7 +88,7 @@ public:
 		serialize.NumberU32_Unbounded("next id", m_NextId);
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize)
+	void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize) override
 	{
 		Init(paramNode);
 
@@ -88,7 +96,7 @@ public:
 		deserialize.NumberU32_Unbounded("next id", m_NextId);
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{
@@ -107,12 +115,12 @@ public:
 		}
 	}
 
-	virtual uint32_t LaunchProjectileAtPoint(const CFixedVector3D& launchPoint, const CFixedVector3D& target, fixed speed, fixed gravity, const std::wstring& actorName, const std::wstring& impactActorName, fixed impactAnimationLifetime)
+	uint32_t LaunchProjectileAtPoint(const CFixedVector3D& launchPoint, const CFixedVector3D& target, fixed speed, fixed gravity, const std::wstring& actorName, const std::wstring& impactActorName, fixed impactAnimationLifetime) override
 	{
 		return LaunchProjectile(launchPoint, target, speed, gravity, actorName, impactActorName, impactAnimationLifetime);
 	}
 
-	virtual void RemoveProjectile(uint32_t);
+	void RemoveProjectile(uint32_t) override;
 
 	void RenderModel(CModelAbstract& model, const CVector3D& position, SceneCollector& collector, const CFrustum& frustum, bool culling,
 		const CLosQuerier& los, bool losRevealAll) const;
@@ -202,7 +210,7 @@ uint32_t CCmpProjectileManager::LaunchProjectile(CFixedVector3D launchPoint, CFi
 
 	projectile.origin = launchPoint;
 
-	projectile.unit = GetSimContext().GetUnitManager().CreateUnit(actorName, m_ActorSeed++);
+	projectile.unit = GetSimContext().GetUnitManager().CreateUnit(actorName, INVALID_ENTITY, m_ActorSeed++);
 	if (!projectile.unit) // The error will have already been logged
 		return currentId;
 
@@ -301,7 +309,7 @@ void CCmpProjectileManager::Interpolate(float frameTime)
 			quat.ToMatrix(transform);
 			transform.Translate(m_Projectiles[i].pos);
 
-			CUnit* unit = GetSimContext().GetUnitManager().CreateUnit(m_Projectiles[i].impactActorName, m_ActorSeed++);
+			CUnit* unit = GetSimContext().GetUnitManager().CreateUnit(m_Projectiles[i].impactActorName, INVALID_ENTITY, m_ActorSeed++);
 			unit->GetModel().SetTransform(transform);
 
 			ProjectileImpactAnimation projectileImpactAnimation;

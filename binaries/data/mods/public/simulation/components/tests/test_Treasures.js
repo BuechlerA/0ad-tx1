@@ -4,9 +4,9 @@ Resources = {
 	"GetBarterableCodes": () => ["food", "metal", "stone", "wood"],
 	"BuildSchema": () => {
 		let schema = "";
-		for (let res of ["food", "metal"])
+		for (const res of ["food", "metal"])
 		{
-			for (let subtype in ["meat", "grain"])
+			for (const subtype in ["meat", "grain"])
 				schema += "<value>" + res + "." + subtype + "</value>";
 			schema += "<value> treasure." + res + "</value>";
 		}
@@ -36,7 +36,7 @@ Engine.LoadComponentScript("Treasure.js");
 Engine.LoadComponentScript("TreasureCollector.js");
 Engine.LoadComponentScript("Trigger.js");
 
-let cmpTimer = ConstructComponent(SYSTEM_ENTITY, "Timer", {});
+const cmpTimer = ConstructComponent(SYSTEM_ENTITY, "Timer", {});
 Engine.RegisterGlobal("ApplyValueModificationsToEntity", (prop, oVal, ent) => oVal);
 ConstructComponent(SYSTEM_ENTITY, "Trigger", {});
 
@@ -56,16 +56,17 @@ AddMock(SYSTEM_ENTITY, IID_ObstructionManager, {
 	"IsInTargetRange": (ent, target, min, max, invert) => true
 });
 
-let cmpPlayer = ConstructComponent(owner, "Player", {
+const cmpPlayer = ConstructComponent(owner, "Player", {
 	"SpyCostMultiplier": 1,
 	"BarterMultiplier": {
 		"Buy": {},
 		"Sell": {}
-	}
+	},
+	"Formations": { "_string": "" }
 });
-let playerSpy = new Spy(cmpPlayer, "AddResources");
+const playerSpy = new Spy(cmpPlayer, "AddResources");
 
-let cmpTreasure = ConstructComponent(treasure, "Treasure", {
+const cmpTreasure = ConstructComponent(treasure, "Treasure", {
 	"CollectTime": "1000",
 	"Resources": {
 		"Food": "10"
@@ -73,7 +74,7 @@ let cmpTreasure = ConstructComponent(treasure, "Treasure", {
 });
 cmpTreasure.OnOwnershipChanged({ "to": 0 });
 
-let cmpTreasurer = ConstructComponent(treasurer, "TreasureCollector", {
+const cmpTreasurer = ConstructComponent(treasurer, "TreasureCollector", {
 	"MaxDistance": "2.0"
 });
 

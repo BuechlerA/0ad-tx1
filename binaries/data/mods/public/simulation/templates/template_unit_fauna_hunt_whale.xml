@@ -8,9 +8,6 @@
     <Tooltip>Kill to butcher for food.</Tooltip>
     <Icon>gaia/fauna_whale.png</Icon>
   </Identity>
-  <Loot>
-    <xp>10</xp>
-  </Loot>
   <Obstruction>
     <BlockMovement>false</BlockMovement>
     <BlockPathfinding>false</BlockPathfinding>
@@ -55,5 +52,7 @@
     <PassabilityClass>ship-small</PassabilityClass>
     <WalkSpeed op="mul">1.8</WalkSpeed>
     <RunMultiplier>1</RunMultiplier>
+    <Acceleration op="mul">1.8</Acceleration>
+    <Weight op="mul">5.0</Weight>
   </UnitMotion>
 </Entity>

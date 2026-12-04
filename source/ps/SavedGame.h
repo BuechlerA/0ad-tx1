@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,11 +18,16 @@
 #ifndef INCLUDED_SAVEDGAME
 #define INCLUDED_SAVEDGAME
 
-#include "ps/CStr.h"
+#include "lib/status.h"
 #include "scriptinterface/StructuredClone.h"
 
+#include <js/Value.h>
+#include <optional>
+#include <string>
+
 class CSimulation2;
-class CGUIManager;
+class CStrW;
+class ScriptInterface;
 
 /**
  * @file
@@ -60,18 +65,24 @@ namespace SavedGames
 	 */
 	Status SavePrefix(const CStrW& prefix, const CStrW& description, CSimulation2& simulation, const Script::StructuredClone& guiMetadataClone);
 
+	struct LoadResult
+	{
+		// Object containing metadata associated with saved game,
+		// parsed from metadata.json inside the archive.
+		JS::Value metadata;
+		// Serialized simulation state stored as string of bytes,
+		// loaded from simulation.dat inside the archive.
+		std::string savedState;
+	};
+
 	/**
 	 * Load saved game archive with the given name
 	 *
 	 * @param name filename of saved game (without path or extension)
 	 * @param scriptInterface
-	 * @param[out] metadata object containing metadata associated with saved game,
-	 *	parsed from metadata.json inside the archive.
-	 * @param[out] savedState serialized simulation state stored as string of bytes,
-	 *	loaded from simulation.dat inside the archive.
-	 * @return INFO::OK if successfully loaded, else an error Status
+	 * @return An empty `std::optional` if an error ocoured.
 	 */
-	Status Load(const std::wstring& name, const ScriptInterface& scriptInterface, JS::MutableHandleValue metadata, std::string& savedState);
+	std::optional<LoadResult> Load(const ScriptInterface& scriptInterface, const std::wstring& name);
 
 	/**
 	 * Get list of saved games for GUI script usage

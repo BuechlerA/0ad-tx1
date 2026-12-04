@@ -1,3 +1,23 @@
+class ReturnQuestion extends SessionMessageBox
+{
+}
+ReturnQuestion.prototype.Title = translate("Confirmation");
+ReturnQuestion.prototype.Caption = translate("Do you want to resign or will you return soon?");
+ReturnQuestion.prototype.Buttons = [
+	{
+		"caption": translate("I will return"),
+		"onPress": () => { endGame(false); }
+	},
+	{
+		"caption": translate("I resign"),
+		"onPress": () => {
+			Engine.PostNetworkCommand({
+				"type": "resign"
+			});
+		}
+	}
+];
+
 /**
  * The class that is enabled() will be triggered when the user clicks on the Exit menu button.
  */
@@ -43,6 +63,9 @@ QuitConfirmationMenu.prototype.MultiplayerClient = class extends QuitConfirmatio
 	}
 };
 
+QuitConfirmationMenu.prototype.MultiplayerClient.prototype.Caption =
+	translate("Are you sure you want to quit?");
+
 QuitConfirmationMenu.prototype.MultiplayerClient.prototype.Buttons =
 [
 	{
@@ -50,29 +73,8 @@ QuitConfirmationMenu.prototype.MultiplayerClient.prototype.Buttons =
 	},
 	{
 		"caption": translate("Yes"),
-		"onPress": 	() => {
-			(new ReturnQuestion()).display();
-		}
-	}
-];
-
-class ReturnQuestion extends SessionMessageBox
-{
-}
-
-ReturnQuestion.prototype.Title = translate("Confirmation");
-ReturnQuestion.prototype.Caption = translate("Do you want to resign or will you return soon?");
-ReturnQuestion.prototype.Buttons = [
-	{
-		"caption": translate("I will return"),
-		"onPress": endGame
-	},
-	{
-		"caption": translate("I resign"),
 		"onPress": () => {
-			Engine.PostNetworkCommand({
-				"type": "resign"
-			});
+			(new ReturnQuestion()).display();
 		}
 	}
 ];

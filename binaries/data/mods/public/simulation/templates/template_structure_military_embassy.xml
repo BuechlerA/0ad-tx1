@@ -22,14 +22,14 @@
     <GenericName>Embassy</GenericName>
     <SelectionGroupName>template_structure_military_embassy</SelectionGroupName>
     <VisibleClasses datatype="tokens">Town Embassy</VisibleClasses>
-    <RequiredTechnology>phase_town</RequiredTechnology>
+    <Requirements>
+      <Techs datatype="tokens">phase_town</Techs>
+    </Requirements>
   </Identity>
   <Obstruction>
     <Static width="16.0" depth="16.0"/>
   </Obstruction>
-  <ProductionQueue>
-    <BatchTimeModifier>0.8</BatchTimeModifier>
-  </ProductionQueue>
+  <ProductionQueue/>
   <Resistance>
     <Entity>
       <Damage>
@@ -46,6 +46,9 @@
   <TerritoryInfluence>
     <Radius>25</Radius>
   </TerritoryInfluence>
+  <Trainer>
+    <BatchTimeModifier>0.8</BatchTimeModifier>
+  </Trainer>
   <Vision>
     <Range>24</Range>
   </Vision>

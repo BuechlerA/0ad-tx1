@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,8 +18,11 @@
 #ifndef INCLUDED_PARTICLERENDERER
 #define INCLUDED_PARTICLERENDERER
 
+#include "lib/code_annotation.h"
+
 class CParticleEmitter;
 class CShaderDefines;
+namespace Renderer::Backend { class IDeviceCommandContext; }
 struct ParticleRendererInternals;
 
 /**
@@ -46,6 +49,13 @@ public:
 	void PrepareForRendering(const CShaderDefines& context);
 
 	/**
+	 * Upload internal data to the backend. Must be called after the data is
+	 * prepared and before any rendering calls.
+	 */
+	void Upload(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext);
+
+	/**
 	 * Reset the list of submitted overlays.
 	 */
 	void EndFrame();
@@ -53,7 +63,9 @@ public:
 	/**
 	 * Render all the submitted particles.
 	 */
-	void RenderParticles(int cullGroup, bool solidColor = false);
+	void RenderParticles(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		int cullGroup, bool wireframe = false);
 
 	/**
 	 * Render bounding boxes for all the submitted emitters.

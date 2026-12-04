@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,15 +24,22 @@
 
 #include "graphics/Color.h"
 #include "graphics/Texture.h"
-#include "lib/ogl.h"
+#include "lib/posix/posix_types.h"
+#include "lib/types.h"
 #include "maths/Matrix3D.h"
-#include "maths/Vector2D.h"
 #include "renderer/VertexBufferManager.h"
 
-class CSimulation2;
-class CFrustum;
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <vector>
 
-struct CoastalPoint;
+class CFrustum;
+namespace Renderer::Backend { class IDevice; }
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class IFramebuffer; }
+namespace Renderer::Backend { class ITexture; }
+namespace Renderer::Backend { class IVertexInputLayout; }
 struct WaveObject;
 
 /**
@@ -46,14 +53,18 @@ public:
 	CTexturePtr m_WaterTexture[60];
 	CTexturePtr m_NormalMap[60];
 
-	float* m_WindStrength;	// How strong the waves are at point X. % of waviness.
-	float* m_DistanceHeightmap; // How far from the shore a point is. Manhattan
-	CVector3D* m_BlurredNormalMap;	// Cache a slightly blurred map of the normals of the terrain.
+	// How strong the waves are at point X. % of waviness.
+	std::unique_ptr<float[]> m_WindStrength;
+	// How far from the shore a point is. Manhattan.
+	std::unique_ptr<float[]> m_DistanceHeightmap;
 
 	// Waves vertex buffers
-	std::vector< WaveObject* > m_ShoreWaves;	// TODO: once we get C++11, remove pointer
+	// TODO: measure storing value instead of pointer.
+	std::vector<std::unique_ptr<WaveObject>> m_ShoreWaves;
 	// Waves indices buffer. Only one since All Wave Objects have the same.
-	CVertexBuffer::VBChunk* m_ShoreWaves_VBIndices;
+	CVertexBufferManager::Handle m_ShoreWavesVBIndices;
+
+	Renderer::Backend::IVertexInputLayout* m_ShoreVertexInputLayout = nullptr;
 
 	size_t m_MapSize;
 	ssize_t m_TexSize;
@@ -61,10 +72,10 @@ public:
 	CTexturePtr m_WaveTex;
 	CTexturePtr m_FoamTex;
 
-	GLuint m_FancyTexture;
-	GLuint m_FancyTextureDepth;
-	GLuint m_ReflFboDepthTexture;
-	GLuint m_RefrFboDepthTexture;
+	std::unique_ptr<Renderer::Backend::ITexture> m_FancyTexture;
+	std::unique_ptr<Renderer::Backend::ITexture> m_FancyTextureDepth;
+	std::unique_ptr<Renderer::Backend::ITexture> m_ReflFboDepthTexture;
+	std::unique_ptr<Renderer::Backend::ITexture> m_RefrFboDepthTexture;
 
 	// used to know what to update when updating parts of the terrain only.
 	u32 m_updatei0;
@@ -72,10 +83,9 @@ public:
 	u32 m_updatei1;
 	u32 m_updatej1;
 
-	int m_WaterCurrentTex;
 	bool m_RenderWater;
 
-	// If disabled, force the use of the fixed function for rendering.
+	// If disabled, force the use of the simple water shader for rendering.
 	bool m_WaterEffects;
 	// Those variables register the current quality level. If there is a change, I have to recompile the shader.
 	// Use real depth or use the fake precomputed one.
@@ -97,14 +107,17 @@ public:
 	float m_RepeatPeriod;
 
 	// Reflection and refraction textures for fancy water
-	GLuint m_ReflectionTexture;
-	GLuint m_RefractionTexture;
+	std::unique_ptr<Renderer::Backend::ITexture> m_ReflectionTexture;
+	std::unique_ptr<Renderer::Backend::ITexture> m_RefractionTexture;
 	size_t m_RefTextureSize;
 
 	// framebuffer objects
-	GLuint m_RefractionFbo;
-	GLuint m_ReflectionFbo;
-	GLuint m_FancyEffectsFBO;
+	std::unique_ptr<Renderer::Backend::IFramebuffer> m_RefractionFramebuffer;
+	bool m_RefractionFramebufferInitialized{false};
+	std::unique_ptr<Renderer::Backend::IFramebuffer> m_ReflectionFramebuffer;
+	bool m_ReflectionFramebufferInitialized{false};
+	std::unique_ptr<Renderer::Backend::IFramebuffer> m_FancyEffectsFramebuffer;
+	std::unique_ptr<Renderer::Backend::IFramebuffer> m_FancyEffectsOccludersFramebuffer;
 
 	// Model-view-projection matrices for reflected & refracted cameras
 	// (used to let the vertex shader do projective texturing)
@@ -122,8 +135,10 @@ public:
 	float m_WindAngle;	// In which direction the water waves go.
 
 public:
-	WaterManager();
+	WaterManager(Renderer::Backend::IDevice* device);
 	~WaterManager();
+
+	void Initialize();
 
 	/**
 	 * LoadWaterTextures: Load water textures from within the
@@ -135,10 +150,9 @@ public:
 	int LoadWaterTextures();
 
 	/**
-	 * Resize: Updates the fancy water textures so that water will render correctly
-	 * with fancy water.
+	 * Recreates/loads needed water textures.
 	 */
-	void Resize();
+	void RecreateOrLoadTexturesIfNeeded();
 
 	/**
 	 * ReloadWaterNormalTextures: Reload the normal textures so that changing
@@ -186,9 +200,21 @@ public:
 	 * Returns true if fancy water shaders will be used (i.e. the hardware is capable
 	 * and it hasn't been configured off)
 	 */
-	bool WillRenderFancyWater();
+	bool WillRenderFancyWater() const;
 
-	void RenderWaves(const CFrustum& frustrum);
+	void RenderWaves(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CFrustum& frustrum);
+
+	/**
+	 * Returns an index of the current texture that should be used for rendering
+	 * water.
+	 */
+	size_t GetCurrentTextureIndex(const double& period) const;
+	size_t GetNextTextureIndex(const double& period) const;
+
+private:
+	Renderer::Backend::IDevice* m_Device = nullptr;
 };
 
 

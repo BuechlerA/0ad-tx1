@@ -1,17 +1,28 @@
-function messageBox(mbWidth, mbHeight, mbMessage, mbTitle, mbButtonCaptions, mbBtnCode, mbCallbackArgs)
+function messageBox(width, height, message, title, buttonCaptions)
 {
-	Engine.PushGuiPage(
+	return Engine.OpenChildPage(
 		"page_msgbox.xml",
 		{
-			"width": mbWidth,
-			"height": mbHeight,
-			"message": mbMessage,
-			"title": mbTitle,
-			"buttonCaptions": mbButtonCaptions
-		},
-		btnCode => {
-			if (mbBtnCode !== undefined && mbBtnCode[btnCode])
-				mbBtnCode[btnCode](mbCallbackArgs ? mbCallbackArgs[btnCode] : undefined);
+			"width": width,
+			"height": height,
+			"message": message,
+			"title": title,
+			"buttonCaptions": buttonCaptions
+		});
+}
+
+function timedConfirmation(width, height, message, timeParameter, timeout, title, buttonCaptions)
+{
+	return Engine.OpenChildPage(
+		"page_timedconfirmation.xml",
+		{
+			"width": width,
+			"height": height,
+			"message": message,
+			"timeParameter": timeParameter,
+			"timeout": timeout,
+			"title": title,
+			"buttonCaptions": buttonCaptions
 		});
 }
 

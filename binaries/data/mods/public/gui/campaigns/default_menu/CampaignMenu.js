@@ -19,13 +19,43 @@ class CampaignMenu extends AutoWatcher
 		this.levelSelection.onMouseLeftDoubleClickItem = () => this.startScenario();
 		Engine.GetGUIObjectByName('startButton').onPress = () => this.startScenario();
 		Engine.GetGUIObjectByName('backToMain').onPress = () => this.goBackToMainMenu();
-		Engine.GetGUIObjectByName('savedGamesButton').onPress = () => Engine.PushGuiPage('page_loadgame.xml', {
-			'campaignRun': this.run.filename
-		});
+		Engine.GetGUIObjectByName('savedGamesButton').onPress = this.loadSavegame.bind(this);
 
 		this.mapCache = new MapCache();
 
 		this._ready = true;
+	}
+
+	async loadSavegame()
+	{
+		const gameId = await Engine.OpenChildPage(
+			'page_loadgame.xml',
+			{
+				"campaignRun": this.run.filename
+			});
+
+		if (!gameId)
+			return;
+
+		const metadata = Engine.StartSavedGame(gameId);
+		if (!metadata)
+		{
+			error("Could not load saved game: " + gameId);
+			return;
+		}
+
+		Engine.SwitchGuiPage("page_loading.xml", {
+			"attribs": metadata.initAttributes,
+			"playerAssignments": {
+				"local": {
+					"name":
+						metadata.initAttributes.settings.PlayerData[metadata.playerID]?.Name ??
+						singleplayerName(),
+					"player": metadata.playerID
+				}
+			},
+			"savedGUIData": metadata.gui
+		});
 	}
 
 	goBackToMainMenu()
@@ -40,10 +70,14 @@ class CampaignMenu extends AutoWatcher
 		if (!meetsRequirements(this.run, level))
 			return;
 
+		// TODO: level description should also be passed, ideally.
 		const settings = {
 			"mapType": level.MapType,
 			"map": "maps/" + level.Map,
 			"settings": {
+				// TODO: don't translate this here.
+				"mapName": this.getLevelName(level),
+				"mapPreview": level.Preview && "cropped:" + 400/512 + "," + 300/512 + ":" + level.Preview,
 				"CheatsEnabled": true
 			},
 			"campaignData": {
@@ -61,11 +95,6 @@ class CampaignMenu extends AutoWatcher
 
 		const gameSettings = new GameSettings().init();
 		gameSettings.fromInitAttributes(settings);
-
-		if (level.Preview)
-			gameSettings.mapPreview.setCustom("cropped:" + 400/512 + "," + 300/512 + ":" + level.Preview);
-		gameSettings.mapName.set(this.getLevelName(level));
-		// TODO: level description should also be passed, ideally.
 
 		if (level.useGameSetup)
 		{
@@ -96,9 +125,9 @@ class CampaignMenu extends AutoWatcher
 			return;
 		}
 
-		gameSettings.launchGame(assignments);
+		gameSettings.launchGame(assignments, true);
 		Engine.SwitchGuiPage("page_loading.xml", {
-			"attribs": gameSettings.toInitAttributes(),
+			"attribs": gameSettings.finalizedAttributes,
 			"playerAssignments": assignments
 		});
 	}
@@ -143,9 +172,9 @@ class CampaignMenu extends AutoWatcher
 	displayLevelsList()
 	{
 		let list = [];
-		for (let key in this.run.template.Levels)
+		for (const key in this.run.template.Levels)
 		{
-			let level = this.run.template.Levels[key];
+			const level = this.run.template.Levels[key];
 
 			if (!this.shouldShowLevel(level))
 				continue;
@@ -183,7 +212,7 @@ class CampaignMenu extends AutoWatcher
 			return;
 		}
 
-		let level = this.getSelectedLevelData();
+		const level = this.getSelectedLevelData();
 
 		Engine.GetGUIObjectByName("scenarioName").caption = this.getLevelName(level);
 		Engine.GetGUIObjectByName("scenarioDesc").caption = this.getLevelDescription(level);
@@ -214,7 +243,7 @@ function init(initData)
 			run.setCurrent();
 		g_CampaignMenu = new CampaignMenu(run);
 	} catch (err) {
-		error(sprintf(translate("Error loading campaign run %s: %s."), CampaignRun.getCurrentRunFilename(), err));
+		error(sprintf("Error loading campaign run %s: %s.", CampaignRun.getCurrentRunFilename(), err));
 		Engine.SwitchGuiPage("page_pregame.xml", {});
 	}
 }

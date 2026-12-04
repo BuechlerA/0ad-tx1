@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,37 +17,46 @@
 
 #include "lib/self_test.h"
 
-#include "graphics/TerrainTextureManager.h"
+#include "lib/debug.h"
 #include "lib/external_libraries/enet.h"
-#include "lib/external_libraries/libsdl.h"
-#include "lib/tex/tex.h"
-#include "network/NetServer.h"
+#include "lib/file/file_system.h"
+#include "lib/file/vfs/vfs.h"
+#include "lib/path.h"
+#include "lib/posix/posix_types.h"
 #include "network/NetClient.h"
 #include "network/NetMessage.h"
-#include "network/NetMessages.h"
+#include "network/NetServer.h"
 #include "ps/CLogger.h"
-#include "ps/Game.h"
+#include "ps/CStr.h"
 #include "ps/Filesystem.h"
+#include "ps/Game.h"
 #include "ps/Loader.h"
 #include "ps/XML/Xeromyces.h"
+#include "scriptinterface/Object.h"
 #include "scriptinterface/ScriptInterface.h"
-#include "simulation2/Simulation2.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "simulation2/system/TurnManager.h"
+
+#include <SDL_timer.h>
+#include <cstddef>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <optional>
+#include <string>
+#include <vector>
 
 class TestNetComms : public CxxTest::TestSuite
 {
+	std::optional<CXeromycesEngine> xeromycesEngine;
+
 public:
 	void setUp()
 	{
 		g_VFS = CreateVfs();
 		TS_ASSERT_OK(g_VFS->Mount(L"", DataDir() / "mods" / "public" / "", VFS_MOUNT_MUST_EXIST));
 		TS_ASSERT_OK(g_VFS->Mount(L"cache", DataDir() / "_testcache" / "", 0, VFS_MAX_PRIORITY));
-		CXeromyces::Startup();
-
-		// Need some stuff for terrain movement costs:
-		// (TODO: this ought to be independent of any graphics code)
-		new CTerrainTextureManager;
-		g_TexMan.LoadTerrainTextures();
+		xeromycesEngine.emplace();
 
 		enet_initialize();
 	}
@@ -56,9 +65,7 @@ public:
 	{
 		enet_deinitialize();
 
-		delete &g_TexMan;
-
-		CXeromyces::Terminate();
+		xeromycesEngine.reset();
 		g_VFS.reset();
 		DeleteDirectory(DataDir()/"_testcache");
 	}
@@ -76,7 +83,7 @@ public:
 		TS_ASSERT(server.SetupConnection(PS_DEFAULT_PORT));
 		for (CNetClient* client: clients)
 		{
-			client->SetupServerData("127.0.0.1", PS_DEFAULT_PORT, false);
+			client->SetupServerData("127.0.0.1", PS_DEFAULT_PORT);
 			TS_ASSERT(client->SetupConnection(nullptr));
 		}
 
@@ -134,7 +141,10 @@ public:
 		}
 	}
 
-	void test_basic_DISABLED()
+	// just so that cxxtestgen doesn't complain "No tests defined" if all are disabled
+	void test_dummy() {}
+
+	void DISABLED_test_basic()
 	{
 		// This doesn't actually test much, it just runs a very quick multiplayer game
 		// and prints a load of debug output so you can see if anything funny's going on
@@ -150,7 +160,7 @@ public:
 		CGame client2Game(false);
 		CGame client3Game(false);
 
-		CNetServer server("no_secret");
+		CNetServer server{false};
 
 		JS::RootedValue attrs(rq.cx);
 		Script::CreateObject(
@@ -216,7 +226,7 @@ public:
 		wait(clients, 100);
 	}
 
-	void test_rejoin_DISABLED()
+	void DISABLED_test_rejoin()
 	{
 		ScriptInterface scriptInterface("Engine", "Test", g_ScriptContext);
 		ScriptRequest rq(scriptInterface);
@@ -229,7 +239,7 @@ public:
 		CGame client2Game(false);
 		CGame client3Game(false);
 
-		CNetServer server("no_secret");
+		CNetServer server{false};
 
 		JS::RootedValue attrs(rq.cx);
 		Script::CreateObject(
@@ -307,7 +317,7 @@ public:
 		client2B.SetUserName(L"bob");
 		clients.push_back(&client2B);
 
-		client2B.SetupServerData("127.0.0.1", PS_DEFAULT_PORT, false);
+		client2B.SetupServerData("127.0.0.1", PS_DEFAULT_PORT);
 		TS_ASSERT(client2B.SetupConnection(nullptr));
 
 		for (size_t i = 0; ; ++i)

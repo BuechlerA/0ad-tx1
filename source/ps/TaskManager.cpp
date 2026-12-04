@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -21,34 +21,40 @@
 
 #include "lib/debug.h"
 #include "maths/MathUtil.h"
-#include "ps/CLogger.h"
-#include "ps/ConfigDB.h"
-#include "ps/Threading.h"
-#include "ps/ThreadUtil.h"
 #include "ps/Profiler2.h"
+#include "ps/Threading.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 
 namespace Threading
 {
+
+namespace
+{
 /**
  * Minimum number of TaskManager workers.
  */
-static constexpr size_t MIN_THREADS = 3;
+constexpr size_t MIN_WORKERS = 3;
 
 /**
  * Maximum number of TaskManager workers.
  */
-static constexpr size_t MAX_THREADS = 32;
+constexpr size_t MAX_WORKERS = 32;
 
-std::unique_ptr<TaskManager> g_TaskManager;
+size_t GetDefaultNumberOfWorkers()
+{
+	const size_t hardware_concurrency = std::thread::hardware_concurrency();
+	return hardware_concurrency ? Clamp(hardware_concurrency - 1, MIN_WORKERS, MAX_WORKERS) : MIN_WORKERS;
+}
 
-class Thread;
+} // anonymous namespace
 
 using QueueItem = std::function<void()>;
 
@@ -113,11 +119,17 @@ class TaskManager::Impl
 	friend class TaskManager;
 	friend class WorkerThread;
 public:
-	Impl(TaskManager& backref);
+	Impl() = default;
 	~Impl()
 	{
-		ClearQueue();
-		m_Workers.clear();
+		{
+			std::lock_guard<std::mutex> lock(m_GlobalMutex);
+			ENSURE(m_GlobalQueue.empty());
+		}
+		{
+			std::lock_guard<std::mutex> lock(m_GlobalLowPriorityMutex);
+			ENSURE(m_GlobalLowPriorityQueue.empty());
+		}
 	}
 
 	/**
@@ -138,9 +150,6 @@ protected:
 	template<TaskPriority Priority>
 	bool PopTask(std::function<void()>& taskOut);
 
-	// Back reference (keep this first).
-	TaskManager& m_TaskManager;
-
 	std::atomic<bool> m_HasWork = false;
 	std::atomic<bool> m_HasLowPriorityWork = false;
 	std::mutex m_GlobalMutex;
@@ -150,28 +159,20 @@ protected:
 
 	// Ideally this would be a vector, since it does get iterated, but that requires movable types.
 	std::deque<WorkerThread> m_Workers;
-
-	// Round-robin counter for GetWorker.
-	mutable size_t m_RoundRobinIdx = 0;
 };
 
-TaskManager::TaskManager() : TaskManager(std::thread::hardware_concurrency() - 1)
+TaskManager::TaskManager() : TaskManager(GetDefaultNumberOfWorkers())
 {
 }
 
 TaskManager::TaskManager(size_t numberOfWorkers)
+	: m{std::make_unique<Impl>()}
 {
-	m = std::make_unique<Impl>(*this);
-	numberOfWorkers = Clamp<size_t>(numberOfWorkers, MIN_THREADS, MAX_THREADS);
+	numberOfWorkers = Clamp<size_t>(numberOfWorkers, MIN_WORKERS, MAX_WORKERS);
 	m->SetupWorkers(numberOfWorkers);
 }
 
-TaskManager::~TaskManager() {}
-
-TaskManager::Impl::Impl(TaskManager& backref)
-	: m_TaskManager(backref)
-{
-}
+TaskManager::~TaskManager() = default;
 
 void TaskManager::Impl::SetupWorkers(size_t numberOfWorkers)
 {
@@ -179,25 +180,12 @@ void TaskManager::Impl::SetupWorkers(size_t numberOfWorkers)
 		m_Workers.emplace_back(*this);
 }
 
-void TaskManager::ClearQueue() { m->ClearQueue(); }
-void TaskManager::Impl::ClearQueue()
-{
-	{
-		std::lock_guard<std::mutex> lock(m_GlobalMutex);
-		m_GlobalQueue.clear();
-	}
-	{
-		std::lock_guard<std::mutex> lock(m_GlobalLowPriorityMutex);
-		m_GlobalLowPriorityQueue.clear();
-	}
-}
-
 size_t TaskManager::GetNumberOfWorkers() const
 {
 	return m->m_Workers.size();
 }
 
-void TaskManager::DoPushTask(std::function<void()>&& task, TaskPriority priority)
+void TaskManager::PushTask(std::function<void()> task, TaskPriority priority)
 {
 	m->PushTask(std::move(task), priority);
 }
@@ -234,18 +222,6 @@ bool TaskManager::Impl::PopTask(std::function<void()>& taskOut)
 		return true;
 	}
 	return false;
-}
-
-void TaskManager::Initialise()
-{
-	if (!g_TaskManager)
-		g_TaskManager = std::make_unique<TaskManager>();
-}
-
-TaskManager& TaskManager::Instance()
-{
-	ENSURE(g_TaskManager);
-	return *g_TaskManager;
 }
 
 // Thread definition

@@ -2,7 +2,6 @@
 <Entity parent="template_unit_infantry_melee_pikeman">
   <Builder>
     <Entities datatype="tokens">
-      structures/kush/pyramid_small
       structures/kush/pyramid_large
       structures/kush/temple_amun
       structures/kush/camp_blemmye
@@ -14,9 +13,11 @@
     <Lang>napatan</Lang>
     <SelectionGroupName>units/kush/infantry_pikeman_b</SelectionGroupName>
     <GenericName>Meroitic Pikeman</GenericName>
-    <SpecificName>siȝwrd</SpecificName>
-    <Icon>units/kush_infantry_pikeman.png</Icon>
-    <RequiredTechnology>phase_town</RequiredTechnology>
+    <SpecificName>Siȝwrd</SpecificName>
+    <Icon>units/kush/infantry_pikeman.png</Icon>
+    <Requirements>
+      <Techs datatype="tokens">phase_town</Techs>
+    </Requirements>
   </Identity>
   <Promotion>
     <Entity>units/kush/infantry_pikeman_a</Entity>

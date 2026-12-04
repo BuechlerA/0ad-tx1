@@ -6697,12 +6697,6 @@
 			<Orientation y="-0.55712"/>
 			<Actor seed="53096"/>
 		</Entity>
-		<Entity uid="1324">
-			<Template>actor|flora/trees/temperate_dead_forest.xml</Template>
-			<Position x="227.16773" z="92.26101"/>
-			<Orientation y="1.96077"/>
-			<Actor seed="39170"/>
-		</Entity>
 		<Entity uid="1329">
 			<Template>actor|flora/trees/temperate_forest_biome_tree.xml</Template>
 			<Position x="229.29612" z="86.74482"/>
@@ -8933,70 +8927,70 @@
 			<Actor seed="26292"/>
 		</Entity>
 		<Entity uid="1732">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="602.18213" z="478.14997"/>
 			<Orientation y="-2.56423"/>
 			<Actor seed="41960"/>
 		</Entity>
 		<Entity uid="1733">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="605.21601" z="475.65687"/>
 			<Orientation y="-2.5344"/>
 			<Actor seed="61760"/>
 		</Entity>
 		<Entity uid="1734">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="608.51685" z="473.17798"/>
 			<Orientation y="-2.3685"/>
 			<Actor seed="17586"/>
 		</Entity>
 		<Entity uid="1735">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="611.58674" z="470.66419"/>
 			<Orientation y="-2.33547"/>
 			<Actor seed="42820"/>
 		</Entity>
 		<Entity uid="1736">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>1</Player>
 			<Position x="615.20673" z="467.98877"/>
 			<Orientation y="-2.40282"/>
 			<Actor seed="47794"/>
 		</Entity>
 		<Entity uid="1737">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="198.79941" z="251.68058"/>
 			<Orientation y="0.88312"/>
 			<Actor seed="47794"/>
 		</Entity>
 		<Entity uid="1738">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="201.99692" z="248.51264"/>
 			<Orientation y="0.95046"/>
 			<Actor seed="42820"/>
 		</Entity>
 		<Entity uid="1739">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="204.67325" z="245.5835"/>
 			<Orientation y="0.91744"/>
 			<Actor seed="17586"/>
 		</Entity>
 		<Entity uid="1740">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="207.58317" z="242.65558"/>
 			<Orientation y="0.75153"/>
 			<Actor seed="61760"/>
 		</Entity>
 		<Entity uid="1741">
-			<Template>skirmish/units/default_support_female_citizen</Template>
+			<Template>skirmish/units/default_support_civilian</Template>
 			<Player>2</Player>
 			<Position x="210.2269" z="239.75196"/>
 			<Orientation y="0.7217"/>
@@ -9540,28 +9534,28 @@
 			<Actor seed="23302"/>
 		</Entity>
 		<Entity uid="1826">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="98.9478" z="328.90162"/>
 			<Orientation y="-1.9363"/>
 			<Actor seed="54972"/>
 		</Entity>
 		<Entity uid="1827">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="674.7082" z="378.6984"/>
 			<Orientation y="1.33558"/>
 			<Actor seed="26838"/>
 		</Entity>
 		<Entity uid="1828">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="314.26917" z="616.58191"/>
 			<Orientation y="-2.4059"/>
 			<Actor seed="23532"/>
 		</Entity>
 		<Entity uid="1829">
-			<Template>gaia/ore/temperate_large</Template>
+			<Template>gaia/ore/temperate_01</Template>
 			<Player>0</Player>
 			<Position x="506.8419" z="153.44932"/>
 			<Orientation y="0.94016"/>
@@ -10256,42 +10250,42 @@
 			<Actor seed="41988"/>
 		</Entity>
 		<Entity uid="1960">
-			<Template>gaia/ore/temperate_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="528.36976" z="280.57236"/>
 			<Orientation y="-1.47454"/>
 			<Actor seed="40600"/>
 		</Entity>
 		<Entity uid="1961">
-			<Template>gaia/ore/temperate_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="516.94153" z="286.43158"/>
 			<Orientation y="-1.04415"/>
 			<Actor seed="36156"/>
 		</Entity>
 		<Entity uid="1962">
-			<Template>gaia/ore/temperate_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="522.2414" z="273.09433"/>
 			<Orientation y="2.08062"/>
 			<Actor seed="15298"/>
 		</Entity>
 		<Entity uid="1963">
-			<Template>gaia/ore/temperate_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="230.82776" z="455.23905"/>
 			<Orientation y="0.64881"/>
 			<Actor seed="4928"/>
 		</Entity>
 		<Entity uid="1964">
-			<Template>gaia/ore/temperate_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="235.32551" z="466.19172"/>
 			<Orientation y="2.35621"/>
 			<Actor seed="27778"/>
 		</Entity>
 		<Entity uid="1965">
-			<Template>gaia/ore/temperate_small</Template>
+			<Template>gaia/ore/temperate_small_01</Template>
 			<Player>0</Player>
 			<Position x="243.28287" z="456.8292"/>
 			<Orientation y="2.46615"/>

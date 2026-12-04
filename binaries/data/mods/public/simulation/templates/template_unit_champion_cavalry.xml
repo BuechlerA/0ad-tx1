@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Entity parent="template_unit_champion">
+  <Attack>
+    <Capture>
+      <Capture>3.5</Capture>
+    </Capture>
+  </Attack>
   <Cost>
     <BuildTime>25</BuildTime>
     <Resources>
@@ -19,10 +24,9 @@
     <Classes datatype="tokens">FastMoving</Classes>
     <VisibleClasses datatype="tokens">Cavalry</VisibleClasses>
     <GenericName>Champion Cavalry</GenericName>
-    <Formations datatype="tokens">
-      special/formations/wedge
-    </Formations>
-    <RequiredTechnology>unlock_champion_cavalry</RequiredTechnology>
+    <Requirements>
+      <Techs datatype="tokens">-phase_city unlock_champion_cavalry</Techs>
+    </Requirements>
   </Identity>
   <Loot>
     <xp>200</xp>
@@ -36,7 +40,7 @@
   <Resistance>
     <Entity>
       <Damage>
-        <Hack>7</Hack>
+        <Hack>5</Hack>
         <Pierce>5</Pierce>
         <Crush>20</Crush>
       </Damage>
@@ -53,11 +57,16 @@
   <StatusBars>
     <HeightOffset>7.0</HeightOffset>
   </StatusBars>
+  <UnitAI>
+    <Formations datatype="tokens">
+      special/formations/wedge
+    </Formations>
+  </UnitAI>
   <UnitMotion>
     <WalkSpeed op="mul">2</WalkSpeed>
     <RunMultiplier>1.4</RunMultiplier>
   </UnitMotion>
   <Vision>
-    <Range>96</Range>
+    <Range>80</Range>
   </Vision>
 </Entity>

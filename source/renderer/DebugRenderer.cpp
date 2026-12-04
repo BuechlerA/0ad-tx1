@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,44 +17,76 @@
 
 #include "precompiled.h"
 
-#include "renderer/DebugRenderer.h"
+#include "DebugRenderer.h"
 
 #include "graphics/Camera.h"
 #include "graphics/Color.h"
+#include "graphics/ShaderDefines.h"
 #include "graphics/ShaderManager.h"
-#include "graphics/ShaderProgram.h"
-#include "lib/ogl.h"
+#include "graphics/ShaderTechnique.h"
+#include "lib/code_generation.h"
+#include "lib/hash.h"
 #include "maths/BoundingBoxAligned.h"
 #include "maths/Brush.h"
 #include "maths/Matrix3D.h"
 #include "maths/Vector3D.h"
 #include "ps/CStrInternStatic.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
+#include "renderer/backend/Format.h"
+#include "renderer/backend/IDeviceCommandContext.h"
+#include "renderer/backend/IShaderProgram.h"
+#include "renderer/backend/PipelineState.h"
 
+#include <array>
 #include <cmath>
 
-void CDebugRenderer::DrawLine(const CVector3D& from, const CVector3D& to, const CColor& color, const float width)
+void CDebugRenderer::Initialize()
+{
+	const std::array<Renderer::Backend::SVertexAttributeFormat, 1> attributes{{
+		{Renderer::Backend::VertexAttributeStream::POSITION,
+			Renderer::Backend::Format::R32G32B32_SFLOAT, 0, sizeof(float) * 3,
+			Renderer::Backend::VertexAttributeRate::PER_VERTEX, 0}
+	}};
+	m_VertexInputLayout = g_Renderer.GetVertexInputLayout(attributes);
+}
+
+void CDebugRenderer::DrawLine(
+	const CVector3D& from, const CVector3D& to, const CColor& color,
+	const float width, const bool depthTestEnabled)
 {
 	if (from == to)
 		return;
 
-	DrawLine({from, to}, color, width);
+	DrawLine({from, to}, color, width, depthTestEnabled);
 }
 
-void CDebugRenderer::DrawLine(const std::vector<CVector3D>& line, const CColor& color, const float width)
+void CDebugRenderer::DrawLine(
+	const std::vector<CVector3D>& line, const CColor& color,
+	const float width, const bool depthTestEnabled)
 {
-#if CONFIG2_GLES
-	#warning TODO: implement drawing line for GLES
-#else
+	if (line.size() <= 1)
+		return;
+
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext =
+		g_Renderer.GetDeviceCommandContext();
+
 	CShaderTechniquePtr debugLineTech =
-		g_Renderer.GetShaderManager().LoadEffect(str_debug_line);
-	debugLineTech->BeginPass();
+		GetShaderTechnique(str_debug_line, color, depthTestEnabled);
+	deviceCommandContext->SetGraphicsPipelineState(
+		debugLineTech->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
 
-	CShaderProgramPtr debugLineShader = debugLineTech->GetShader();
-	debugLineShader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-	debugLineShader->Uniform(str_color, color);
+	const CCamera& viewCamera = g_Renderer.GetSceneRenderer().GetViewCamera();
 
-	const CVector3D cameraIn = g_Renderer.GetViewCamera().GetOrientation().GetIn();
+	Renderer::Backend::IShaderProgram* debugLineShader = debugLineTech->GetShader();
+	const CMatrix3D transform = viewCamera.GetViewProjection();
+	deviceCommandContext->SetUniform(
+		debugLineShader->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		debugLineShader->GetBindingSlot(str_color), color.AsFloatArray());
+
+	const CVector3D cameraIn = viewCamera.GetOrientation().GetIn();
 
 	std::vector<float> vertices;
 	vertices.reserve(line.size() * 6 * 3);
@@ -83,28 +115,36 @@ void CDebugRenderer::DrawLine(const std::vector<CVector3D>& line, const CColor& 
 
 #undef ADD
 
-	debugLineShader->VertexPointer(3, GL_FLOAT, 0, vertices.data());
-	debugLineShader->AssertPointersBound();
-	glDrawArrays(GL_TRIANGLES, 0, vertices.size() / 3);
+	deviceCommandContext->SetVertexInputLayout(m_VertexInputLayout);
+	deviceCommandContext->SetVertexBufferData(
+		0, vertices.data(), vertices.size() * sizeof(vertices[0]));
 
-	debugLineTech->EndPass();
-#endif
+	deviceCommandContext->Draw(0, vertices.size() / 3);
+
+	deviceCommandContext->EndPass();
 }
 
 void CDebugRenderer::DrawCircle(const CVector3D& origin, const float radius, const CColor& color)
 {
-#if CONFIG2_GLES
-	#warning TODO: implement drawing circle for GLES
-#else
 	CShaderTechniquePtr debugCircleTech =
-		g_Renderer.GetShaderManager().LoadEffect(str_debug_line);
-	debugCircleTech->BeginPass();
+		GetShaderTechnique(str_debug_line, color);
 
-	const CCamera& camera = g_Renderer.GetViewCamera();
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext =
+		g_Renderer.GetDeviceCommandContext();
 
-	CShaderProgramPtr debugCircleShader = debugCircleTech->GetShader();
-	debugCircleShader->Uniform(str_transform, camera.GetViewProjection());
-	debugCircleShader->Uniform(str_color, color);
+	deviceCommandContext->SetGraphicsPipelineState(
+		debugCircleTech->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
+
+	const CCamera& camera = g_Renderer.GetSceneRenderer().GetViewCamera();
+
+	Renderer::Backend::IShaderProgram* debugCircleShader = debugCircleTech->GetShader();
+
+	const CMatrix3D transform = camera.GetViewProjection();
+	deviceCommandContext->SetUniform(
+		debugCircleShader->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		debugCircleShader->GetBindingSlot(str_color), color.AsFloatArray());
 
 	const CVector3D cameraUp = camera.GetOrientation().GetUp();
 	const CVector3D cameraLeft = camera.GetOrientation().GetLeft();
@@ -115,49 +155,54 @@ void CDebugRenderer::DrawCircle(const CVector3D& origin, const float radius, con
 	vertices.emplace_back((position).Y); \
 	vertices.emplace_back((position).Z);
 
-	ADD(origin)
-
 	constexpr size_t segments = 16;
 	for (size_t idx = 0; idx <= segments; ++idx)
 	{
 		const float angle = M_PI * 2.0f * idx / segments;
 		const CVector3D offset = cameraUp * sin(angle) - cameraLeft * cos(angle);
+		const float nextAngle = M_PI * 2.0f * (idx + 1) / segments;
+		const CVector3D nextOffset = cameraUp * sin(nextAngle) - cameraLeft * cos(nextAngle);
+		ADD(origin)
 		ADD(origin + offset * radius)
+		ADD(origin + nextOffset * radius)
 	}
 
 #undef ADD
 
-	debugCircleShader->VertexPointer(3, GL_FLOAT, 0, vertices.data());
-	debugCircleShader->AssertPointersBound();
-	glDrawArrays(GL_TRIANGLE_FAN, 0, vertices.size() / 3);
+	deviceCommandContext->SetVertexInputLayout(m_VertexInputLayout);
+	deviceCommandContext->SetVertexBufferData(
+		0, vertices.data(), vertices.size() * sizeof(vertices[0]));
 
-	debugCircleTech->EndPass();
-#endif
+	deviceCommandContext->Draw(0, vertices.size() / 3);
+
+	deviceCommandContext->EndPass();
 }
 
-void CDebugRenderer::DrawCameraFrustum(const CCamera& camera, const CColor& color, int intermediates)
+void CDebugRenderer::DrawCameraFrustum(const CCamera& camera, const CColor& color, int intermediates, bool wireframe)
 {
-#if CONFIG2_GLES
-#warning TODO: implement camera frustum for GLES
-#else
-	CCamera::Quad nearPoints;
-	CCamera::Quad farPoints;
-
-	camera.GetViewQuad(camera.GetNearPlane(), nearPoints);
-	camera.GetViewQuad(camera.GetFarPlane(), farPoints);
-	for(int i = 0; i < 4; i++)
-	{
-		nearPoints[i] = camera.m_Orientation.Transform(nearPoints[i]);
-		farPoints[i] = camera.m_Orientation.Transform(farPoints[i]);
-	}
+	CCamera::Quad nearPoints{camera.GetViewQuad(camera.GetNearPlane())};
+	for (CVector3D& point : nearPoints)
+		point = camera.m_Orientation.Transform(point);
+	CCamera::Quad farPoints{camera.GetViewQuad(camera.GetFarPlane())};
+	for (CVector3D& point : farPoints)
+		point = camera.m_Orientation.Transform(point);
 
 	CShaderTechniquePtr overlayTech =
-		g_Renderer.GetShaderManager().LoadEffect(str_debug_line);
-	overlayTech->BeginPass();
+		GetShaderTechnique(str_debug_line, color, true, wireframe);
 
-	CShaderProgramPtr overlayShader = overlayTech->GetShader();
-	overlayShader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
-	overlayShader->Uniform(str_color, color);
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext =
+		g_Renderer.GetDeviceCommandContext();
+	deviceCommandContext->SetGraphicsPipelineState(
+		overlayTech->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
+
+	Renderer::Backend::IShaderProgram* overlayShader = overlayTech->GetShader();
+
+	const CMatrix3D transform = g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		overlayShader->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		overlayShader->GetBindingSlot(str_color), color.AsFloatArray());
 
 	std::vector<float> vertices;
 #define ADD(position) \
@@ -169,69 +214,93 @@ void CDebugRenderer::DrawCameraFrustum(const CCamera& camera, const CColor& colo
 	ADD(nearPoints[0]);
 	ADD(nearPoints[1]);
 	ADD(nearPoints[2]);
+	ADD(nearPoints[0]);
+	ADD(nearPoints[2]);
 	ADD(nearPoints[3]);
 
 	// Far plane.
 	ADD(farPoints[0]);
 	ADD(farPoints[1]);
 	ADD(farPoints[2]);
+	ADD(farPoints[0]);
+	ADD(farPoints[2]);
 	ADD(farPoints[3]);
 
 	// Intermediate planes.
 	CVector3D intermediatePoints[4];
-	for(int i = 0; i < intermediates; ++i)
+	for (int i = 0; i < intermediates; ++i)
 	{
 		const float t = (i + 1.0f) / (intermediates + 1.0f);
 
-		for(int j = 0; j < 4; ++j)
+		for (int j = 0; j < 4; ++j)
 			intermediatePoints[j] = nearPoints[j] * t + farPoints[j] * (1.0f - t);
 
 		ADD(intermediatePoints[0]);
 		ADD(intermediatePoints[1]);
 		ADD(intermediatePoints[2]);
+		ADD(intermediatePoints[0]);
+		ADD(intermediatePoints[2]);
 		ADD(intermediatePoints[3]);
 	}
 
-	overlayShader->VertexPointer(3, GL_FLOAT, 0, vertices.data());
-	overlayShader->AssertPointersBound();
-	glDrawArrays(GL_QUADS, 0, vertices.size() / 3);
+	deviceCommandContext->SetVertexInputLayout(m_VertexInputLayout);
+	deviceCommandContext->SetVertexBufferData(
+		0, vertices.data(), vertices.size() * sizeof(vertices[0]));
+
+	deviceCommandContext->Draw(0, vertices.size() / 3);
 
 	vertices.clear();
 
 	// Connection lines.
-	ADD(nearPoints[0]);
-	ADD(farPoints[0]);
-	ADD(nearPoints[1]);
-	ADD(farPoints[1]);
-	ADD(nearPoints[2]);
-	ADD(farPoints[2]);
-	ADD(nearPoints[3]);
-	ADD(farPoints[3]);
-	ADD(nearPoints[0]);
-	ADD(farPoints[0]);
+	for (int i = 0; i < 4; ++i)
+	{
+		const int nextI = (i + 1) % 4;
+		ADD(nearPoints[i]);
+		ADD(farPoints[nextI]);
+		ADD(farPoints[i]);
+		ADD(nearPoints[i]);
+		ADD(nearPoints[nextI]);
+		ADD(farPoints[nextI]);
+	}
 
-	overlayShader->VertexPointer(3, GL_FLOAT, 0, vertices.data());
-	overlayShader->AssertPointersBound();
-	glDrawArrays(GL_QUAD_STRIP, 0, vertices.size() / 3);
+	deviceCommandContext->SetVertexInputLayout(m_VertexInputLayout);
+	deviceCommandContext->SetVertexBufferData(
+		0, vertices.data(), vertices.size() * sizeof(vertices[0]));
+
+	deviceCommandContext->Draw(0, vertices.size() / 3);
 #undef ADD
 
-	overlayTech->EndPass();
-#endif
+	deviceCommandContext->EndPass();
 }
 
-void CDebugRenderer::DrawBoundingBox(const CBoundingBoxAligned& boundingBox, const CColor& color)
+void CDebugRenderer::DrawBoundingBox(
+	const CBoundingBoxAligned& boundingBox, const CColor& color,
+	bool wireframe)
 {
-	DrawBoundingBox(boundingBox, color, g_Renderer.GetViewCamera().GetViewProjection());
+	DrawBoundingBox(
+		boundingBox, color,
+		g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection(), wireframe);
 }
 
-void CDebugRenderer::DrawBoundingBox(const CBoundingBoxAligned& boundingBox, const CColor& color, const CMatrix3D& transform)
+void CDebugRenderer::DrawBoundingBox(
+	const CBoundingBoxAligned& boundingBox, const CColor& color,
+	const CMatrix3D& transform, bool wireframe)
 {
-	CShaderTechniquePtr shaderTech = g_Renderer.GetShaderManager().LoadEffect(str_solid);
-	shaderTech->BeginPass();
+	CShaderTechniquePtr shaderTech =
+		GetShaderTechnique(str_debug_line, color, true, wireframe);
 
-	CShaderProgramPtr shader = shaderTech->GetShader();
-	shader->Uniform(str_color, color);
-	shader->Uniform(str_transform, transform);
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext =
+		g_Renderer.GetDeviceCommandContext();
+	deviceCommandContext->SetGraphicsPipelineState(
+		shaderTech->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
+
+	Renderer::Backend::IShaderProgram* shader = shaderTech->GetShader();
+
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_color), color.AsFloatArray());
 
 	std::vector<float> data;
 
@@ -240,8 +309,6 @@ void CDebugRenderer::DrawBoundingBox(const CBoundingBoxAligned& boundingBox, con
 	ADD_PT(1, 1, x, y, z); ADD_PT(0, 1, x, y, z); ADD_PT(0, 0, x, y, z);
 #define ADD_PT(u_, v_, x, y, z) \
 	STMT(int u = u_; int v = v_; \
-		data.push_back(u); \
-		data.push_back(v); \
 		data.push_back(boundingBox[x].X); \
 		data.push_back(boundingBox[y].Y); \
 		data.push_back(boundingBox[z].Z); \
@@ -256,71 +323,33 @@ void CDebugRenderer::DrawBoundingBox(const CBoundingBoxAligned& boundingBox, con
 
 #undef ADD_FACE
 
-	shader->TexCoordPointer(GL_TEXTURE0, 2, GL_FLOAT, 5*sizeof(float), &data[0]);
-	shader->VertexPointer(3, GL_FLOAT, 5*sizeof(float), &data[2]);
+	deviceCommandContext->SetVertexInputLayout(m_VertexInputLayout);
+	deviceCommandContext->SetVertexBufferData(
+		0, data.data(), data.size() * sizeof(data[0]));
 
-	shader->AssertPointersBound();
-	glDrawArrays(GL_TRIANGLES, 0, 6*6);
+	deviceCommandContext->Draw(0, 6 * 6);
 
-	shaderTech->EndPass();
+	deviceCommandContext->EndPass();
 }
 
-void CDebugRenderer::DrawBoundingBoxOutline(const CBoundingBoxAligned& boundingBox, const CColor& color)
+void CDebugRenderer::DrawBrush(const CBrush& brush, const CColor& color, bool wireframe)
 {
-	DrawBoundingBoxOutline(boundingBox, color, g_Renderer.GetViewCamera().GetViewProjection());
-}
+	CShaderTechniquePtr shaderTech =
+		GetShaderTechnique(str_debug_line, color, true, wireframe);
 
-void CDebugRenderer::DrawBoundingBoxOutline(const CBoundingBoxAligned& boundingBox, const CColor& color, const CMatrix3D& transform)
-{
-	CShaderTechniquePtr shaderTech = g_Renderer.GetShaderManager().LoadEffect(str_solid);
-	shaderTech->BeginPass();
+	Renderer::Backend::IDeviceCommandContext* deviceCommandContext =
+		g_Renderer.GetDeviceCommandContext();
+	deviceCommandContext->SetGraphicsPipelineState(
+		shaderTech->GetGraphicsPipelineState());
+	deviceCommandContext->BeginPass();
 
-	CShaderProgramPtr shader = shaderTech->GetShader();
-	shader->Uniform(str_color, color);
-	shader->Uniform(str_transform, transform);
+	Renderer::Backend::IShaderProgram* shader = shaderTech->GetShader();
 
-	std::vector<float> data;
-
-#define ADD_FACE(x, y, z) \
-	ADD_PT(0, 0, x, y, z); ADD_PT(1, 0, x, y, z); \
-	ADD_PT(1, 0, x, y, z); ADD_PT(1, 1, x, y, z); \
-	ADD_PT(1, 1, x, y, z); ADD_PT(0, 1, x, y, z); \
-	ADD_PT(0, 1, x, y, z); ADD_PT(0, 0, x, y, z);
-#define ADD_PT(u_, v_, x, y, z) \
-	STMT(int u = u_; int v = v_; \
-		data.push_back(u); \
-		data.push_back(v); \
-		data.push_back(boundingBox[x].X); \
-		data.push_back(boundingBox[y].Y); \
-		data.push_back(boundingBox[z].Z); \
-	)
-
-	ADD_FACE(u, v, 0);
-	ADD_FACE(0, u, v);
-	ADD_FACE(u, 0, 1-v);
-	ADD_FACE(u, 1-v, 1);
-	ADD_FACE(1, u, 1-v);
-	ADD_FACE(u, 1, v);
-
-#undef ADD_FACE
-
-	shader->TexCoordPointer(GL_TEXTURE0, 2, GL_FLOAT, 5*sizeof(float), &data[0]);
-	shader->VertexPointer(3, GL_FLOAT, 5*sizeof(float), &data[2]);
-
-	shader->AssertPointersBound();
-	glDrawArrays(GL_LINES, 0, 6*8);
-
-	shaderTech->EndPass();
-}
-
-void CDebugRenderer::DrawBrush(const CBrush& brush, const CColor& color)
-{
-	CShaderTechniquePtr shaderTech = g_Renderer.GetShaderManager().LoadEffect(str_solid);
-	shaderTech->BeginPass();
-
-	CShaderProgramPtr shader = shaderTech->GetShader();
-	shader->Uniform(str_color, color);
-	shader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
+	const CMatrix3D transform = g_Renderer.GetSceneRenderer().GetViewCamera().GetViewProjection();
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_transform), transform.AsFloatArray());
+	deviceCommandContext->SetUniform(
+		shader->GetBindingSlot(str_color), color.AsFloatArray());
 
 	std::vector<float> data;
 
@@ -329,8 +358,6 @@ void CDebugRenderer::DrawBrush(const CBrush& brush, const CColor& color)
 
 #define ADD_VERT(a) \
 	STMT( \
-		data.push_back(u); \
-		data.push_back(v); \
 		data.push_back(brush.GetVertices()[faces[i][a]].X); \
 		data.push_back(brush.GetVertices()[faces[i][a]].Y); \
 		data.push_back(brush.GetVertices()[faces[i][a]].Z); \
@@ -341,8 +368,6 @@ void CDebugRenderer::DrawBrush(const CBrush& brush, const CColor& color)
 		// Triangulate into (0,1,2), (0,2,3), ...
 		for (size_t j = 1; j < faces[i].size() - 2; ++j)
 		{
-			float u = 0;
-			float v = 0;
 			ADD_VERT(0);
 			ADD_VERT(j);
 			ADD_VERT(j+1);
@@ -351,56 +376,65 @@ void CDebugRenderer::DrawBrush(const CBrush& brush, const CColor& color)
 
 #undef ADD_VERT
 
-	shader->TexCoordPointer(GL_TEXTURE0, 2, GL_FLOAT, 5*sizeof(float), &data[0]);
-	shader->VertexPointer(3, GL_FLOAT, 5*sizeof(float), &data[2]);
+	deviceCommandContext->SetVertexInputLayout(m_VertexInputLayout);
+	deviceCommandContext->SetVertexBufferData(
+		0, data.data(), data.size() * sizeof(data[0]));
 
-	shader->AssertPointersBound();
-	glDrawArrays(GL_TRIANGLES, 0, data.size() / 5);
+	deviceCommandContext->Draw(0, data.size() / 5);
 
-	shaderTech->EndPass();
+	deviceCommandContext->EndPass();
 }
 
-void CDebugRenderer::DrawBrushOutline(const CBrush& brush, const CColor& color)
+size_t CDebugRenderer::ShaderTechniqueKeyHash::operator()(
+	const ShaderTechniqueKey& key) const
 {
-	CShaderTechniquePtr shaderTech = g_Renderer.GetShaderManager().LoadEffect(str_solid);
-	shaderTech->BeginPass();
+	size_t seed = 0;
+	hash_combine(seed, key.name.GetHash());
+	hash_combine(seed, key.transparent);
+	hash_combine(seed, key.depthTestEnabled);
+	hash_combine(seed, key.wireframe);
+	return seed;
+}
 
-	CShaderProgramPtr shader = shaderTech->GetShader();
-	shader->Uniform(str_color, color);
-	shader->Uniform(str_transform, g_Renderer.GetViewCamera().GetViewProjection());
+bool CDebugRenderer::ShaderTechniqueKeyEqual::operator()(
+	const ShaderTechniqueKey& lhs, const ShaderTechniqueKey& rhs) const
+{
+	return
+		lhs.name == rhs.name && lhs.transparent == rhs.transparent &&
+		lhs.depthTestEnabled == rhs.depthTestEnabled &&
+		lhs.wireframe == rhs.wireframe;
+}
 
-	std::vector<float> data;
+const CShaderTechniquePtr& CDebugRenderer::GetShaderTechnique(
+	const CStrIntern name, const CColor& color, const bool depthTestEnabled,
+	const bool wireframe)
+{
+	const ShaderTechniqueKey key{
+		name, color.a != 1.0f, depthTestEnabled, wireframe};
+	CShaderTechniquePtr& shaderTechnique = m_ShaderTechniqueMapping[key];
+	if (shaderTechnique)
+		return shaderTechnique;
 
-	std::vector<std::vector<size_t>> faces;
-	brush.GetFaces(faces);
-
-#define ADD_VERT(a) \
-	STMT( \
-		data.push_back(u); \
-		data.push_back(v); \
-		data.push_back(brush.GetVertices()[faces[i][a]].X); \
-		data.push_back(brush.GetVertices()[faces[i][a]].Y); \
-		data.push_back(brush.GetVertices()[faces[i][a]].Z); \
-	)
-
-	for (size_t i = 0; i < faces.size(); ++i)
-	{
-		for (size_t j = 0; j < faces[i].size() - 1; ++j)
+	shaderTechnique = g_Renderer.GetShaderManager().LoadEffect(
+		name, {},
+		[key](Renderer::Backend::SGraphicsPipelineStateDesc& pipelineStateDesc)
 		{
-			float u = 0;
-			float v = 0;
-			ADD_VERT(j);
-			ADD_VERT(j+1);
-		}
-	}
-
-#undef ADD_VERT
-
-	shader->TexCoordPointer(GL_TEXTURE0, 2, GL_FLOAT, 5*sizeof(float), &data[0]);
-	shader->VertexPointer(3, GL_FLOAT, 5*sizeof(float), &data[2]);
-
-	shader->AssertPointersBound();
-	glDrawArrays(GL_LINES, 0, data.size() / 5);
-
-	shaderTech->EndPass();
+			pipelineStateDesc.depthStencilState.depthTestEnabled = key.depthTestEnabled;
+			if (key.transparent)
+			{
+				pipelineStateDesc.blendState.enabled = true;
+				pipelineStateDesc.blendState.srcColorBlendFactor = pipelineStateDesc.blendState.srcAlphaBlendFactor =
+					Renderer::Backend::BlendFactor::SRC_ALPHA;
+				pipelineStateDesc.blendState.dstColorBlendFactor = pipelineStateDesc.blendState.dstAlphaBlendFactor =
+					Renderer::Backend::BlendFactor::ONE_MINUS_SRC_ALPHA;
+				pipelineStateDesc.blendState.colorBlendOp = pipelineStateDesc.blendState.alphaBlendOp =
+					Renderer::Backend::BlendOp::ADD;
+			}
+			else
+				pipelineStateDesc.blendState.enabled = false;
+			if (key.wireframe)
+				pipelineStateDesc.rasterizationState.polygonMode = Renderer::Backend::PolygonMode::LINE;
+			pipelineStateDesc.rasterizationState.cullMode = Renderer::Backend::CullMode::NONE;
+		});
+	return shaderTechnique;
 }

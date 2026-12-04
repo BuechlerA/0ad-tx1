@@ -8,7 +8,7 @@
       </Damage>
       <MaxRange>30</MaxRange>
       <PrepareTime>400</PrepareTime>
-      <RepeatTime>1250</RepeatTime>
+      <RepeatTime>1500</RepeatTime>
       <Projectile>
         <Speed>70</Speed>
         <Spread>4</Spread>
@@ -36,5 +36,6 @@
   </Sound>
   <UnitMotion>
     <WalkSpeed op="mul">0.9</WalkSpeed>
+    <Acceleration op="mul">0.9</Acceleration>
   </UnitMotion>
 </Entity>

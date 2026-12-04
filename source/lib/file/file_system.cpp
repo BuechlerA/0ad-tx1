@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -25,15 +25,21 @@
  */
 
 #include "precompiled.h"
-#include "lib/file/file_system.h"
 
-#include <vector>
-#include <algorithm>
+#include "lib/debug.h"
+#include "lib/file/file_system.h"
+#include "lib/posix/posix_filesystem.h"
+#include "lib/sysdep/filesystem.h"
+#include "lib/sysdep/os.h"
+
+#include <boost/version.hpp>
+#include <cerrno>
+#include <cstring>
+#include <filesystem>
+#include <memory>
 #include <string>
 
-#include "lib/sysdep/filesystem.h"
-
-#include <boost/filesystem.hpp>
+struct WDIR;
 
 bool DirectoryExists(const OsPath& path)
 {
@@ -108,7 +114,8 @@ Status GetDirectoryEntries(const OsPath& path, CFileInfos* files, DirectoryNames
 
 		for(size_t i = 0; osEnt->d_name[i] != '\0'; i++)
 			RETURN_STATUS_IF_ERR(Path::Validate(osEnt->d_name[i]));
-		const OsPath name(osEnt->d_name);
+
+		const std::wstring_view name{osEnt->d_name};
 
 		// get file information (mode, size, mtime)
 		struct stat s;
@@ -118,15 +125,25 @@ Status GetDirectoryEntries(const OsPath& path, CFileInfos* files, DirectoryNames
 #else
 		// .. call regular stat().
 		errno = 0;
-		const OsPath pathname = path / name;
+		const OsPath pathname = path / OsPath(osEnt->d_name);
 		if(wstat(pathname, &s) != 0)
+		{
+			if(errno == ENOENT)
+			{
+				// TODO: This should be displayed to the user as a LOGWARNING when this code is
+				// moved to ps/
+				debug_printf("The path \"%s\" cannot be found. It is probably a dangling link "
+					"pointing to a non-existent path.\n", pathname.string8().c_str());
+				continue;
+			}
 			WARN_RETURN(StatusFromErrno());
+		}
 #endif
 
 		if(files && S_ISREG(s.st_mode))
-			files->push_back(CFileInfo(name, s.st_size, s.st_mtime));
+			files->emplace_back(osEnt->d_name, s.st_size, s.st_mtime);
 		else if(subdirectoryNames && S_ISDIR(s.st_mode) && name != L"." && name != L"..")
-			subdirectoryNames->push_back(name);
+			subdirectoryNames->emplace_back(osEnt->d_name);
 	}
 }
 
@@ -200,9 +217,9 @@ Status RenameFile(const OsPath& path, const OsPath& newPath)
 
 	try
 	{
-		fs::rename(path.string8(), newPath.string8());
+		std::filesystem::rename(std::filesystem::path(path.string()), std::filesystem::path(newPath.string()));
 	}
-	catch (fs::filesystem_error& err)
+	catch (std::filesystem::filesystem_error& err)
 	{
 		debug_printf("RenameFile: failed to rename %s to %s.\n%s\n", path.string8().c_str(), path.string8().c_str(), err.what());
 		return ERR::EXCEPTION;
@@ -220,11 +237,11 @@ Status CopyFile(const OsPath& path, const OsPath& newPath, bool override_if_exis
 	try
 	{
 		if(override_if_exists)
-			fs::copy_file(path.string8(), newPath.string8(), boost::filesystem::copy_option::overwrite_if_exists);
+			std::filesystem::copy_file(std::filesystem::path(path.string()), std::filesystem::path(newPath.string()), std::filesystem::copy_options::overwrite_existing);
 		else
-			fs::copy_file(path.string8(), newPath.string8());
+			std::filesystem::copy_file(std::filesystem::path(path.string()), std::filesystem::path(newPath.string()));
 	}
-	catch(fs::filesystem_error& err)
+	catch(std::filesystem::filesystem_error& err)
 	{
 		debug_printf("CopyFile: failed to copy %s to %s.\n%s\n", path.string8().c_str(), path.string8().c_str(), err.what());
 		return ERR::EXCEPTION;

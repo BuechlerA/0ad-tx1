@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -15,26 +15,48 @@
  * along with 0 A.D.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "simulation2/system/ComponentTest.h"
-
-#include "simulation2/components/ICmpObstructionManager.h"
-#include "simulation2/components/ICmpPathfinder.h"
-#include "simulation2/helpers/Grid.h"
+#include "lib/self_test.h"
 
 #include "graphics/MapReader.h"
 #include "graphics/Terrain.h"
-#include "graphics/TerrainTextureManager.h"
+#include "lib/debug.h"
+#include "lib/file/file_system.h"
+#include "lib/file/vfs/vfs.h"
+#include "lib/os_path.h"
+#include "lib/path.h"
+#include "lib/posix/posix_types.h"
 #include "lib/timer.h"
-#include "lib/tex/tex.h"
+#include "lib/types.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector2D.h"
+#include "ps/Filesystem.h"
 #include "ps/Loader.h"
-#include "ps/Pyrogenesis.h"
-#include "scriptinterface/ScriptContext.h"
+#include "ps/XML/Xeromyces.h"
+#include "scriptinterface/ScriptInterface.h"
 #include "simulation2/Simulation2.h"
+#include "simulation2/components/ICmpObstructionManager.h"
+#include "simulation2/components/ICmpPathfinder.h"
+#include "simulation2/helpers/Grid.h"
+#include "simulation2/helpers/PathGoal.h"
+#include "simulation2/helpers/Pathfinding.h"
+#include "simulation2/helpers/Position.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
 
+#include <cmath>
+#include <cstdio>
 #include <fstream>
+#include <js/CallArgs.h>
+#include <js/RootingAPI.h>
+#include <memory>
+#include <optional>
+#include <random>
+#include <string>
+#include <vector>
 
 class TestCmpPathfinder : public CxxTest::TestSuite
 {
+	std::optional<CXeromycesEngine> xeromycesEngine;
 public:
 	void setUp()
 	{
@@ -43,18 +65,12 @@ public:
 		g_VFS->Mount(L"", DataDir() / "mods" / "public" / "", VFS_MOUNT_MUST_EXIST, 1); // ignore directory-not-found errors
 		TS_ASSERT_OK(g_VFS->Mount(L"cache", DataDir() / "_testcache" / "", 0, VFS_MAX_PRIORITY));
 
-		CXeromyces::Startup();
-
-		// Need some stuff for terrain movement costs:
-		// (TODO: this ought to be independent of any graphics code)
-		new CTerrainTextureManager;
-		g_TexMan.LoadTerrainTextures();
+		xeromycesEngine.emplace();
 	}
 
 	void tearDown()
 	{
-		delete &g_TexMan;
-		CXeromyces::Terminate();
+		xeromycesEngine.reset();
 		g_VFS.reset();
 		DeleteDirectory(DataDir()/"_testcache");
 	}
@@ -138,11 +154,11 @@ public:
 		}
 	}
 
-	void test_performance_DISABLED()
+	void DISABLED_test_performance()
 	{
 		CTerrain terrain;
 
-		CSimulation2 sim2(NULL, g_ScriptContext, &terrain);
+		CSimulation2 sim2{nullptr, *g_ScriptContext, &terrain};
 		sim2.LoadDefaultScripts();
 		sim2.ResetState();
 
@@ -150,7 +166,7 @@ public:
 
 		LDR_BeginRegistering();
 		mapReader->LoadMap(L"maps/skirmishes/Median Oasis (2).pmp",
-			*sim2.GetScriptInterface().GetContext(), JS::UndefinedHandleValue,
+			sim2.GetScriptInterface().GetContext(), JS::UndefinedHandleValue,
 			&terrain, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 			&sim2, &sim2.GetSimContext(), -1, false);
 		LDR_EndRegistering();
@@ -177,13 +193,15 @@ public:
 
 		double t = timer_Time();
 
-		srand(1234);
+		std::mt19937 engine(42);
+		std::uniform_int_distribution<int> distribution511(0, 511);
+		std::uniform_int_distribution<int> distribution63(0, 63);
 		for (size_t j = 0; j < 1024*2; ++j)
 		{
-			entity_pos_t x0 = entity_pos_t::FromInt(rand() % 512);
-			entity_pos_t z0 = entity_pos_t::FromInt(rand() % 512);
-			entity_pos_t x1 = x0 + entity_pos_t::FromInt(rand() % 64);
-			entity_pos_t z1 = z0 + entity_pos_t::FromInt(rand() % 64);
+			entity_pos_t x0 = entity_pos_t::FromInt(distribution511(engine));
+			entity_pos_t z0 = entity_pos_t::FromInt(distribution511(engine));
+			entity_pos_t x1 = x0 + entity_pos_t::FromInt(distribution63(engine));
+			entity_pos_t z1 = z0 + entity_pos_t::FromInt(distribution63(engine));
 			PathGoal goal = { PathGoal::POINT, x1, z1 };
 
 			WaypointPath path;
@@ -194,12 +212,12 @@ public:
 		printf("[%f]", t);
 	}
 
-	void test_performance_short_DISABLED()
+	void DISABLED_test_performance_short()
 	{
 		CTerrain terrain;
 		terrain.Initialize(5, NULL);
 
-		CSimulation2 sim2(NULL, g_ScriptContext, &terrain);
+		CSimulation2 sim2{nullptr, *g_ScriptContext, &terrain};
 		sim2.LoadDefaultScripts();
 		sim2.ResetState();
 
@@ -208,11 +226,12 @@ public:
 		CmpPtr<ICmpObstructionManager> cmpObstructionMan(sim2, SYSTEM_ENTITY);
 		CmpPtr<ICmpPathfinder> cmpPathfinder(sim2, SYSTEM_ENTITY);
 
-		srand(0);
+		std::mt19937 engine(42);
+		std::uniform_real_distribution<float> distribution01(0.0f, std::nextafter(1.0f, 2.0f));
 		for (size_t i = 0; i < 200; ++i)
 		{
-			fixed x = fixed::FromFloat(1.5f*range.ToFloat() * rand()/(float)RAND_MAX);
-			fixed z = fixed::FromFloat(1.5f*range.ToFloat() * rand()/(float)RAND_MAX);
+			fixed x = fixed::FromFloat(1.5f*range.ToFloat() * distribution01(engine));
+			fixed z = fixed::FromFloat(1.5f*range.ToFloat() * distribution01(engine));
 //			printf("# %f %f\n", x.ToFloat(), z.ToFloat());
 			cmpObstructionMan->AddUnitShape(INVALID_ENTITY, x, z, fixed::FromInt(2), 0, INVALID_ENTITY);
 		}
@@ -249,11 +268,11 @@ public:
 		}
 	}
 
-	void test_perf2_DISABLED()
+	void DISABLED_test_perf2()
 	{
 		CTerrain terrain;
 
-		CSimulation2 sim2(NULL, g_ScriptContext, &terrain);
+		CSimulation2 sim2{nullptr, *g_ScriptContext, &terrain};
 		sim2.LoadDefaultScripts();
 		sim2.ResetState();
 
@@ -261,7 +280,7 @@ public:
 
 		LDR_BeginRegistering();
 		mapReader->LoadMap(L"maps/scenarios/Peloponnese.pmp",
-			*sim2.GetScriptInterface().GetContext(), JS::UndefinedHandleValue,
+			sim2.GetScriptInterface().GetContext(), JS::UndefinedHandleValue,
 			&terrain, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 			&sim2, &sim2.GetSimContext(), -1, false);
 		LDR_EndRegistering();
@@ -271,7 +290,7 @@ public:
 		sim2.InitGame();
 		sim2.Update(0);
 
-		std::ofstream stream(OsString("perf2.html").c_str(), std::ofstream::out | std::ofstream::trunc);
+		std::ofstream stream(OsString("perf2.html"), std::ofstream::out | std::ofstream::trunc);
 
 		CmpPtr<ICmpObstructionManager> cmpObstructionManager(sim2, SYSTEM_ENTITY);
 		CmpPtr<ICmpPathfinder> cmpPathfinder(sim2, SYSTEM_ENTITY);
@@ -306,11 +325,11 @@ public:
 		stream << "</svg>\n";
 	}
 
-	void test_perf3_DISABLED()
+	void DISABLED_test_perf3()
 	{
 		CTerrain terrain;
 
-		CSimulation2 sim2(NULL, g_ScriptContext, &terrain);
+		CSimulation2 sim2{nullptr, *g_ScriptContext, &terrain};
 		sim2.LoadDefaultScripts();
 		sim2.ResetState();
 
@@ -318,7 +337,7 @@ public:
 
 		LDR_BeginRegistering();
 		mapReader->LoadMap(L"maps/scenarios/Peloponnese.pmp",
-			*sim2.GetScriptInterface().GetContext(), JS::UndefinedHandleValue,
+			sim2.GetScriptInterface().GetContext(), JS::UndefinedHandleValue,
 			&terrain, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
 			&sim2, &sim2.GetSimContext(), -1, false);
 		LDR_EndRegistering();
@@ -328,7 +347,7 @@ public:
 		sim2.InitGame();
 		sim2.Update(0);
 
-		std::ofstream stream(OsString("perf3.html").c_str(), std::ofstream::out | std::ofstream::trunc);
+		std::ofstream stream(OsString("perf3.html"), std::ofstream::out | std::ofstream::trunc);
 
 		CmpPtr<ICmpObstructionManager> cmpObstructionManager(sim2, SYSTEM_ENTITY);
 		CmpPtr<ICmpPathfinder> cmpPathfinder(sim2, SYSTEM_ENTITY);

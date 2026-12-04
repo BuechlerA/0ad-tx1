@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Entity parent="template_unit_fauna_hunt_aggressive">
+<Entity parent="template_unit_fauna_hunt_defensive">
   <Attack>
     <Melee>
       <AttackName>Tusks</AttackName>
@@ -26,7 +26,7 @@
     <Icon>gaia/fauna_hippopotamus.png</Icon>
   </Identity>
   <Loot>
-    <xp>50</xp>
+    <xp>40</xp>
   </Loot>
   <ResourceSupply>
     <Max>400</Max>
@@ -34,7 +34,7 @@
   <Sound>
     <SoundGroups>
       <select>actor/fauna/animal/lion_select.xml</select>
-      <attack_melee>actor/fauna/animal/lion_attack.xml</attack_melee>
+      <attack_melee>actor/fauna/attack/lion.xml</attack_melee>
       <death>actor/fauna/animal/lion_death.xml</death>
     </SoundGroups>
   </Sound>

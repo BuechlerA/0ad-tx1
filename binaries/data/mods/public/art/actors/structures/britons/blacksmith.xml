@@ -79,7 +79,7 @@
     <variant name="ungarrisoned" frequency="1"/>
     <variant name="garrisoned">
       <props>
-        <prop actor="props/special/common/garrison_flag_celt.xml" attachpoint="garrisoned"/>
+        <prop actor="props/special/common/garrison_flag_celt.xml" attachpoint="garrisoned" selectable="false"/>
       </props>
     </variant>
   </group>
@@ -87,5 +87,5 @@
     <variant name="alive" frequency="1"/>
     <variant file="structures/destruction_medium.xml"/>
   </group>
-  <material>player_trans_parallax_spec.xml</material>
+  <material>player_trans_ao_parallax_spec.xml</material>
 </actor>

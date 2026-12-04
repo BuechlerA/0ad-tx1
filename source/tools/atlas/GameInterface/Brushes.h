@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,16 +18,19 @@
 #ifndef INCLUDED_BRUSHES
 #define INCLUDED_BRUSHES
 
+#include "lib/posix/posix_types.h"
 #include "maths/Vector3D.h"
 
 #include <vector>
 
 class TerrainOverlay;
 
-namespace AtlasMessage {
-
-struct Brush
+namespace AtlasMessage
 {
+
+class Brush
+{
+public:
 	Brush();
 	~Brush();
 
@@ -56,6 +59,6 @@ private:
 
 extern Brush g_CurrentBrush;
 
-}
+} // namespace AtlasMessage
 
 #endif // INCLUDED_BRUSHES

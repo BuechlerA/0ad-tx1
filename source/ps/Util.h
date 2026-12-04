@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,19 +18,22 @@
 #ifndef PS_UTIL_H
 #define PS_UTIL_H
 
-#include "lib/os_path.h"
 #include "lib/file/vfs/vfs_path.h"
+#include "lib/os_path.h"
+#include "lib/status.h"
+#include "lib/types.h"
+#include "ps/CStr.h"
 
-struct Tex;
+#include <cstddef>
+#include <string>
 
-void WriteSystemInfo();
+class Tex;
 
 const wchar_t* ErrorString(int err);
 
-OsPath createDateIndexSubdirectory(const OsPath& parentDir);
+CStr GetStatusAsString(Status status);
 
-void WriteScreenshot(const VfsPath& extension);
-void WriteBigScreenshot(const VfsPath& extension, int tiles = 4, int tileWidth = 640, int tileHeight = 480);
+OsPath createDateIndexSubdirectory(const OsPath& parentDir);
 
 Status tex_write(Tex* t, const VfsPath& filename);
 

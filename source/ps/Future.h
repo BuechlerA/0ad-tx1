@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,138 +18,195 @@
 #ifndef INCLUDED_FUTURE
 #define INCLUDED_FUTURE
 
-#include "ps/FutureForward.h"
-
 #include <atomic>
 #include <condition_variable>
-#include <functional>
+#include <exception>
+#include <memory>
 #include <mutex>
 #include <type_traits>
+#include <utility>
+#include <variant>
 
-template<typename ResultType>
+template<typename Callback>
 class PackagedTask;
+
+class StopToken
+{
+public:
+	explicit StopToken(const std::atomic<bool>& request) noexcept :
+		m_Request{request}
+	{}
+
+	bool IsStopRequested() const noexcept
+	{
+		return m_Request.load();
+	}
+private:
+	const std::atomic<bool>& m_Request;
+};
+
+template<typename Callback>
+using CallbackResult = typename std::conditional_t<std::is_invocable_v<Callback, StopToken>,
+	std::invoke_result<Callback, StopToken>, std::invoke_result<Callback>>::type;
 
 namespace FutureSharedStateDetail
 {
-enum class Status
-{
-	PENDING,
-	STARTED,
-	DONE,
-	CANCELED
-};
-
+struct VoidSubstitution {};
 template<typename ResultType>
-class SharedStateResult
-{
-public:
-	void ResetResult()
-	{
-		if (m_HasResult)
-			m_Result.m_Result.~ResultType();
-		m_HasResult = false;
-	}
-
-	union Result
-	{
-		std::aligned_storage_t<sizeof(ResultType), alignof(ResultType)> m_Bytes;
-		ResultType m_Result;
-		Result() : m_Bytes() {};
-		~Result() {};
-	};
-	// We don't use Result directly so the result doesn't have to be default constructible.
-	Result m_Result;
-	bool m_HasResult = false;
-};
-
-// Don't have m_Result for void ReturnType
-template<>
-class SharedStateResult<void>
-{
-};
+using NonVoid = std::conditional_t<std::is_void_v<ResultType>, VoidSubstitution, ResultType>;
 
 /**
- * The shared state between futures and packaged state.
- * Holds all relevant data.
+ * Responsible for syncronization between the task and the receiving thread.
  */
 template<typename ResultType>
-class SharedState : public SharedStateResult<ResultType>
+class Receiver
 {
-	static constexpr bool VoidResult = std::is_same_v<ResultType, void>;
 public:
-	SharedState(std::function<ResultType()>&& func) : m_Func(func) {}
-	~SharedState()
+	Receiver() = default;
+	~Receiver()
 	{
-		// For safety, wait on started task completion, but not on pending ones (auto-cancelled).
-		if (!Cancel())
-		{
-			Wait();
-			Cancel();
-		}
-		if constexpr (!VoidResult)
-			SharedStateResult<ResultType>::ResetResult();
+		ENSURE(IsDone());
 	}
 
-	SharedState(const SharedState&) = delete;
-	SharedState(SharedState&&) = delete;
+	Receiver(const Receiver&) = delete;
+	Receiver(Receiver&&) = delete;
 
-	bool IsDoneOrCanceled() const
+	bool IsDone() const noexcept
 	{
-		return m_Status == Status::DONE || m_Status == Status::CANCELED;
+		return m_Done.load();
 	}
 
 	void Wait()
 	{
 		// Fast path: we're already done.
-		if (IsDoneOrCanceled())
+		if (IsDone())
 			return;
 		// Slow path: we aren't done when we run the above check. Lock and wait until we are.
 		std::unique_lock<std::mutex> lock(m_Mutex);
-		m_ConditionVariable.wait(lock, [this]() -> bool { return IsDoneOrCanceled(); });
+		m_ConditionVariable.wait(lock, [this]{ return IsDone(); });
 	}
 
 	/**
-	 * If the task is pending, cancel it: the status becomes CANCELED and if the task was completed, the result is destroyed.
-	 * @return true if the task was indeed cancelled, false otherwise (the task is running or already done).
+	 * Request the executing thread to stop as fast as possible. This is only
+	 * a request the execution therad might ignore it.
+	 * @see GetResult must not be called after a call to @p RequestStop.
 	 */
-	bool Cancel()
+	void RequestStop() noexcept
 	{
-		Status expected = Status::PENDING;
-		bool cancelled = m_Status.compare_exchange_strong(expected, Status::CANCELED);
-		// If we're done, invalidate, if we're pending, atomically cancel, otherwise fail.
-		if (cancelled || m_Status == Status::DONE)
-		{
-			if (m_Status == Status::DONE)
-				m_Status = Status::CANCELED;
-			if constexpr (!VoidResult)
-				SharedStateResult<ResultType>::ResetResult();
-			m_ConditionVariable.notify_all();
-			return cancelled;
-		}
-		return false;
+		m_StopRequest.store(true);
 	}
 
 	/**
 	 * Move the result away from the shared state, mark the future invalid.
 	 */
-	template<typename _ResultType = ResultType>
-	std::enable_if_t<!std::is_same_v<_ResultType, void>, ResultType> GetResult()
+	ResultType GetResult()
 	{
-		// The caller must ensure that this is only called if we have a result.
-		ENSURE(SharedStateResult<ResultType>::m_HasResult);
-		m_Status = Status::CANCELED;
-		SharedStateResult<ResultType>::m_HasResult = false;
-		return std::move(SharedStateResult<ResultType>::m_Result.m_Result);
+		// The caller must ensure that this is only called if there is a result.
+		ENSURE(IsDone());
+		ENSURE(std::holds_alternative<NonVoid<ResultType>>(m_Outcome) ||
+			std::get<std::exception_ptr>(m_Outcome));
+
+		if (std::holds_alternative<std::exception_ptr>(m_Outcome))
+			std::rethrow_exception(std::exchange(std::get<std::exception_ptr>(m_Outcome), {}));
+
+		[[maybe_unused]] auto ret = std::move(std::get<NonVoid<ResultType>>(m_Outcome));
+		m_Outcome.template emplace<std::exception_ptr>();
+
+		if constexpr (std::is_void_v<ResultType>)
+			return;
+		else
+			return ret;
 	}
 
-	std::atomic<Status> m_Status = Status::PENDING;
+	// This is only set by the executing thread and read by the receiving thread. It is never reset.
+	std::atomic<bool> m_Done{false};
+	// This is only set by the receiving thread and read by the executing thread. It is never reset.
+	std::atomic<bool> m_StopRequest{false};
 	std::mutex m_Mutex;
 	std::condition_variable m_ConditionVariable;
 
-	std::function<ResultType()> m_Func;
+	std::variant<std::exception_ptr, NonVoid<ResultType>> m_Outcome;
+};
+
+/**
+ * The shared state between futures and packaged state.
+ */
+template<typename Callback>
+struct SharedState
+{
+	SharedState(Callback&& callbackFunc) :
+		callback{std::forward<Callback>(callbackFunc)}
+	{}
+
+	Callback callback;
+	Receiver<CallbackResult<Callback>> receiver;
 };
 
 } // namespace FutureSharedStateDetail
+
+/**
+ * Corresponds somewhat to std::packaged_task.
+ * Like packaged_task, this holds a function acting as a promise.
+ * This type is mostly just the shared state and the call operator,
+ * handling the promise & continuation logic.
+ */
+template<typename Callback>
+class PackagedTask
+{
+public:
+	PackagedTask() = delete;
+	PackagedTask(std::shared_ptr<FutureSharedStateDetail::SharedState<Callback>> ss) :
+		m_SharedState(std::move(ss))
+	{}
+
+	void operator()()
+	{
+		if (!m_SharedState->receiver.m_StopRequest.load())
+		{
+			auto& outcome = m_SharedState->receiver.m_Outcome;
+			try
+			{
+				using ResultType = CallbackResult<Callback>;
+				if constexpr (std::is_void_v<ResultType>)
+				{
+					Invoke();
+					outcome.template emplace<FutureSharedStateDetail::VoidSubstitution>();
+				}
+				else
+					outcome.template emplace<ResultType>(Invoke());
+			}
+			catch(...)
+			{
+				outcome.template emplace<std::exception_ptr>(std::current_exception());
+			}
+		}
+
+		// Because we might have threads waiting on us, we need to make sure that they either:
+		// - don't wait on our condition variable
+		// - receive the notification when we're done.
+		// This requires locking the mutex (@see Wait).
+		{
+			std::lock_guard<std::mutex> lock(m_SharedState->receiver.m_Mutex);
+			m_SharedState->receiver.m_Done.store(true);
+		}
+
+		m_SharedState->receiver.m_ConditionVariable.notify_all();
+
+		// We no longer need the shared state, drop it immediately.
+		m_SharedState.reset();
+	}
+
+private:
+	CallbackResult<Callback> Invoke()
+	{
+		if constexpr (std::is_invocable_v<Callback, StopToken>)
+			return m_SharedState->callback(StopToken{m_SharedState->receiver.m_StopRequest});
+		else
+			return m_SharedState->callback();
+	}
+
+	std::shared_ptr<FutureSharedStateDetail::SharedState<Callback>> m_SharedState;
+};
 
 /**
  * Corresponds to std::future.
@@ -160,9 +217,7 @@ public:
  *
  * Future is _not_ thread-safe. Call it from a single thread or ensure synchronization externally.
  *
- * The destructor is never blocking. The promise may still be running on destruction.
- * TODO:
- *  - Handle exceptions.
+ * The callback never runs after the @p Future is destroyed.
  */
 template<typename ResultType>
 class Future
@@ -170,51 +225,60 @@ class Future
 	template<typename T>
 	friend class PackagedTask;
 
-	static constexpr bool VoidResult = std::is_same_v<ResultType, void>;
-
-	using Status = FutureSharedStateDetail::Status;
-	using SharedState = FutureSharedStateDetail::SharedState<ResultType>;
 public:
-	Future() {};
+	Future() = default;
 	Future(const Future& o) = delete;
 	Future(Future&&) = default;
-	Future& operator=(Future&&) = default;
-	~Future() {}
+	Future& operator=(Future&& other)
+	{
+		CancelOrWait();
+		m_Receiver = std::move(other.m_Receiver);
+		return *this;
+	}
 
 	/**
-	 * Make the future wait for the result of @a func.
+	 * Make the future wait for the result of @a callback.
 	 */
-	template<typename T>
-	PackagedTask<ResultType> Wrap(T&& func);
+	template<typename Callback, typename... Args>
+	Future(auto& taskManager, Callback&& callback, Args&&... args)
+	{
+		static_assert(std::is_same_v<CallbackResult<Callback>, ResultType>,
+		"The return type of the wrapped function is not the same as the type the Future expects.");
+		static_assert(std::is_invocable_v<Callback, StopToken> || !std::is_invocable_v<Callback, StopToken&>,
+			"Consider taking the `StopToken` by value");
+
+		auto temp = std::make_shared<FutureSharedStateDetail::SharedState<Callback>>(
+			std::forward<Callback>(callback));
+		m_Receiver = {temp, &temp->receiver};
+
+		taskManager.PushTask(PackagedTask<Callback>(std::move(temp)), std::forward<Args>(args)...);
+	}
+
+	~Future()
+	{
+		CancelOrWait();
+	}
 
 	/**
 	 * Move the result out of the future, and invalidate the future.
 	 * If the future is not complete, calls Wait().
-	 * If the future is canceled, asserts.
+	 * If the future is invalid, asserts.
 	 */
-	template<typename SfinaeType = ResultType>
-	std::enable_if_t<!std::is_same_v<SfinaeType, void>, ResultType> Get()
+	ResultType Get()
 	{
-		ENSURE(!!m_SharedState);
+		ENSURE(!!m_Receiver);
 
 		Wait();
-		if constexpr (VoidResult)
-			return;
-		else
-		{
-			ENSURE(m_SharedState->m_Status != Status::CANCELED);
-
-			// This mark the state invalid - can't call Get again.
-			return m_SharedState->GetResult();
-		}
+		// This mark the state invalid - can't call Get again.
+		return std::exchange(m_Receiver, nullptr)->GetResult();
 	}
 
 	/**
 	 * @return true if the shared state is valid and has a result (i.e. Get can be called).
 	 */
-	bool IsReady() const
+	bool IsDone() const
 	{
-		return !!m_SharedState && m_SharedState->m_Status == Status::DONE;
+		return !!m_Receiver && m_Receiver->IsDone();
 	}
 
 	/**
@@ -222,105 +286,29 @@ public:
 	 */
 	bool Valid() const
 	{
-		return !!m_SharedState && m_SharedState->m_Status != Status::CANCELED;
+		return !!m_Receiver;
 	}
 
 	void Wait()
 	{
 		if (Valid())
-			m_SharedState->Wait();
+			m_Receiver->Wait();
 	}
 
-	/**
-	 * Cancels the task, waiting if the task is currently started.
-	 * Use this function over Cancel() if you need to ensure determinism (i.e. in the simulation).
-	 * @see Cancel.
-	 */
 	void CancelOrWait()
 	{
 		if (!Valid())
 			return;
-		if (!m_SharedState->Cancel())
-			m_SharedState->Wait();
-		m_SharedState.reset();
-	}
-
-	/**
-	 * Cancels the task (without waiting).
-	 * The result is always invalid, even if the task had completed before.
-	 * Note that this cannot stop started tasks.
-	 */
-	void Cancel()
-	{
-		if (m_SharedState)
-			m_SharedState->Cancel();
-		m_SharedState.reset();
-	}
-protected:
-	std::shared_ptr<SharedState> m_SharedState;
-};
-
-/**
- * Corresponds somewhat to std::packaged_task.
- * Like packaged_task, this holds a function acting as a promise.
- * This type is mostly just the shared state and the call operator,
- * handling the promise & continuation logic.
- */
-template<typename ResultType>
-class PackagedTask
-{
-	static constexpr bool VoidResult = std::is_same_v<ResultType, void>;
-public:
-	PackagedTask() = delete;
-	PackagedTask(const std::shared_ptr<typename Future<ResultType>::SharedState>& ss) : m_SharedState(ss) {}
-
-	void operator()()
-	{
-		typename Future<ResultType>::Status expected = Future<ResultType>::Status::PENDING;
-		if (!m_SharedState->m_Status.compare_exchange_strong(expected, Future<ResultType>::Status::STARTED))
-			return;
-
-		if constexpr (VoidResult)
-			m_SharedState->m_Func();
-		else
-		{
-			// To avoid UB, explicitly placement-new the value.
-			new (&m_SharedState->m_Result) ResultType{std::move(m_SharedState->m_Func())};
-			m_SharedState->m_HasResult = true;
-		}
-
-		// Because we might have threads waiting on us, we need to make sure that they either:
-		// - don't wait on our condition variable
-		// - receive the notification when we're done.
-		// This requires locking the mutex (@see Wait).
-		{
-			std::lock_guard<std::mutex> lock(m_SharedState->m_Mutex);
-			m_SharedState->m_Status = Future<ResultType>::Status::DONE;
-		}
-
-		m_SharedState->m_ConditionVariable.notify_all();
-
-		// We no longer need the shared state, drop it immediately.
-		m_SharedState.reset();
-	}
-
-	void Cancel()
-	{
-		m_SharedState->Cancel();
-		m_SharedState.reset();
+		m_Receiver->RequestStop();
+		m_Receiver->Wait();
+		m_Receiver.reset();
 	}
 
 protected:
-	std::shared_ptr<typename Future<ResultType>::SharedState> m_SharedState;
+	std::shared_ptr<FutureSharedStateDetail::Receiver<ResultType>> m_Receiver;
 };
 
-template<typename ResultType>
-template<typename T>
-PackagedTask<ResultType> Future<ResultType>::Wrap(T&& func)
-{
-	static_assert(std::is_convertible_v<std::invoke_result_t<T>, ResultType>, "The return type of the wrapped function cannot be converted to the type of the Future.");
-	m_SharedState = std::make_shared<SharedState>(std::move(func));
-	return PackagedTask<ResultType>(m_SharedState);
-}
+template<typename Callback, typename... Args>
+Future(auto& taskManager, Callback&& callback, Args&&... args) -> Future<CallbackResult<Callback>>;
 
 #endif // INCLUDED_FUTURE

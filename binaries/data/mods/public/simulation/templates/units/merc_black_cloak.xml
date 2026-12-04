@@ -9,9 +9,9 @@
     <Lang>greek</Lang>
     <GenericName>Thracian Black Cloak</GenericName>
     <SpecificName>Rhomphaiophoros</SpecificName>
-    <Icon>units/sele_infantry_swordsman.png</Icon>
+    <Icon>units/thrac/champion_infantry_swordsman.png</Icon>
   </Identity>
   <VisualActor>
-    <Actor>units/hellenes/infantry_swordsman_c_thracian_blackcloak.xml</Actor>
+    <Actor>units/macedonians/infantry_swordsman_c_thracian.xml</Actor>
   </VisualActor>
 </Entity>

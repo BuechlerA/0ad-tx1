@@ -3,25 +3,21 @@
   <Attack>
     <Ranged>
       <Damage>
-        <Pierce>160</Pierce>
+        <Pierce>132</Pierce>
       </Damage>
-      <PrepareTime>3000</PrepareTime>
-      <RepeatTime>4000</RepeatTime>
+      <PrepareTime>1500</PrepareTime>
+      <RepeatTime>3000</RepeatTime>
       <Splash>
         <Damage>
-          <Pierce>50</Pierce>
+          <Pierce>44</Pierce>
         </Damage>
       </Splash>
     </Ranged>
   </Attack>
-  <Footprint replace="">
-    <Square width="5.0" depth="5.0"/>
-    <Height>2.0</Height>
-  </Footprint>
   <Identity>
     <Civ>ptol</Civ>
     <SpecificName>Polybolos</SpecificName>
-    <Icon>units/hele_siege_oxybeles_packed.png</Icon>
+    <Icon>units/hele/siege_oxybeles_packed.png</Icon>
   </Identity>
   <Pack>
     <Entity>units/ptol/siege_polybolos_unpacked</Entity>

@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -18,67 +18,39 @@
 #ifndef INCLUDED_SHADERTECHNIQUE
 #define INCLUDED_SHADERTECHNIQUE
 
+#include "graphics/ShaderDefines.h"
 #include "graphics/ShaderProgramPtr.h"
-#include "graphics/ShaderTechniquePtr.h"
-#include "lib/ogl.h"
+#include "lib/code_annotation.h"
+#include "lib/file/vfs/vfs_path.h"
+#include "renderer/backend/PipelineState.h"
 
+#include <functional>
+#include <memory>
 #include <vector>
 
+namespace Renderer::Backend { class IShaderProgram; }
+
 /**
- * Implements a render pass consisting of various GL state changes and a shader,
+ * Implements a render pass consisting of a pipeline state and a shader,
  * used by CShaderTechnique.
  */
 class CShaderPass
 {
 public:
-	CShaderPass();
+	CShaderPass(
+		std::unique_ptr<Renderer::Backend::IGraphicsPipelineState> pipelineState,
+		const CShaderProgramPtr& shader);
+	MOVABLE(CShaderPass);
 
-	/**
-	 * Set the shader program used for rendering with this pass.
-	 */
-	void SetShader(const CShaderProgramPtr& shader) { m_Shader = shader; }
+	const CShaderProgramPtr& GetShaderProgram() const noexcept { return m_Shader; }
 
-	// Add various bits of GL state to the pass:
-	void AlphaFunc(GLenum func, GLclampf ref);
-	void BlendFunc(GLenum src, GLenum dst);
-	void ColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a);
-	void DepthMask(GLboolean mask);
-	void DepthFunc(GLenum func);
-
-	/**
-	 * Set up all the GL state that was previously specified on this pass.
-	 */
-	void Bind();
-
-	/**
-	 * Reset the GL state to the default.
-	 */
-	void Unbind();
-
-	const CShaderProgramPtr& GetShader() const { return m_Shader; }
+	Renderer::Backend::IGraphicsPipelineState*
+	GetPipelineState() const noexcept { return m_PipelineState.get(); }
 
 private:
 	CShaderProgramPtr m_Shader;
 
-	bool m_HasAlpha;
-	GLenum m_AlphaFunc;
-	GLclampf m_AlphaRef;
-
-	bool m_HasBlend;
-	GLenum m_BlendSrc;
-	GLenum m_BlendDst;
-
-	bool m_HasColorMask;
-	GLboolean m_ColorMaskR;
-	GLboolean m_ColorMaskG;
-	GLboolean m_ColorMaskB;
-	GLboolean m_ColorMaskA;
-
-	bool m_HasDepthMask;
-	GLboolean m_DepthMask;
-
-	bool m_HasDepthFunc;
-	GLenum m_DepthFunc;
+	std::unique_ptr<Renderer::Backend::IGraphicsPipelineState> m_PipelineState;
 };
 
 /**
@@ -88,14 +60,25 @@ private:
 class CShaderTechnique
 {
 public:
-	CShaderTechnique();
-	void AddPass(const CShaderPass& pass);
+	using PipelineStateDescCallback =
+		std::function<void(Renderer::Backend::SGraphicsPipelineStateDesc& pipelineStateDesc)>;
+
+	CShaderTechnique(const VfsPath& path, const CShaderDefines& defines, const PipelineStateDescCallback& callback);
+
+	void SetPasses(std::vector<CShaderPass>&& passes);
+	void SetComputePipelineState(
+		std::unique_ptr<Renderer::Backend::IComputePipelineState> pipelineState,
+		const CShaderProgramPtr& computeShader);
 
 	int GetNumPasses() const;
 
-	void BeginPass(int pass = 0);
-	void EndPass(int pass = 0);
-	const CShaderProgramPtr& GetShader(int pass = 0) const;
+	Renderer::Backend::IShaderProgram* GetShader(int pass = 0) const;
+
+	Renderer::Backend::IGraphicsPipelineState*
+	GetGraphicsPipelineState(int pass = 0) const;
+
+	Renderer::Backend::IComputePipelineState*
+	GetComputePipelineState() const;
 
 	/**
 	 * Whether this technique uses alpha blending that requires objects to be
@@ -105,12 +88,25 @@ public:
 
 	void SetSortByDistance(bool enable);
 
-	void Reset();
+	const VfsPath& GetPath() { return m_Path; }
+
+	const CShaderDefines& GetShaderDefines() { return m_Defines; }
+
+	const PipelineStateDescCallback& GetPipelineStateDescCallback() const { return m_PipelineStateDescCallback; };
 
 private:
 	std::vector<CShaderPass> m_Passes;
 
-	bool m_SortByDistance;
+	bool m_SortByDistance = false;
+
+	// We need additional data to reload the technique.
+	VfsPath m_Path;
+	CShaderDefines m_Defines;
+
+	PipelineStateDescCallback m_PipelineStateDescCallback;
+
+	std::unique_ptr<Renderer::Backend::IComputePipelineState> m_ComputePipelineState;
+	CShaderProgramPtr m_ComputeShader;
 };
 
 #endif // INCLUDED_SHADERTECHNIQUE

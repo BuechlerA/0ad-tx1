@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,18 +17,26 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpTemplateManager.h"
 
-#include "simulation2/MessageTypes.h"
-#include "simulation2/serialization/SerializedTypes.h"
-
-#include "lib/utf8.h"
 #include "ps/CLogger.h"
 #include "ps/TemplateLoader.h"
 #include "ps/XML/RelaxNG.h"
+#include "simulation2/MessageTypes.h"
+#include "simulation2/serialization/SerializeTemplates.h"
+#include "simulation2/serialization/SerializedTypes.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
+#include "simulation2/system/Message.h"
 
-class CCmpTemplateManager : public ICmpTemplateManager
+#include <algorithm>
+#include <cstddef>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+class CCmpTemplateManager final : public ICmpTemplateManager
 {
 public:
 	static void ClassInit(CComponentManager& componentManager)
@@ -43,7 +51,7 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 		m_DisableValidation = false;
 
@@ -52,11 +60,11 @@ public:
 		// TODO: support hotloading changes to the grammar
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
-	virtual void Serialize(ISerializer& serialize)
+	void Serialize(ISerializer& serialize) override
 	{
 		std::map<std::string, std::vector<entity_id_t>> templateMap;
 
@@ -67,7 +75,7 @@ public:
 		Serializer(serialize, "templates", templateMap);
 	}
 
-	virtual void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize)
+	void Deserialize(const CParamNode& paramNode, IDeserializer& deserialize) override
 	{
 		Init(paramNode);
 
@@ -78,7 +86,7 @@ public:
 				m_LatestTemplates[id] = mapEl.first;
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{
@@ -94,28 +102,30 @@ public:
 		}
 	}
 
-	virtual void DisableValidation()
+	void DisableValidation() override
 	{
 		m_DisableValidation = true;
 	}
 
-	virtual const CParamNode* LoadTemplate(entity_id_t ent, const std::string& templateName);
+	const CParamNode* LoadTemplate(entity_id_t ent, const std::string& templateName) override;
 
-	virtual const CParamNode* GetTemplate(const std::string& templateName);
+	const CParamNode* GetTemplate(const std::string& templateName) override;
 
-	virtual const CParamNode* GetTemplateWithoutValidation(const std::string& templateName);
+	const CParamNode* GetTemplateWithoutValidation(const std::string& templateName) override;
 
-	virtual bool TemplateExists(const std::string& templateName) const;
+	bool TemplateExists(const std::string& templateName) const override;
 
-	virtual const CParamNode* LoadLatestTemplate(entity_id_t ent);
+	const CParamNode* LoadLatestTemplate(entity_id_t ent) override;
 
-	virtual std::string GetCurrentTemplateName(entity_id_t ent) const;
+	std::string GetCurrentTemplateName(entity_id_t ent) const override;
 
-	virtual std::vector<std::string> FindAllTemplates(bool includeActors) const;
+	std::vector<std::string> FindAllTemplates(bool includeActors) const override;
 
-	virtual std::vector<std::string> FindUsedTemplates() const;
+	std::vector<std::vector<std::wstring>> GetCivData() override;
 
-	virtual std::vector<entity_id_t> GetEntitiesUsingTemplate(const std::string& templateName) const;
+	std::vector<std::string> FindUsedTemplates() const override;
+
+	std::vector<entity_id_t> GetEntitiesUsingTemplate(const std::string& templateName) const override;
 
 private:
 	// Template loader
@@ -168,7 +178,7 @@ const CParamNode* CCmpTemplateManager::GetTemplate(const std::string& templateNa
 			return NULL;
 	}
 
-	const CParamNode& templateRoot = fileData.GetChild("Entity");
+	const CParamNode& templateRoot = fileData.GetOnlyChild();
 	if (!templateRoot.IsOk())
 	{
 		// The validator should never let this happen
@@ -181,7 +191,7 @@ const CParamNode* CCmpTemplateManager::GetTemplate(const std::string& templateNa
 
 const CParamNode* CCmpTemplateManager::GetTemplateWithoutValidation(const std::string& templateName)
 {
-	const CParamNode& templateRoot = m_templateLoader.GetTemplateFileData(templateName).GetChild("Entity");
+	const CParamNode& templateRoot = m_templateLoader.GetTemplateFileData(templateName).GetOnlyChild();
 	if (!templateRoot.IsOk())
 		return NULL;
 
@@ -213,6 +223,23 @@ std::vector<std::string> CCmpTemplateManager::FindAllTemplates(bool includeActor
 {
 	ETemplatesType templatesType = includeActors ? ALL_TEMPLATES : SIMULATION_TEMPLATES;
 	return m_templateLoader.FindTemplates("", true, templatesType);
+}
+
+std::vector<std::vector<std::wstring>> CCmpTemplateManager::GetCivData()
+{
+	std::vector<std::vector<std::wstring>> data;
+
+	std::vector<std::string> names = m_templateLoader.FindTemplatesUnrestricted("special/players/", false);
+	data.reserve(names.size());
+	for (const std::string& name : names)
+	{
+		const CParamNode& identity = GetTemplate(name)->GetChild("Identity");
+		data.push_back(std::vector<std::wstring> {
+			identity.GetChild("Civ").ToWString(),
+			identity.GetChild("GenericName").ToWString()
+		});
+	}
+	return data;
 }
 
 std::vector<std::string> CCmpTemplateManager::FindUsedTemplates() const

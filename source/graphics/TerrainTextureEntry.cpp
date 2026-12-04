@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,24 +19,29 @@
 
 #include "TerrainTextureEntry.h"
 
-#include "lib/utf8.h"
-#include "lib/ogl.h"
-#include "lib/allocators/shared_ptr.h"
-#include "lib/file/io/io.h"
-#include "lib/res/graphics/ogl_tex.h"
-
-#include "ps/CLogger.h"
-#include "ps/Filesystem.h"
-#include "ps/XML/Xeromyces.h"
-
 #include "graphics/MaterialManager.h"
-#include "graphics/Terrain.h"
-#include "graphics/TerrainTextureManager.h"
 #include "graphics/TerrainProperties.h"
-#include "graphics/Texture.h"
+#include "graphics/TerrainTextureManager.h"
+#include "graphics/TextureManager.h"
+#include "lib/debug.h"
+#include "lib/path.h"
+#include "lib/utf8.h"
+#include "ps/CLogger.h"
+#include "ps/CStrIntern.h"
+#include "ps/CStrInternStatic.h"
+#include "ps/Errors.h"
+#include "ps/Filesystem.h"
+#include "ps/XMB/XMBData.h"
+#include "ps/XMB/XMBStorage.h"
+#include "ps/XML/Xeromyces.h"
 #include "renderer/Renderer.h"
+#include "renderer/SceneRenderer.h"
+#include "renderer/backend/Sampler.h"
 
-#include <map>
+#include <cmath>
+#include <cstddef>
+#include <string>
+#include <utility>
 
 CTerrainTextureEntry::CTerrainTextureEntry(CTerrainPropertiesPtr properties, const VfsPath& path):
 	m_pProperties(properties),
@@ -66,20 +71,17 @@ CTerrainTextureEntry::CTerrainTextureEntry(CTerrainPropertiesPtr properties, con
 	#undef AT
 	#undef EL
 
-
 	XMBElement root = XeroFile.GetRoot();
 
 	if (root.GetNodeName() != el_terrain)
 	{
-		LOGERROR("Invalid terrain format (unrecognised root element '%s')", XeroFile.GetElementString(root.GetNodeName()));
+		LOGERROR("Invalid terrain format (unrecognized root element '%s')", XeroFile.GetElementString(root.GetNodeName()));
 		return;
 	}
-
 
 	std::vector<std::pair<CStr, VfsPath> > samplers;
 	VfsPath alphamap("standard");
 	m_Tag = utf8_from_wstring(path.Basename().string());
-
 
 	XERO_ITER_EL(root, child)
 	{
@@ -101,6 +103,8 @@ CTerrainTextureEntry::CTerrainTextureEntry(CTerrainPropertiesPtr properties, con
 						name = relativePath.Value;
 				}
 				samplers.emplace_back(name, terrainTexturePath);
+				if (name == str_baseTex.string())
+					m_DiffuseTexturePath = terrainTexturePath;
 			}
 
 		}
@@ -108,7 +112,7 @@ CTerrainTextureEntry::CTerrainTextureEntry(CTerrainPropertiesPtr properties, con
 		{
 			VfsPath mat = VfsPath("art/materials") / child.GetText().FromUTF8();
 			if (CRenderer::IsInitialised())
-				m_Material = g_Renderer.GetMaterialManager().LoadMaterial(mat);
+				m_Material = g_Renderer.GetSceneRenderer().GetMaterialManager().LoadMaterial(mat);
 		}
 		else if (child_name == el_alphamap)
 		{
@@ -118,7 +122,7 @@ CTerrainTextureEntry::CTerrainTextureEntry(CTerrainPropertiesPtr properties, con
 		{
 			CTerrainPropertiesPtr ret (new CTerrainProperties(properties));
 			ret->LoadXml(child, &XeroFile, path);
-			if (ret) m_pProperties = ret;
+			m_pProperties = ret;
 		}
 		else if (child_name == el_tag)
 		{
@@ -126,16 +130,11 @@ CTerrainTextureEntry::CTerrainTextureEntry(CTerrainPropertiesPtr properties, con
 		}
 	}
 
-
 	for (size_t i = 0; i < samplers.size(); ++i)
 	{
 		CTextureProperties texture(samplers[i].second);
-		texture.SetWrap(GL_REPEAT);
-
-		// TODO: anisotropy should probably be user-configurable, but we want it to be
-		// at least 2 for terrain else the ground looks very blurry when you tilt the
-		// camera upwards
-		texture.SetMaxAnisotropy(2.0f);
+		texture.SetAddressMode(Renderer::Backend::Sampler::AddressMode::REPEAT);
+		texture.SetAnisotropicFilter(true);
 
 		if (CRenderer::IsInitialised())
 		{
@@ -145,10 +144,10 @@ CTerrainTextureEntry::CTerrainTextureEntry(CTerrainPropertiesPtr properties, con
 	}
 
 	if (CRenderer::IsInitialised())
-		LoadAlphaMaps(alphamap);
+		m_TerrainAlpha = g_TexMan.LoadAlphaMap(alphamap);
 
-	float texAngle = 0.f;
-	float texSize = 1.f;
+	float texAngle{0.f};
+	float texSize{1.f};
 
 	if (m_pProperties)
 	{
@@ -156,17 +155,31 @@ CTerrainTextureEntry::CTerrainTextureEntry(CTerrainPropertiesPtr properties, con
 		texAngle = m_pProperties->GetTextureAngle();
 		texSize = m_pProperties->GetTextureSize();
 	}
-
-	m_TextureMatrix.SetZero();
-	m_TextureMatrix._11 = cosf(texAngle) / texSize;
-	m_TextureMatrix._13 = -sinf(texAngle) / texSize;
-	m_TextureMatrix._21 = -sinf(texAngle) / texSize;
-	m_TextureMatrix._23 = -cosf(texAngle) / texSize;
-	m_TextureMatrix._44 = 1.f;
+	GenerateTextureMatrix(texAngle, texSize);
 
 	GroupVector::iterator it=m_Groups.begin();
 	for (;it!=m_Groups.end();++it)
 		(*it)->AddTerrain(this);
+}
+
+CTerrainTextureEntry::CTerrainTextureEntry(const CStr tag):
+	m_pProperties(nullptr),
+	m_BaseColor(0),
+	m_BaseColorValid(false),
+	m_DiffuseTexturePath(""),
+	m_Tag(tag)
+{
+	if (!CRenderer::IsInitialised())
+		return;
+
+	const VfsPath alphamap{"standard"};
+	const VfsPath mat{VfsPath{"art/materials"} / "terrain_norm_spec.xml"};
+	m_Material = g_Renderer.GetSceneRenderer().GetMaterialManager().LoadMaterial(mat);
+	const CTexturePtr texptr{g_Renderer.GetTextureManager().GetErrorTexture()};
+	m_Material.AddSampler(CMaterial::TextureSampler{str_baseTex, texptr});
+	m_TerrainAlpha = g_TexMan.LoadAlphaMap(alphamap);
+
+	GenerateTextureMatrix(0.0f, 1.f);
 }
 
 CTerrainTextureEntry::~CTerrainTextureEntry()
@@ -195,172 +208,12 @@ void CTerrainTextureEntry::BuildBaseColor()
 	}
 }
 
-const float* CTerrainTextureEntry::GetTextureMatrix() const
+void CTerrainTextureEntry::GenerateTextureMatrix(const float texAngle, const float texSize)
 {
-	return &m_TextureMatrix._11;
-}
-
-// LoadAlphaMaps: load the 14 default alpha maps, pack them into one composite texture and
-// calculate the coordinate of each alphamap within this packed texture
-void CTerrainTextureEntry::LoadAlphaMaps(VfsPath &amtype)
-{
-	std::wstring key = L"(alpha map composite" + amtype.string() + L")";
-
-	CTerrainTextureManager::TerrainAlphaMap::iterator it = g_TexMan.m_TerrainAlphas.find(amtype);
-
-	if (it != g_TexMan.m_TerrainAlphas.end())
-	{
-		m_TerrainAlpha = it;
-		return;
-	}
-
-	g_TexMan.m_TerrainAlphas[amtype] = TerrainAlpha();
-	it = g_TexMan.m_TerrainAlphas.find(amtype);
-
-	TerrainAlpha &result = it->second;
-
-	//
-	// load all textures and store Handle in array
-	//
-	Handle textures[NUM_ALPHA_MAPS] = {0};
-	VfsPath path(L"art/textures/terrain/alphamaps");
-	path = path / amtype;
-
-	const wchar_t* fnames[NUM_ALPHA_MAPS] = {
-		L"blendcircle.png",
-		L"blendlshape.png",
-		L"blendedge.png",
-		L"blendedgecorner.png",
-		L"blendedgetwocorners.png",
-		L"blendfourcorners.png",
-		L"blendtwooppositecorners.png",
-		L"blendlshapecorner.png",
-		L"blendtwocorners.png",
-		L"blendcorner.png",
-		L"blendtwoedges.png",
-		L"blendthreecorners.png",
-		L"blendushape.png",
-		L"blendbad.png"
-	};
-	size_t base = 0;	// texture width/height (see below)
-	// for convenience, we require all alpha maps to be of the same BPP
-	// (avoids another ogl_tex_get_size call, and doesn't hurt)
-	size_t bpp = 0;
-	for(size_t i=0;i<NUM_ALPHA_MAPS;i++)
-	{
-		// note: these individual textures can be discarded afterwards;
-		// we cache the composite.
-		textures[i] = ogl_tex_load(g_VFS, path / fnames[i]);
-		if (textures[i] < 0)
-		{
-			g_TexMan.m_TerrainAlphas.erase(it);
-			LOGERROR("Failed to load alphamap: %s", amtype.string8());
-
-			VfsPath standard("standard");
-			if (path != standard)
-			{
-				LoadAlphaMaps(standard);
-			}
-			return;
-		}
-
-		// get its size and make sure they are all equal.
-		// (the packing algo assumes this)
-		size_t this_width = 0, this_height = 0, this_bpp = 0;	// fail-safe
-		ignore_result(ogl_tex_get_size(textures[i], &this_width, &this_height, &this_bpp));
-		if(this_width != this_height)
-			DEBUG_DISPLAY_ERROR(L"Alpha maps are not square");
-		// .. first iteration: establish size
-		if(i == 0)
-		{
-			base = this_width;
-			bpp  = this_bpp;
-		}
-		// .. not first: make sure texture size matches
-		else if(base != this_width || bpp != this_bpp)
-			DEBUG_DISPLAY_ERROR(L"Alpha maps are not identically sized (including pixel depth)");
-	}
-
-	//
-	// copy each alpha map (tile) into one buffer, arrayed horizontally.
-	//
-	size_t tile_w = 2+base+2;	// 2 pixel border (avoids bilinear filtering artifacts)
-	size_t total_w = round_up_to_pow2(tile_w * NUM_ALPHA_MAPS);
-	size_t total_h = base; ENSURE(is_pow2(total_h));
-	std::shared_ptr<u8> data;
-	AllocateAligned(data, total_w*total_h, maxSectorSize);
-	// for each tile on row
-	for (size_t i = 0; i < NUM_ALPHA_MAPS; i++)
-	{
-		// get src of copy
-		u8* src = 0;
-		ignore_result(ogl_tex_get_data(textures[i], &src));
-
-		size_t srcstep = bpp/8;
-
-		// get destination of copy
-		u8* dst = data.get() + (i*tile_w);
-
-		// for each row of image
-		for (size_t j = 0; j < base; j++)
-		{
-			// duplicate first pixel
-			*dst++ = *src;
-			*dst++ = *src;
-
-			// copy a row
-			for (size_t k = 0; k < base; k++)
-			{
-				*dst++ = *src;
-				src += srcstep;
-			}
-
-			// duplicate last pixel
-			*dst++ = *(src-srcstep);
-			*dst++ = *(src-srcstep);
-
-			// advance write pointer for next row
-			dst += total_w-tile_w;
-		}
-
-		result.m_AlphaMapCoords[i].u0 = float(i*tile_w+2) / float(total_w);
-		result.m_AlphaMapCoords[i].u1 = float((i+1)*tile_w-2) / float(total_w);
-		result.m_AlphaMapCoords[i].v0 = 0.0f;
-		result.m_AlphaMapCoords[i].v1 = 1.0f;
-	}
-
-	for (size_t i = 0; i < NUM_ALPHA_MAPS; i++)
-		ignore_result(ogl_tex_free(textures[i]));
-
-	// upload the composite texture
-	Tex t;
-	ignore_result(t.wrap(total_w, total_h, 8, TEX_GREY, data, 0));
-
-	// uncomment the following to save a png of the generated texture
-	// in the public/ directory, for debugging
-	/*VfsPath filename("blendtex.png");
-
-	DynArray da;
-	RETURN_STATUS_IF_ERR(tex_encode(&t, filename.Extension(), &da));
-
-	// write to disk
-	//Status ret = INFO::OK;
-	{
-		std::shared_ptr<u8> file = DummySharedPtr(da.base);
-		const ssize_t bytes_written = g_VFS->CreateFile(filename, file, da.pos);
-		if(bytes_written > 0)
-			ENSURE(bytes_written == (ssize_t)da.pos);
-		//else
-		//	ret = (Status)bytes_written;
-	}
-
-	ignore_result(da_free(&da));*/
-
-	Handle hCompositeAlphaMap = ogl_tex_wrap(&t, g_VFS, key);
-	ignore_result(ogl_tex_set_filter(hCompositeAlphaMap, GL_LINEAR));
-	ignore_result(ogl_tex_set_wrap  (hCompositeAlphaMap, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE));
-	ogl_tex_upload(hCompositeAlphaMap, GL_ALPHA, 0, 0);
-	result.m_hCompositeAlphaMap = hCompositeAlphaMap;
-
-	m_TerrainAlpha = it;
+	m_TextureMatrix.SetZero();
+	m_TextureMatrix._11 = cosf(texAngle) / texSize;
+	m_TextureMatrix._13 = -sinf(texAngle) / texSize;
+	m_TextureMatrix._21 = -sinf(texAngle) / texSize;
+	m_TextureMatrix._23 = -cosf(texAngle) / texSize;
+	m_TextureMatrix._44 = 1.f;
 }

@@ -1,4 +1,4 @@
-/* Copyright (C) 2020 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,19 +17,33 @@
 
 #include "precompiled.h"
 
-#include "simulation2/system/Component.h"
 #include "ICmpCinemaManager.h"
 
+#include "lib/debug.h"
+#include "maths/Fixed.h"
+#include "maths/FixedVector3D.h"
+#include "maths/NUSpline.h"
 #include "ps/CLogger.h"
+#include "ps/CStr.h"
+#include "simulation2/MessageTypes.h"
 #include "simulation2/components/ICmpOverlayRenderer.h"
 #include "simulation2/components/ICmpRangeManager.h"
 #include "simulation2/components/ICmpSelectable.h"
 #include "simulation2/components/ICmpTerritoryManager.h"
-#include "simulation2/MessageTypes.h"
-#include "simulation2/Simulation2.h"
+#include "simulation2/helpers/CinemaPath.h"
+#include "simulation2/system/Component.h"
+#include "simulation2/system/Entity.h"
+#include "simulation2/system/Message.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <list>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
 
-class CCmpCinemaManager : public ICmpCinemaManager
+class CCmpCinemaManager final : public ICmpCinemaManager
 {
 public:
 	static void ClassInit(CComponentManager& componentManager)
@@ -44,7 +58,7 @@ public:
 		return "<a:component type='system'/><empty/>";
 	}
 
-	virtual void Init(const CParamNode& UNUSED(paramNode))
+	void Init(const CParamNode&) override
 	{
 		m_Enabled = false;
 		m_MapRevealed = false;
@@ -53,11 +67,11 @@ public:
 		m_CurrentPathElapsedTime = fixed::Zero();
 	}
 
-	virtual void Deinit()
+	void Deinit() override
 	{
 	}
 
-	virtual void Serialize(ISerializer& serializer)
+	void Serialize(ISerializer& serializer) override
 	{
 		serializer.Bool("Enabled", m_Enabled);
 		serializer.NumberFixed_Unbounded("ElapsedTime", m_ElapsedTime);
@@ -73,7 +87,7 @@ public:
 			serializer.String("PathName", path.GetName(), 1, 128);
 	}
 
-	virtual void Deserialize(const CParamNode& UNUSED(paramNode), IDeserializer& deserializer)
+	void Deserialize(const CParamNode&, IDeserializer& deserializer) override
 	{
 		deserializer.Bool("Enabled", m_Enabled);
 		deserializer.NumberFixed_Unbounded("ElapsedTime", m_ElapsedTime);
@@ -107,7 +121,7 @@ public:
 		SetEnabled(m_Enabled);
 	}
 
-	virtual void HandleMessage(const CMessage& msg, bool UNUSED(global))
+	void HandleMessage(const CMessage& msg, bool /*global*/) override
 	{
 		switch (msg.GetType())
 		{
@@ -146,7 +160,7 @@ public:
 		}
 	}
 
-	virtual void AddPath(const CCinemaPath& path)
+	void AddPath(const CCinemaPath& path) override
 	{
 		if (m_Paths.find(path.GetName()) != m_Paths.end())
 		{
@@ -156,7 +170,7 @@ public:
 		m_Paths[path.GetName()] = path;
 	}
 
-	virtual void AddCinemaPathToQueue(const CStrW& name)
+	void AddCinemaPathToQueue(const CStrW& name) override
 	{
 		if (!HasPath(name))
 		{
@@ -170,27 +184,27 @@ public:
 		m_TotalTime += m_Paths[name].GetDuration();
 	}
 
-	virtual void Play()
+	void Play() override
 	{
 		SetEnabled(true);
 	}
 
-	virtual void Stop()
+	void Stop() override
 	{
 		SetEnabled(false);
 	}
 
-	virtual bool HasPath(const CStrW& name) const
+	bool HasPath(const CStrW& name) const override
 	{
 		return m_Paths.find(name) != m_Paths.end();
 	}
 
-	virtual void ClearQueue()
+	void ClearQueue() override
 	{
 		m_PathQueue.clear();
 	}
 
-	virtual void DeletePath(const CStrW& name)
+	void DeletePath(const CStrW& name) override
 	{
 		if (!HasPath(name))
 		{
@@ -201,27 +215,27 @@ public:
 		m_Paths.erase(name);
 	}
 
-	virtual const std::map<CStrW, CCinemaPath>& GetPaths() const
+	const std::map<CStrW, CCinemaPath>& GetPaths() const override
 	{
 		return m_Paths;
 	}
 
-	virtual void SetPaths(const std::map<CStrW, CCinemaPath>& newPaths)
+	void SetPaths(const std::map<CStrW, CCinemaPath>& newPaths) override
 	{
 		m_Paths = newPaths;
 	}
 
-	virtual const std::list<CCinemaPath>& GetQueue() const
+	const std::list<CCinemaPath>& GetQueue() const override
 	{
 		return m_PathQueue;
 	}
 
-	virtual bool IsEnabled() const
+	bool IsEnabled() const override
 	{
 		return m_Enabled;
 	}
 
-	virtual void SetEnabled(bool enabled)
+	void SetEnabled(bool enabled) override
 	{
 		if (m_PathQueue.empty() && enabled)
 			enabled = false;
@@ -246,7 +260,7 @@ public:
 		m_Enabled = enabled;
 	}
 
-	virtual void PlayQueue(const float deltaRealTime, CCamera* camera)
+	void PlayQueue(const float deltaRealTime, CCamera* camera) override
 	{
 		if (m_PathQueue.empty())
 			return;

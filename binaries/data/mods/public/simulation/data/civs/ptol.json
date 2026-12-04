@@ -1,9 +1,6 @@
 {
 	"Code": "ptol",
 	"Culture": "ptol",
-	"Name": "Ptolemies",
-	"Emblem": "session/portraits/emblems/emblem_ptolemies.png",
-	"History": "The Ptolemaic dynasty was a Macedonian Greek royal family which ruled the Ptolemaic Empire in Egypt during the Hellenistic period. Their rule lasted for 275 years, from 305 BC to 30 BC. They were the last dynasty of ancient Egypt.",
 	"Music": [
 		{
 			"File": "Ammon-Ra.ogg",
@@ -20,13 +17,26 @@
 		{
 			"File": "Valley_of_the_Nile.ogg",
 			"Type": "peace"
+		},
+		{
+			"File": "Epitaph.ogg",
+			"Type": "peace"
+		},
+		{
+			"File": "Along_the_Nile.ogg",
+			"Type": "peace"
 		}
 	],
 	"CivBonuses": [
 		{
 			"Name": "Polybolos",
 			"History": "",
-			"Description": "Bolt Shooters −33% attack damage and −33% attack time."
+			"Description": "Bolt Shooters −45% attack damage and −50% attack time."
+		},
+		{
+			"Name": "Nile Delta",
+			"History": "The Nile Delta is a region where the Nile River divides into several branches to flow into the Mediterranean Sea, in northern Egypt.",
+			"Description": "The three farming technologies are available in Village Phase."
 		}
 	],
 	"WallSets": [
@@ -38,7 +48,7 @@
 			"Template": "structures/ptol/civil_centre"
 		},
 		{
-			"Template": "units/ptol/support_female_citizen",
+			"Template": "units/ptol/support_civilian",
 			"Count": 4
 		},
 		{
@@ -53,26 +63,10 @@
 			"Template": "units/ptol/cavalry_archer_b"
 		}
 	],
-	"Formations": [
-		"special/formations/null",
-		"special/formations/box",
-		"special/formations/column_closed",
-		"special/formations/line_closed",
-		"special/formations/column_open",
-		"special/formations/line_open",
-		"special/formations/flank",
-		"special/formations/battle_line",
-		"special/formations/skirmish",
-		"special/formations/wedge",
-		"special/formations/phalanx",
-		"special/formations/syntagma"
-	],
 	"AINames": [
-		"Ptolemy Soter",
 		"Ptolemy Philadelphus",
 		"Ptolemy Epigone",
 		"Ptolemy Eurgetes",
-		"Ptolemy Philopater",
 		"Ptolemy Epiphanes",
 		"Ptolemy Philometor",
 		"Ptolemy Eupator",

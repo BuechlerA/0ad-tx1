@@ -1,12 +1,6 @@
 function Formation() {}
 
 Formation.prototype.Schema =
-	"<element name='FormationName' a:help='Name of the formation.'>" +
-		"<text/>" +
-	"</element>" +
-	"<element name='Icon'>" +
-		"<text/>" +
-	"</element>" +
 	"<element name='RequiredMemberCount' a:help='Minimum number of entities the formation should contain (at least 2).'>" +
 		"<data type='integer'>" +
 		  "<param name='minInclusive'>"+
@@ -15,6 +9,16 @@ Formation.prototype.Schema =
 		"</data>" +
 	"</element>" +
 	"<element name='DisabledTooltip' a:help='Tooltip shown when the formation is disabled.'>" +
+		"<optional>" +
+			"<attribute name='context'>" +
+				"<text/>" +
+			"</attribute>" +
+		"</optional>" +
+		"<optional>" +
+			"<attribute name='comment'>" +
+				"<text/>" +
+			"</attribute>" +
+		"</optional>" +
 		"<text/>" +
 	"</element>" +
 	"<element name='SpeedMultiplier' a:help='The speed of the formation is determined by the minimum speed of all members, multiplied with this number.'>" +
@@ -23,6 +27,9 @@ Formation.prototype.Schema =
 	"<element name='FormationShape' a:help='Formation shape, currently supported are square, triangle and special, where special will be defined in the source code.'>" +
 		"<text/>" +
 	"</element>" +
+	"<element name='MaxTurningAngle' a:help='The turning angle in radian under which the formation attempts to turn and over which the formation positions are recomputed.'>" +
+		"<ref name='nonNegativeDecimal'/>" +
+	"</element>" +
 	"<element name='ShiftRows' a:help='Set the value to true to shift subsequent rows.'>" +
 		"<text/>" +
 	"</element>" +
@@ -30,7 +37,7 @@ Formation.prototype.Schema =
 		"<text/>" +
 	"</element>" +
 	"<optional>" +
-		"<element name='SortingOrder' a:help='The order of sorting. This defaults to an order where the formation is filled from the first row to the last, and each row from the center to the sides. Other possible sort orders are “fillFromTheSides”, where the most important units are on the sides of each row, and “fillToTheCenter”, where the most vulnerable units are in the center of the formation.'>" +
+	"<element name='SortingOrder' a:help='The order of sorting. This defaults to an order where the formation is filled from the first row to the last, and each row from the center to the sides. Other possible sort orders are &#x201C;fillFromTheSides&#x201D;, where the most important units are on the sides of each row, and &#x201C;fillToTheCenter&#x201D;, where the most vulnerable units are in the center of the formation.'>" +
 			"<text/>" +
 		"</element>" +
 	"</optional>" +
@@ -41,7 +48,7 @@ Formation.prototype.Schema =
 		"<ref name='nonNegativeDecimal'/>" +
 	"</element>" +
 	"<optional>" +
-		"<element name='MinColumns' a:help='When possible, this number of colums will be created. Overriding the wanted width-to-depth ratio.'>" +
+		"<element name='MinColumns' a:help='When possible, this number of columns will be created. Overriding the wanted width-to-depth ratio.'>" +
 			"<data type='nonNegativeInteger'/>" +
 		"</element>" +
 	"</optional>" +
@@ -67,11 +74,14 @@ Formation.prototype.Schema =
 		"<ref name='nonNegativeDecimal'/>" +
 	"</element>" +
 	"<element name='AnimationVariants' a:help='Give a list of animation variants to use for the particular formation members, based on their positions.'>" +
-		"<text a:help='example text: “1..1,1..-1:animationVariant1;2..2,1..-1;animationVariant2”, this will set animationVariant1 for the first row, and animation2 for the second row. The first part of the numbers (1..1 and 2..2) means the row range. Every row between (and including) those values will switch animationvariants. The second part of the numbers (1..-1) denote the columns inside those rows that will be affected. Note that in both cases, you can use -1 for the last row/column, -2 for the second to last, etc.'/>" +
+		"<text a:help='example text: &#x201C;1..1,1..-1:animationVariant1;2..2,1..-1;animationVariant2&#x201D;, this will set animationVariant1 for the first row, and animation2 for the second row. The first part of the numbers (1..1 and 2..2) means the row range. Every row between (and including) those values will switch animationvariants. The second part of the numbers (1..-1) denote the columns inside those rows that will be affected. Note that in both cases, you can use -1 for the last row/column, -2 for the second to last, etc.'/>" +
 	"</element>";
 
 // Distance at which we'll switch between column/box formations.
 var g_ColumnDistanceThreshold = 128;
+
+// Distance under which the formation will not try to turn towards the target position.
+var g_RotateDistanceThreshold = 1;
 
 Formation.prototype.variablesToSerialize = [
 	"lastOrderVariant",
@@ -79,7 +89,8 @@ Formation.prototype.variablesToSerialize = [
 	"memberPositions",
 	"maxRowsUsed",
 	"maxColumnsUsed",
-	"waitingOnController",
+	"finishedEntities",
+	"idleEntities",
 	"columnar",
 	"rearrange",
 	"formationMembersWithAura",
@@ -92,6 +103,7 @@ Formation.prototype.variablesToSerialize = [
 
 Formation.prototype.Init = function(deserialized = false)
 {
+	this.maxTurningAngle = +this.template.MaxTurningAngle;
 	this.sortingClasses = this.template.SortingClasses.split(/\s+/g);
 	this.shiftRows = this.template.ShiftRows == "true";
 	this.separationMultiplier = {
@@ -108,17 +120,14 @@ Formation.prototype.Init = function(deserialized = false)
 	if (this.template.AnimationVariants)
 	{
 		this.animationvariants = [];
-		let differentAnimationVariants = this.template.AnimationVariants.split(/\s*;\s*/);
+		const differentAnimationVariants = this.template.AnimationVariants.split(/\s*;\s*/);
 		// Loop over the different rectangulars that will map to different animation variants.
-		for (let rectAnimationVariant of differentAnimationVariants)
+		for (const rectAnimationVariant of differentAnimationVariants)
 		{
-			let rect, replacementAnimationVariant;
-			[rect, replacementAnimationVariant] = rectAnimationVariant.split(/\s*:\s*/);
-			let rows, columns;
-			[rows, columns] = rect.split(/\s*,\s*/);
-			let minRow, maxRow, minColumn, maxColumn;
-			[minRow, maxRow] = rows.split(/\s*\.\.\s*/);
-			[minColumn, maxColumn] = columns.split(/\s*\.\.\s*/);
+			const [rect, replacementAnimationVariant] = rectAnimationVariant.split(/\s*:\s*/);
+			const [rows, columns] = rect.split(/\s*,\s*/);
+			const [minRow, maxRow] = rows.split(/\s*\.\.\s*/);
+			const [minColumn, maxColumn] = columns.split(/\s*\.\.\s*/);
 			this.animationvariants.push({
 				"minRow": +minRow,
 				"maxRow": +maxRow,
@@ -135,8 +144,9 @@ Formation.prototype.Init = function(deserialized = false)
 	this.memberPositions = {};
 	this.maxRowsUsed = 0;
 	this.maxColumnsUsed = [];
-	// Entities that are waiting on the controller.
-	this.waitingOnController = [];
+	// Entities that have finished the original task.
+	this.finishedEntities = new Set();
+	this.idleEntities = new Set();
 	// Whether we're travelling in column (vs box) formation.
 	this.columnar = false;
 	// Whether we should rearrange all formation members.
@@ -158,8 +168,8 @@ Formation.prototype.Init = function(deserialized = false)
 
 Formation.prototype.Serialize = function()
 {
-	let result = {};
-	for (let key of this.variablesToSerialize)
+	const result = {};
+	for (const key of this.variablesToSerialize)
 		result[key] = this[key];
 
 	return result;
@@ -168,7 +178,7 @@ Formation.prototype.Serialize = function()
 Formation.prototype.Deserialize = function(data)
 {
 	this.Init(true);
-	for (let key in data)
+	for (const key in data)
 		this[key] = data[key];
 };
 
@@ -202,24 +212,24 @@ Formation.prototype.GetMembers = function()
 
 Formation.prototype.GetClosestMember = function(ent, filter)
 {
-	let cmpEntPosition = Engine.QueryInterface(ent, IID_Position);
+	const cmpEntPosition = Engine.QueryInterface(ent, IID_Position);
 	if (!cmpEntPosition || !cmpEntPosition.IsInWorld())
 		return INVALID_ENTITY;
 
-	let entPosition = cmpEntPosition.GetPosition2D();
+	const entPosition = cmpEntPosition.GetPosition2D();
 	let closestMember = INVALID_ENTITY;
 	let closestDistance = Infinity;
-	for (let member of this.members)
+	for (const member of this.members)
 	{
 		if (filter && !filter(ent))
 			continue;
 
-		let cmpPosition = Engine.QueryInterface(member, IID_Position);
+		const cmpPosition = Engine.QueryInterface(member, IID_Position);
 		if (!cmpPosition || !cmpPosition.IsInWorld())
 			continue;
 
-		let pos = cmpPosition.GetPosition2D();
-		let dist = entPosition.distanceToSquared(pos);
+		const pos = cmpPosition.GetPosition2D();
+		const dist = entPosition.distanceToSquared(pos);
 		if (dist < closestDistance)
 		{
 			closestMember = member;
@@ -251,8 +261,8 @@ Formation.prototype.GetFormationAnimationVariant = function(entity)
 {
 	if (!this.animationvariants || !this.animationvariants.length || this.columnar || !this.memberPositions[entity])
 		return undefined;
-	let row = this.memberPositions[entity].row;
-	let column = this.memberPositions[entity].column;
+	const row = this.memberPositions[entity].row;
+	const column = this.memberPositions[entity].column;
 	for (let i = 0; i < this.animationvariants.length; ++i)
 	{
 		let minRow = this.animationvariants[i].minRow;
@@ -284,34 +294,50 @@ Formation.prototype.GetFormationAnimationVariant = function(entity)
 	return undefined;
 };
 
-Formation.prototype.SetWaitingOnController = function(ent)
+Formation.prototype.SetFinishedEntity = function(ent)
 {
-	// Rotate the entity to the right angle.
-	let cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
-	let cmpEntPosition = Engine.QueryInterface(ent, IID_Position);
+	// Rotate the entity to the correct angle.
+	const cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
+	const cmpEntPosition = Engine.QueryInterface(ent, IID_Position);
 	if (cmpEntPosition && cmpEntPosition.IsInWorld() && cmpPosition && cmpPosition.IsInWorld())
 		cmpEntPosition.TurnTo(cmpPosition.GetRotation().y);
 
-	if (this.waitingOnController.indexOf(ent) !== -1)
-		return;
-	this.waitingOnController.push(ent);
+	this.finishedEntities.add(ent);
 };
 
-Formation.prototype.UnsetWaitingOnController = function(ent)
+Formation.prototype.UnsetFinishedEntity = function(ent)
 {
-	let ind = this.waitingOnController.indexOf(ent);
-	if (ind !== -1)
-		this.waitingOnController.splice(ind, 1);
+	this.finishedEntities.delete(ent);
 };
 
-Formation.prototype.ResetWaitingEntities = function()
+Formation.prototype.ResetFinishedEntities = function()
 {
-	this.waitingOnController = [];
+	this.finishedEntities.clear();
 };
 
-Formation.prototype.AreAllMembersWaiting = function()
+Formation.prototype.AreAllMembersFinished = function()
 {
-	return this.waitingOnController.length === this.members.length;
+	return this.finishedEntities.size === this.members.length;
+};
+
+Formation.prototype.SetIdleEntity = function(ent)
+{
+	this.idleEntities.add(ent);
+};
+
+Formation.prototype.UnsetIdleEntity = function(ent)
+{
+	this.idleEntities.delete(ent);
+};
+
+Formation.prototype.ResetIdleEntities = function()
+{
+	this.idleEntities.clear();
+};
+
+Formation.prototype.AreAllMembersIdle = function()
+{
+	return this.idleEntities.size === this.members.length;
 };
 
 /**
@@ -331,12 +357,12 @@ Formation.prototype.SetMembers = function(ents)
 {
 	this.members = ents;
 
-	for (let ent of this.members)
+	for (const ent of this.members)
 	{
-		let cmpUnitAI = Engine.QueryInterface(ent, IID_UnitAI);
+		const cmpUnitAI = Engine.QueryInterface(ent, IID_UnitAI);
 		cmpUnitAI.SetFormationController(this.entity);
 
-		let cmpAuras = Engine.QueryInterface(ent, IID_Auras);
+		const cmpAuras = Engine.QueryInterface(ent, IID_Auras);
 		if (cmpAuras && cmpAuras.HasFormationAura())
 		{
 			this.formationMembersWithAura.push(ent);
@@ -360,32 +386,35 @@ Formation.prototype.SetMembers = function(ents)
  */
 Formation.prototype.RemoveMembers = function(ents, renamed = false)
 {
-	this.offsets = undefined;
-	this.members = this.members.filter(ent => ents.indexOf(ent) === -1);
-	this.waitingOnController = this.waitingOnController.filter(ent => ents.indexOf(ent) === -1);
+	if (!ents.length)
+		return;
 
-	for (let ent of ents)
+	this.offsets = undefined;
+	this.members = this.members.filter(ent => !ents.includes(ent));
+
+	for (const ent of ents)
 	{
-		let cmpUnitAI = Engine.QueryInterface(ent, IID_UnitAI);
+		this.finishedEntities.delete(ent);
+		const cmpUnitAI = Engine.QueryInterface(ent, IID_UnitAI);
 		cmpUnitAI.UpdateWorkOrders();
-		cmpUnitAI.SetFormationController(INVALID_ENTITY);
+		cmpUnitAI.UnsetFormationController();
 	}
 
-	for (let ent of this.formationMembersWithAura)
+	for (const ent of this.formationMembersWithAura)
 	{
-		let cmpAuras = Engine.QueryInterface(ent, IID_Auras);
+		const cmpAuras = Engine.QueryInterface(ent, IID_Auras);
 		cmpAuras.RemoveFormationAura(ents);
 
 		// The unit with the aura is also removed from the formation.
-		if (ents.indexOf(ent) !== -1)
+		if (ents.includes(ent))
 			cmpAuras.RemoveFormationAura(this.members);
 	}
 
-	this.formationMembersWithAura = this.formationMembersWithAura.filter(function(e) { return ents.indexOf(e) == -1; });
+	this.formationMembersWithAura = this.formationMembersWithAura.filter(ent => !ents.includes(ent));
 
 	// If there's nobody left, destroy the formation
 	// unless this is a rename where we can have 0 members temporarily.
-	if (this.members.length < +this.template.RequiredMemberCount && !renamed)
+	if (!renamed && this.members.length < +this.template.RequiredMemberCount)
 	{
 		this.Disband();
 		return;
@@ -404,22 +433,22 @@ Formation.prototype.AddMembers = function(ents)
 {
 	this.offsets = undefined;
 
-	for (let ent of this.formationMembersWithAura)
+	for (const ent of this.formationMembersWithAura)
 	{
-		let cmpAuras = Engine.QueryInterface(ent, IID_Auras);
+		const cmpAuras = Engine.QueryInterface(ent, IID_Auras);
 		cmpAuras.ApplyFormationAura(ents);
 	}
 
 	this.members = this.members.concat(ents);
 
-	for (let ent of ents)
+	for (const ent of ents)
 	{
-		let cmpUnitAI = Engine.QueryInterface(ent, IID_UnitAI);
+		const cmpUnitAI = Engine.QueryInterface(ent, IID_UnitAI);
 		cmpUnitAI.SetFormationController(this.entity);
 		if (!cmpUnitAI.GetOrders().length)
 			cmpUnitAI.SetNextState("FORMATIONMEMBER.IDLE");
 
-		let cmpAuras = Engine.QueryInterface(ent, IID_Auras);
+		const cmpAuras = Engine.QueryInterface(ent, IID_Auras);
 		if (cmpAuras && cmpAuras.HasFormationAura())
 		{
 			this.formationMembersWithAura.push(ent);
@@ -440,26 +469,13 @@ Formation.prototype.AddMembers = function(ents)
  */
 Formation.prototype.Disband = function()
 {
-	for (let ent of this.members)
-	{
-		let cmpUnitAI = Engine.QueryInterface(ent, IID_UnitAI);
-		cmpUnitAI.SetFormationController(INVALID_ENTITY);
-	}
+	this.RemoveMembers(this.members);
 
-	for (let ent of this.formationMembersWithAura)
-	{
-		let cmpAuras = Engine.QueryInterface(ent, IID_Auras);
-		cmpAuras.RemoveFormationAura(this.members);
-	}
-
-	this.members = [];
-	this.waitingOnController = [];
-	this.formationMembersWithAura = [];
-	this.offsets = undefined;
-
-	let cmpUnitAI = Engine.QueryInterface(this.entity, IID_UnitAI);
 	// Hack: switch to a clean state to stop timers.
+	const cmpUnitAI = Engine.QueryInterface(this.entity, IID_UnitAI);
 	cmpUnitAI.UnitFsm.SwitchToNextState(cmpUnitAI, "");
+	Engine.QueryInterface(this.entity, IID_Position).MoveOutOfWorld();
+	this.DeleteTwinFormations();
 	Engine.DestroyEntity(this.entity);
 };
 
@@ -476,13 +492,12 @@ Formation.prototype.MoveMembersIntoFormation = function(moveCenter, force, varia
 	if (!this.members.length)
 		return;
 
-	let active = [];
-	let positions = [];
-	let rotations = 0;
+	const active = [];
+	const positions = [];
 
-	for (let ent of this.members)
+	for (const ent of this.members)
 	{
-		let cmpPosition = Engine.QueryInterface(ent, IID_Position);
+		const cmpPosition = Engine.QueryInterface(ent, IID_Position);
 		if (!cmpPosition || !cmpPosition.IsInWorld())
 			continue;
 
@@ -490,29 +505,38 @@ Formation.prototype.MoveMembersIntoFormation = function(moveCenter, force, varia
 		// Query the 2D position as the exact height calculation isn't needed,
 		// but bring the position to the correct coordinates.
 		positions.push(cmpPosition.GetPosition2D());
-		rotations += cmpPosition.GetRotation().y;
 	}
 
-	let avgpos = Vector2D.average(positions);
-
-	let cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
+	const cmpFormationUnitAI = Engine.QueryInterface(this.entity, IID_UnitAI);
+	const cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
 	// Reposition the formation if we're told to or if we don't already have a position.
-	if (moveCenter || (cmpPosition && !cmpPosition.IsInWorld()))
-		this.SetupPositionAndHandleRotation(avgpos.x, avgpos.y, rotations / active.length);
+	if (cmpPosition && (moveCenter || !cmpPosition.IsInWorld()))
+	{
+		const avgpos = Vector2D.average(positions);
+		const targetPosition = cmpFormationUnitAI.GetTargetPositions()[0];
 
-	this.lastOrderVariant = variant;
+		const oldRotation = cmpPosition.GetRotation().y;
+		const newRotation = targetPosition !== undefined && avgpos.distanceToSquared(targetPosition) > g_RotateDistanceThreshold ? avgpos.angleTo(targetPosition) : oldRotation;
+
+		// When we are out of world or the angle difference is big, trigger repositioning.
+		// Do this before setting up the position, because then we will always be in world.
+		if (!cmpPosition.IsInWorld() || !this.DoesAngleDifferenceAllowTurning(newRotation, oldRotation))
+			this.offsets = undefined;
+
+		this.SetupPositionAndHandleRotation(avgpos.x, avgpos.y, newRotation, true);
+	}
+
 	// Switch between column and box if necessary.
-	let cmpFormationUnitAI = Engine.QueryInterface(this.entity, IID_UnitAI);
-	let walkingDistance = cmpFormationUnitAI.ComputeWalkingDistance();
-	let columnar = walkingDistance > g_ColumnDistanceThreshold;
+	const columnar = cmpFormationUnitAI.ComputeWalkingDistance() > g_ColumnDistanceThreshold;
 	if (columnar != this.columnar)
 	{
 		this.columnar = columnar;
 		this.offsets = undefined;
 	}
 
+	this.lastOrderVariant = variant;
+
 	let offsetsChanged = false;
-	let newOrientation = this.GetEstimatedOrientation(avgpos);
 	if (!this.offsets)
 	{
 		this.offsets = this.ComputeFormationOffsets(active, positions);
@@ -525,21 +549,21 @@ Formation.prototype.MoveMembersIntoFormation = function(moveCenter, force, varia
 	let yMin = 0;
 
 	if (force)
-		// Reset waitingOnController as FormationWalk is called.
-		this.ResetWaitingEntities();
+		// Reset finishedEntities as FormationWalk is called.
+		this.ResetFinishedEntities();
 
 	for (let i = 0; i < this.offsets.length; ++i)
 	{
-		let offset = this.offsets[i];
+		const offset = this.offsets[i];
 
-		let cmpUnitAI = Engine.QueryInterface(offset.ent, IID_UnitAI);
+		const cmpUnitAI = Engine.QueryInterface(offset.ent, IID_UnitAI);
 		if (!cmpUnitAI)
 		{
 			warn("Entities without UnitAI in formation are not supported.");
 			continue;
 		}
 
-		let data =
+		const data =
 		{
 			"target": this.entity,
 			"x": offset.x,
@@ -559,12 +583,12 @@ Formation.prototype.MoveMembersIntoFormation = function(moveCenter, force, varia
 
 Formation.prototype.MoveToMembersCenter = function()
 {
-	let positions = [];
+	const positions = [];
 	let rotations = 0;
 
-	for (let ent of this.members)
+	for (const ent of this.members)
 	{
-		let cmpPosition = Engine.QueryInterface(ent, IID_Position);
+		const cmpPosition = Engine.QueryInterface(ent, IID_Position);
 		if (!cmpPosition || !cmpPosition.IsInWorld())
 			continue;
 
@@ -572,44 +596,45 @@ Formation.prototype.MoveToMembersCenter = function()
 		rotations += cmpPosition.GetRotation().y;
 	}
 
-	let avgpos = Vector2D.average(positions);
-	this.SetupPositionAndHandleRotation(avgpos.x, avgpos.y, rotations / positions.length);
+	const avgpos = Vector2D.average(positions);
+	this.SetupPositionAndHandleRotation(avgpos.x, avgpos.y, rotations / positions.length, false);
 };
 
 /**
-* Set formation position.
-* If formation is not in world at time this is called, set new rotation and flag for range manager.
-*/
-Formation.prototype.SetupPositionAndHandleRotation = function(x, y, rot)
+ * Set formation position.
+ * If formation is not in world at time this is called, set new rotation and flag
+ * for rangeManager. Also set the rotation if it is forced.
+ */
+Formation.prototype.SetupPositionAndHandleRotation = function(x, y, rot, forceRotation)
 {
-	let cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
+	const cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
 	if (!cmpPosition)
 		return;
-	let wasInWorld = cmpPosition.IsInWorld();
+	const wasInWorld = cmpPosition.IsInWorld();
 	cmpPosition.JumpTo(x, y);
 
-	if (wasInWorld)
+	if (!forceRotation && wasInWorld)
 		return;
 
-	let cmpRangeManager = Engine.QueryInterface(SYSTEM_ENTITY, IID_RangeManager);
-	cmpRangeManager.SetEntityFlag(this.entity, "normal", false);
 	cmpPosition.TurnTo(rot);
+	if (!wasInWorld)
+		Engine.QueryInterface(SYSTEM_ENTITY, IID_RangeManager).SetEntityFlag(this.entity, "normal", false);
 };
 
 Formation.prototype.GetAvgFootprint = function(active)
 {
-	let footprints = [];
-	for (let ent of active)
+	const footprints = [];
+	for (const ent of active)
 	{
-		let cmpFootprint = Engine.QueryInterface(ent, IID_Footprint);
+		const cmpFootprint = Engine.QueryInterface(ent, IID_Footprint);
 		if (cmpFootprint)
 			footprints.push(cmpFootprint.GetShape());
 	}
 	if (!footprints.length)
 		return { "width": 1, "depth": 1 };
 
-	let r = { "width": 0, "depth": 0 };
-	for (let shape of footprints)
+	const r = { "width": 0, "depth": 0 };
+	for (const shape of footprints)
 	{
 		if (shape.type == "circle")
 		{
@@ -629,7 +654,7 @@ Formation.prototype.GetAvgFootprint = function(active)
 
 Formation.prototype.ComputeFormationOffsets = function(active, positions)
 {
-	let separation = this.GetAvgFootprint(active);
+	const separation = this.GetAvgFootprint(active);
 	separation.width *= this.separationMultiplier.width;
 	separation.depth *= this.separationMultiplier.depth;
 
@@ -642,14 +667,14 @@ Formation.prototype.ComputeFormationOffsets = function(active, positions)
 
 	// The entities will be assigned to positions in the formation in
 	// the same order as the types list is ordered.
-	let types = {};
+	const types = {};
 	for (let i = 0; i < sortingClasses.length; ++i)
 		types[sortingClasses[i]] = [];
 
-	for (let i in active)
+	for (const i in active)
 	{
-		let cmpIdentity = Engine.QueryInterface(active[i], IID_Identity);
-		let classes = cmpIdentity.GetClassesList();
+		const cmpIdentity = Engine.QueryInterface(active[i], IID_Identity);
+		const classes = cmpIdentity.GetClassesList();
 		let done = false;
 		for (let c = 0; c < sortingClasses.length; ++c)
 		{
@@ -664,7 +689,7 @@ Formation.prototype.ComputeFormationOffsets = function(active, positions)
 			types.Unknown.push({ "ent": active[i], "pos": positions[i] });
 	}
 
-	let count = active.length;
+	const count = active.length;
 
 	let shape = this.template.FormationShape;
 	let shiftRows = this.shiftRows;
@@ -696,13 +721,13 @@ Formation.prototype.ComputeFormationOffsets = function(active, positions)
 	}
 
 	// Define special formations here.
-	if (this.template.FormationName == "Scatter")
+	if (this.template.FormationShape == "special" && Engine.QueryInterface(this.entity, IID_Identity).GetGenericName() == "Scatter")
 	{
-		let width = Math.sqrt(count) * (separation.width + separation.depth) * 2.5;
+		const width = Math.sqrt(count) * (separation.width + separation.depth) * 2.5;
 
 		for (let i = 0; i < count; ++i)
 		{
-			let obj = new Vector2D(randFloat(0, width), randFloat(0, width));
+			const obj = new Vector2D(randFloat(0, width), randFloat(0, width));
 			obj.row = 1;
 			obj.column = i + 1;
 			offsets.push(obj);
@@ -721,7 +746,7 @@ Formation.prototype.ComputeFormationOffsets = function(active, positions)
 		while (left > 0)
 		{
 			// Save the position of the row.
-			let z = -r * separation.depth;
+			const z = -r * separation.depth;
 			// Alternate between the left and right side of the center to have a symmetrical distribution.
 			let side = 1;
 			let n;
@@ -757,9 +782,9 @@ Formation.prototype.ComputeFormationOffsets = function(active, positions)
 						continue;
 					x += side * centerGap / 2;
 				}
-				let column = Math.ceil(n / 2) + Math.ceil(c / 2) * side;
-				let r1 = randFloat(-1, 1) * this.sloppiness;
-				let r2 = randFloat(-1, 1) * this.sloppiness;
+				const column = Math.ceil(n / 2) + Math.ceil(c / 2) * side;
+				const r1 = randFloat(-1, 1) * this.sloppiness;
+				const r2 = randFloat(-1, 1) * this.sloppiness;
 
 				offsets.push(new Vector2D(x + r1, z + r2));
 				offsets[offsets.length - 1].row = r + 1;
@@ -775,7 +800,7 @@ Formation.prototype.ComputeFormationOffsets = function(active, positions)
 	// Make sure the average offset is zero, as the formation is centered around that
 	// calculating offset distances without a zero average makes no sense, as the formation
 	// will jump to a different position any time.
-	let avgoffset = Vector2D.average(offsets);
+	const avgoffset = Vector2D.average(offsets);
 	offsets.forEach(function(o) {o.sub(avgoffset);});
 
 	// Sort the available places in certain ways.
@@ -789,23 +814,21 @@ Formation.prototype.ComputeFormationOffsets = function(active, positions)
 		});
 
 	// Query the 2D position of the formation.
-	let cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
-	let formationPos = cmpPosition.GetPosition2D();
+	const realPositions = this.GetRealOffsetPositions(offsets);
 
 	// Use realistic place assignment,
 	// every soldier searches the closest available place in the formation.
-	let newOffsets = [];
-	let realPositions = this.GetRealOffsetPositions(offsets, formationPos);
-	for (let i = sortingClasses.length; i; --i)
+	const newOffsets = [];
+	for (const i of sortingClasses.reverse())
 	{
-		let t = types[sortingClasses[i - 1]];
+		const t = types[i];
 		if (!t.length)
 			continue;
-		let usedOffsets = offsets.splice(-t.length);
-		let usedRealPositions = realPositions.splice(-t.length);
-		for (let entPos of t)
+		const usedOffsets = offsets.splice(-t.length);
+		const usedRealPositions = realPositions.splice(-t.length);
+		for (const entPos of t)
 		{
-			let closestOffsetId = this.TakeClosestOffset(entPos, usedRealPositions, usedOffsets);
+			const closestOffsetId = this.TakeClosestOffset(entPos, usedRealPositions, usedOffsets);
 			usedRealPositions.splice(closestOffsetId, 1);
 			newOffsets.push(usedOffsets.splice(closestOffsetId, 1)[0]);
 			newOffsets[newOffsets.length - 1].ent = entPos.ent;
@@ -824,12 +847,12 @@ Formation.prototype.ComputeFormationOffsets = function(active, positions)
  */
 Formation.prototype.TakeClosestOffset = function(entPos, realPositions, offsets)
 {
-	let pos = entPos.pos;
+	const pos = entPos.pos;
 	let closestOffsetId = -1;
 	let offsetDistanceSq = Infinity;
 	for (let i = 0; i < realPositions.length; ++i)
 	{
-		let distSq = pos.distanceToSquared(realPositions[i]);
+		const distSq = pos.distanceToSquared(realPositions[i]);
 		if (distSq < offsetDistanceSq)
 		{
 			offsetDistanceSq = distSq;
@@ -843,31 +866,31 @@ Formation.prototype.TakeClosestOffset = function(entPos, realPositions, offsets)
 /**
  * Get the world positions for a list of offsets in this formation.
  */
-Formation.prototype.GetRealOffsetPositions = function(offsets, pos)
+Formation.prototype.GetRealOffsetPositions = function(offsets)
 {
-	let offsetPositions = [];
-	let { sin, cos } = this.GetEstimatedOrientation(pos);
+	const cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
+	const pos = cmpPosition.GetPosition2D();
+	const rot = cmpPosition.GetRotation().y;
+	const sin = Math.sin(rot);
+	const cos = Math.cos(rot);
+	const offsetPositions = [];
 	// Calculate the world positions.
-	for (let o of offsets)
+	for (const o of offsets)
 		offsetPositions.push(new Vector2D(pos.x + o.y * sin + o.x * cos, pos.y + o.y * cos - o.x * sin));
 
 	return offsetPositions;
 };
 
 /**
- * Calculate the estimated rotation of the formation based on the current rotation.
- * Return the sine and cosine of the angle.
+ * Returns true if the difference between two given angles (in radians)
+ * are smaller than the maximum turning angle of the formation and therfore allow
+ * the formation turn without reassigning positions.
  */
-Formation.prototype.GetEstimatedOrientation = function(pos)
+
+Formation.prototype.DoesAngleDifferenceAllowTurning = function(a1, a2)
 {
-	let r = {};
-	let cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
-	if (!cmpPosition)
-		return r;
-	let rot = cmpPosition.GetRotation().y;
-	r.sin = Math.sin(rot);
-	r.cos = Math.cos(rot);
-	return r;
+	const d = Math.abs(a1 - a2) % (2 * Math.PI);
+	return d < this.maxTurningAngle || d > 2 * Math.PI - this.maxTurningAngle;
 };
 
 /**
@@ -875,19 +898,37 @@ Formation.prototype.GetEstimatedOrientation = function(pos)
  */
 Formation.prototype.ComputeMotionParameters = function()
 {
-	let maxRadius = 0;
-	let minSpeed = Infinity;
+	if (!this.members.length)
+		return;
 
-	for (let ent of this.members)
+	let minSpeed = Infinity;
+	let minAcceleration = Infinity;
+	let maxClearance = 0;
+	let maxPassClass = "default";
+
+	const cmpPathfinder = Engine.QueryInterface(SYSTEM_ENTITY, IID_Pathfinder);
+	for (const ent of this.members)
 	{
-		let cmpUnitMotion = Engine.QueryInterface(ent, IID_UnitMotion);
-		if (cmpUnitMotion)
-			minSpeed = Math.min(minSpeed, cmpUnitMotion.GetWalkSpeed());
+		const cmpUnitMotion = Engine.QueryInterface(ent, IID_UnitMotion);
+		if (!cmpUnitMotion)
+			continue;
+		minSpeed = Math.min(minSpeed, cmpUnitMotion.GetWalkSpeed());
+		minAcceleration = Math.min(minAcceleration, cmpUnitMotion.GetAcceleration());
+
+		const passClass = cmpUnitMotion.GetPassabilityClassName();
+		const clearance = cmpPathfinder.GetClearance(cmpPathfinder.GetPassabilityClass(passClass));
+		if (clearance > maxClearance)
+		{
+			maxClearance = clearance;
+			maxPassClass = passClass;
+		}
 	}
 	minSpeed *= this.GetSpeedMultiplier();
 
-	let cmpUnitMotion = Engine.QueryInterface(this.entity, IID_UnitMotion);
+	const cmpUnitMotion = Engine.QueryInterface(this.entity, IID_UnitMotion);
 	cmpUnitMotion.SetSpeedMultiplier(minSpeed / cmpUnitMotion.GetWalkSpeed());
+	cmpUnitMotion.SetAcceleration(minAcceleration);
+	cmpUnitMotion.SetPassabilityClassName(maxPassClass);
 };
 
 Formation.prototype.ShapeUpdate = function()
@@ -902,23 +943,23 @@ Formation.prototype.ShapeUpdate = function()
 		// Only do the check on one side.
 		if (this.twinFormations[i] <= this.entity)
 			continue;
-		let cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
-		let cmpOtherPosition = Engine.QueryInterface(this.twinFormations[i], IID_Position);
-		let cmpOtherFormation = Engine.QueryInterface(this.twinFormations[i], IID_Formation);
+		const cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
+		const cmpOtherPosition = Engine.QueryInterface(this.twinFormations[i], IID_Position);
+		const cmpOtherFormation = Engine.QueryInterface(this.twinFormations[i], IID_Formation);
 		if (!cmpPosition || !cmpOtherPosition || !cmpOtherFormation ||
 		     !cmpPosition.IsInWorld() || !cmpOtherPosition.IsInWorld())
 			continue;
 
-		let thisPosition = cmpPosition.GetPosition2D();
-		let otherPosition = cmpOtherPosition.GetPosition2D();
+		const thisPosition = cmpPosition.GetPosition2D();
+		const otherPosition = cmpOtherPosition.GetPosition2D();
 
-		let dx = thisPosition.x - otherPosition.x;
-		let dy = thisPosition.y - otherPosition.y;
-		let dist = Math.sqrt(dx * dx + dy * dy);
+		const dx = thisPosition.x - otherPosition.x;
+		const dy = thisPosition.y - otherPosition.y;
+		const dist = Math.sqrt(dx * dx + dy * dy);
 
-		let thisSize = this.GetSize();
-		let otherSize = cmpOtherFormation.GetSize();
-		let minDist = Math.max(thisSize.width / 2, thisSize.depth / 2) +
+		const thisSize = this.GetSize();
+		const otherSize = cmpOtherFormation.GetSize();
+		const minDist = Math.max(thisSize.width / 2, thisSize.depth / 2) +
 			Math.max(otherSize.width / 2, otherSize.depth / 2) +
 			this.formationSeparation;
 
@@ -927,16 +968,14 @@ Formation.prototype.ShapeUpdate = function()
 
 		// Merge the members from the twin formation into this one
 		// twin formations should always have exactly the same orders.
-		let otherMembers = cmpOtherFormation.members;
+		const otherMembers = cmpOtherFormation.members;
 		cmpOtherFormation.RemoveMembers(otherMembers);
 		this.AddMembers(otherMembers);
-		Engine.DestroyEntity(this.twinFormations[i]);
-		this.twinFormations.splice(i, 1);
 	}
 	// Switch between column and box if necessary.
-	let cmpUnitAI = Engine.QueryInterface(this.entity, IID_UnitAI);
-	let walkingDistance = cmpUnitAI.ComputeWalkingDistance();
-	let columnar = walkingDistance > g_ColumnDistanceThreshold;
+	const cmpUnitAI = Engine.QueryInterface(this.entity, IID_UnitAI);
+	const walkingDistance = cmpUnitAI.ComputeWalkingDistance();
+	const columnar = walkingDistance > g_ColumnDistanceThreshold;
 	if (columnar != this.columnar)
 	{
 		this.offsets = undefined;
@@ -958,6 +997,8 @@ Formation.prototype.OnGlobalOwnershipChanged = function(msg)
 	// controlled by this formation.
 	if (this.members.indexOf(msg.entity) != -1)
 		this.RemoveMembers([msg.entity]);
+	if (msg.entity === this.entity && msg.to !== INVALID_PLAYER)
+		Engine.QueryInterface(this.entity, IID_Visual)?.SetVariant("animationVariant", QueryPlayerIDInterface(msg.to, IID_Identity).GetCiv());
 };
 
 Formation.prototype.OnGlobalEntityRenamed = function(msg)
@@ -965,12 +1006,11 @@ Formation.prototype.OnGlobalEntityRenamed = function(msg)
 	if (this.members.indexOf(msg.entity) === -1)
 		return;
 
-	let waitingIndex = this.waitingOnController.indexOf(msg.entity);
-	if (waitingIndex !== -1)
-		this.waitingOnController.splice(waitingIndex, 1, msg.newentity);
+	if (this.finishedEntities.delete(msg.entity))
+		this.finishedEntities.add(msg.newentity);
 
 	// Save rearranging to temporarily set it to false.
-	let temp = this.rearrange;
+	const temp = this.rearrange;
 	this.rearrange = false;
 
 	// First remove the old member to be able to reuse its position.
@@ -983,7 +1023,7 @@ Formation.prototype.OnGlobalEntityRenamed = function(msg)
 
 Formation.prototype.RegisterTwinFormation = function(entity)
 {
-	let cmpFormation = Engine.QueryInterface(entity, IID_Formation);
+	const cmpFormation = Engine.QueryInterface(entity, IID_Formation);
 	if (!cmpFormation)
 		return;
 	this.twinFormations.push(entity);
@@ -992,9 +1032,9 @@ Formation.prototype.RegisterTwinFormation = function(entity)
 
 Formation.prototype.DeleteTwinFormations = function()
 {
-	for (let ent of this.twinFormations)
+	for (const ent of this.twinFormations)
 	{
-		let cmpFormation = Engine.QueryInterface(ent, IID_Formation);
+		const cmpFormation = Engine.QueryInterface(ent, IID_Formation);
 		if (cmpFormation)
 			cmpFormation.twinFormations.splice(cmpFormation.twinFormations.indexOf(this.entity), 1);
 	}
@@ -1003,38 +1043,16 @@ Formation.prototype.DeleteTwinFormations = function()
 
 Formation.prototype.LoadFormation = function(newTemplate)
 {
-	// Get the old formation info.
-	let members = this.members.slice();
-	let cmpThisUnitAI = Engine.QueryInterface(this.entity, IID_UnitAI);
-	let orders = cmpThisUnitAI.GetOrders().slice();
+	const newFormation = ChangeEntityTemplate(this.entity, newTemplate);
+	return Engine.QueryInterface(newFormation, IID_UnitAI);
+};
 
+
+Formation.prototype.OnEntityRenamed = function(msg)
+{
+	const members = clone(this.members);
 	this.Disband();
-
-	let newFormation = Engine.AddEntity(newTemplate);
-
-	// Apply the info from the old formation to the new one.
-
-	let cmpNewOwnership = Engine.QueryInterface(newFormation, IID_Ownership);
-	let cmpOwnership = Engine.QueryInterface(this.entity, IID_Ownership);
-	if (cmpOwnership && cmpNewOwnership)
-		cmpNewOwnership.SetOwner(cmpOwnership.GetOwner());
-
-	let cmpNewPosition = Engine.QueryInterface(newFormation, IID_Position);
-	let cmpPosition = Engine.QueryInterface(this.entity, IID_Position);
-	if (cmpPosition && cmpPosition.IsInWorld() && cmpNewPosition)
-		cmpNewPosition.TurnTo(cmpPosition.GetRotation().y);
-
-	let cmpFormation = Engine.QueryInterface(newFormation, IID_Formation);
-	let cmpNewUnitAI = Engine.QueryInterface(newFormation, IID_UnitAI);
-	cmpFormation.SetMembers(members);
-	if (orders.length)
-		cmpNewUnitAI.AddOrders(orders);
-	else
-		cmpNewUnitAI.MoveIntoFormation();
-
-	Engine.PostMessage(this.entity, MT_EntityRenamed, { "entity": this.entity, "newentity": newFormation });
-
-	return cmpNewUnitAI;
+	Engine.QueryInterface(msg.newentity, IID_Formation).SetMembers(members);
 };
 
 Engine.RegisterComponentType(IID_Formation, "Formation", Formation);

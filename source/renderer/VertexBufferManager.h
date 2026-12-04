@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,16 +24,23 @@
 
 #include "lib/types.h"
 #include "renderer/VertexBuffer.h"
+#include "renderer/backend/IBuffer.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
+
+namespace Renderer::Backend { class IDevice; }
 
 // CVertexBufferManager: owner object for CVertexBuffer objects; acts as
 // 'front end' for their allocation and destruction
 class CVertexBufferManager
 {
 public:
+	CVertexBufferManager(Renderer::Backend::IDevice* device) : m_Device(device) {}
+
 	enum class Group : u32
 	{
 		DEFAULT,
@@ -80,36 +87,30 @@ public:
 	 * Try to allocate a vertex buffer of the given size and type.
 	 *
 	 * @param vertexSize size of each vertex in the buffer
-	 * @param numVertices number of vertices in the buffer
-	 * @param usage GL_STATIC_DRAW, GL_DYNAMIC_DRAW, GL_STREAM_DRAW
-	 * @param target typically GL_ARRAY_BUFFER or GL_ELEMENT_ARRAY_BUFFER
-	 * @param backingStore if usage is STATIC, this is NULL; else for DYNAMIC/STREAM,
+	 * @param numberOfVertices number of vertices in the buffer
+	 * @param type buffer type
+	 * @param dynamic will be buffer updated frequently or not
+	 * @param backingStore if not dynamic, this is nullptr; else for dynamic,
 	 *            this must be a copy of the vertex data that remains valid for the
 	 *            lifetime of the VBChunk
-	 * @return chunk, or NULL if no free chunks available
+	 * @return chunk, or empty handle if no free chunks available
 	 */
-	CVertexBuffer::VBChunk* Allocate(size_t vertexSize, size_t numVertices, GLenum usage, GLenum target, void* backingStore = nullptr);
+	Handle AllocateChunk(
+		const size_t vertexSize, const size_t numberOfVertices,
+		const Renderer::Backend::IBuffer::Type type,
+		const uint32_t usage, void* backingStore = nullptr, Group group = Group::DEFAULT);
 
 	/// Returns the given @p chunk to its owning buffer
 	void Release(CVertexBuffer::VBChunk* chunk);
 
-	// Same as the Allocate function but returns Handle. Should be used instead
-	// of the Allocate.
-	Handle AllocateChunk(size_t vertexSize, size_t numVertices, GLenum usage, GLenum target, void* backingStore = nullptr, Group group = Group::DEFAULT);
-
 	size_t GetBytesReserved() const;
 	size_t GetBytesAllocated() const;
 
-	/// Explicit shutdown of the vertex buffer subsystem; releases all currently-allocated buffers.
-	void Shutdown();
-
 private:
-	CVertexBuffer::VBChunk* AllocateImpl(size_t vertexSize, size_t numVertices, GLenum usage, GLenum target, void* backingStore = nullptr, Group group = Group::DEFAULT);
+	Renderer::Backend::IDevice* m_Device{nullptr};
 
 	/// List of all known vertex buffers
 	std::vector<std::unique_ptr<CVertexBuffer>> m_Buffers[static_cast<std::size_t>(Group::COUNT)];
 };
 
-extern CVertexBufferManager g_VBMan;
-
-#endif
+#endif // INCLUDED_VERTEXBUFFERMANAGER

@@ -1,4 +1,4 @@
-/* Copyright (C) 2019 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,13 +19,12 @@
 #define INCLUDED_VISUAL_REPLAY
 
 #include "lib/os_path.h"
-#include "scriptinterface/ScriptTypes.h"
 
-class CSimulation2;
-class CGUIManager;
+#include <js/TypeDecls.h>
+
 class CStrW;
-
 class ScriptInterface;
+namespace JS { class Value; }
 
 /**
  * Contains functions for visually replaying past games.

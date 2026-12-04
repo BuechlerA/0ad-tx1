@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,16 +24,34 @@
 #include "graphics/TextRenderer.h"
 #include "gui/CGUI.h"
 #include "gui/CGUIScrollBarVertical.h"
+#include "gui/IGUIScrollBar.h"
+#include "gui/SGUIMessage.h"
+#include "gui/SettingTypes/EAlign.h"
+#include "lib/debug.h"
+#include "lib/external_libraries/libsdl.h"
 #include "lib/timer.h"
 #include "lib/utf8.h"
+#include "maths/Size2D.h"
+#include "maths/Vector2D.h"
+#include "ps/CStrIntern.h"
 #include "ps/ConfigDB.h"
-#include "ps/CStrInternStatic.h"
-#include "ps/GameSetup/Config.h"
 #include "ps/Globals.h"
 #include "ps/Hotkey.h"
-#include "renderer/Renderer.h"
 
-#include <sstream>
+#include <SDL_clipboard.h>
+#include <SDL_events.h>
+#include <SDL_keyboard.h>
+#include <SDL_mouse.h>
+#include <SDL_rect.h>
+#include <SDL_scancode.h>
+#include <SDL_stdinc.h>
+#include <algorithm>
+#include <cstring>
+#include <cwchar>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <utility>
 
 extern int g_yres;
 
@@ -51,7 +69,7 @@ CInput::CInput(CGUI& pGUI)
 	m_HorizontalScroll(),
 	m_PrevTime(),
 	m_CursorVisState(true),
-	m_CursorBlinkRate(0.5),
+	m_CursorBlinkRate{g_ConfigDB.Get("gui.cursorblinkrate", 0.5)},
 	m_ComposingText(),
 	m_GeneratedPlaceholderTextValid(false),
 	m_iComposedLength(),
@@ -76,15 +94,9 @@ CInput::CInput(CGUI& pGUI)
 	m_PlaceholderText(this, "placeholder_text"),
 	m_PlaceholderColor(this, "placeholder_color")
 {
-	CFG_GET_VAL("gui.cursorblinkrate", m_CursorBlinkRate);
-
 	auto bar = std::make_unique<CGUIScrollBarVertical>(pGUI);
 	bar->SetRightAligned(true);
 	AddScrollBar(std::move(bar));
-}
-
-CInput::~CInput()
-{
 }
 
 void CInput::UpdateBufferPositionSetting()
@@ -329,7 +341,7 @@ void CInput::ManuallyMutableHandleKeyDownEvent(const SDL_Keycode keyCode)
 		}
 
 		cooked = '\n'; // Change to '\n' and do default:
-		FALLTHROUGH;
+		[[fallthrough]];
 	}
 	default: // Insert a character
 	{
@@ -633,7 +645,7 @@ InReaction CInput::ManuallyHandleHotkeyEvent(const SDL_Event_* ev)
 
 		// Check max length
 		if (m_MaxLength != 0 && caption.length() + text.length() > static_cast<size_t>(m_MaxLength))
-			text = text.substr(0, static_cast<size_t>(m_MaxLength) - caption.length());
+			text.erase(static_cast<size_t>(m_MaxLength) - caption.length());
 
 		if (SelectingText())
 			DeleteCurSelection();
@@ -884,7 +896,8 @@ void CInput::ResetStates()
 void CInput::HandleMessage(SGUIMessage& Message)
 {
 	IGUIObject::HandleMessage(Message);
-	IGUIScrollBarOwner::HandleMessage(Message);
+	if (m_ScrollBar)
+		IGUIScrollBarOwner::HandleMessage(Message);
 
 	// Cleans up operator[] usage.
 	const CStrW& caption = *m_Caption;
@@ -1187,7 +1200,7 @@ void CInput::UpdateCachedSize()
 	m_GeneratedPlaceholderTextValid = false;
 }
 
-void CInput::Draw(CCanvas2D& canvas)
+void CInput::DrawContent(CCanvas2D& canvas)
 {
 	if (m_CursorBlinkRate > 0.0)
 	{
@@ -1217,35 +1230,6 @@ void CInput::Draw(CCanvas2D& canvas)
 
 	CFontMetrics font(font_name);
 
-	// We'll have to setup clipping manually, since we're doing the rendering manually.
-	CRect cliparea(m_CachedActualSize);
-
-	// First we'll figure out the clipping area, which is the cached actual size
-	//  substracted by an optional scrollbar
-	if (m_ScrollBar)
-	{
-		scroll = GetScrollBar(0).GetPos();
-
-		// substract scrollbar from cliparea
-		if (cliparea.right > GetScrollBar(0).GetOuterRect().left &&
-		    cliparea.right <= GetScrollBar(0).GetOuterRect().right)
-			cliparea.right = GetScrollBar(0).GetOuterRect().left;
-
-		if (cliparea.left >= GetScrollBar(0).GetOuterRect().left &&
-		    cliparea.left < GetScrollBar(0).GetOuterRect().right)
-			cliparea.left = GetScrollBar(0).GetOuterRect().right;
-	}
-
-	if (cliparea != CRect())
-	{
-		glEnable(GL_SCISSOR_TEST);
-		glScissor(
-			cliparea.left * g_GuiScale,
-			g_yres - cliparea.bottom * g_GuiScale,
-			cliparea.GetWidth() * g_GuiScale,
-			cliparea.GetHeight() * g_GuiScale);
-	}
-
 	// These are useful later.
 	int VirtualFrom, VirtualTo;
 
@@ -1261,15 +1245,15 @@ void CInput::Draw(CCanvas2D& canvas)
 	}
 
 	// Get the height of this font.
-	float h = (float)font.GetHeight();
-	float ls = (float)font.GetLineSpacing();
+	const float h{font.GetCapHeight()};
+	const float ls{font.GetHeight()};
 
 	CTextRenderer textRenderer;
-	textRenderer.SetCurrentFont(font_name);
+	textRenderer.SetCurrentFont(font_name, CStrIntern{});
 
 	textRenderer.Translate(
 		(float)(int)(m_CachedActualSize.left) + m_BufferZone,
-		(float)(int)(m_CachedActualSize.top+h) + m_BufferZone);
+		(float)(int)(m_CachedActualSize.top + h) + m_BufferZone);
 
 	// U+FE33: PRESENTATION FORM FOR VERTICAL LOW LINE
 	// (sort of like a | which is aligned to the left of most characters)
@@ -1319,15 +1303,15 @@ void CInput::Draw(CCanvas2D& canvas)
 
 		bool done = false;
 		for (std::list<SRow>::const_iterator it = m_CharacterPositions.begin();
-		     it != m_CharacterPositions.end();
-		     ++it, buffered_y += ls, x_pointer = 0.f)
+			it != m_CharacterPositions.end();
+			++it, buffered_y += ls, x_pointer = 0.f)
 		{
 			if (m_MultiLine && buffered_y > m_CachedActualSize.GetHeight())
 				break;
 
 			// We might as well use 'i' here to iterate, because we need it
 			// (often compared against ints, so don't make it size_t)
-			for (int i = 0; i < (int)it->m_ListOfX.size()+2; ++i)
+			for (int i = 0; i < (int)it->m_ListOfX.size() + 2; ++i)
 			{
 				if (it->m_ListStart + i == virtualFrom)
 				{
@@ -1341,7 +1325,7 @@ void CInput::Draw(CCanvas2D& canvas)
 					box_x = x_pointer;
 				}
 
-				const bool at_end = (i == (int)it->m_ListOfX.size()+1);
+				const bool at_end = (i == (int)it->m_ListOfX.size() + 1);
 
 				if (drawing_box && (it->m_ListStart + i == virtualTo || at_end))
 				{
@@ -1425,8 +1409,8 @@ void CInput::Draw(CCanvas2D& canvas)
 	bool using_selected_color = false;
 
 	for (std::list<SRow>::const_iterator it = m_CharacterPositions.begin();
-	     it != m_CharacterPositions.end();
-	     ++it, buffered_y += ls)
+		it != m_CharacterPositions.end();
+		++it, buffered_y += ls)
 	{
 		if (buffered_y + m_BufferZone >= -ls || !m_MultiLine)
 		{
@@ -1443,7 +1427,7 @@ void CInput::Draw(CCanvas2D& canvas)
 
 			// We might as well use 'i' here, because we need it
 			// (often compared against ints, so don't make it size_t)
-			for (int i = 0; i < (int)it->m_ListOfX.size()+1; ++i)
+			for (int i = 0; i < (int)it->m_ListOfX.size() + 1; ++i)
 			{
 				if (!m_MultiLine && i < (int)it->m_ListOfX.size())
 				{
@@ -1453,7 +1437,7 @@ void CInput::Draw(CCanvas2D& canvas)
 						if (i == 0)
 							textRenderer.Translate(it->m_ListOfX[i], 0.f);
 						else
-							textRenderer.Translate(it->m_ListOfX[i] - it->m_ListOfX[i-1], 0.f);
+							textRenderer.Translate(it->m_ListOfX[i] - it->m_ListOfX[i - 1], 0.f);
 
 						continue;
 					}
@@ -1467,14 +1451,14 @@ void CInput::Draw(CCanvas2D& canvas)
 				}
 
 				// selecting only one, then we need only to draw a cursor.
-				if (i != (int)it->m_ListOfX.size() && it->m_ListStart + i == m_iBufferPos && m_CursorVisState)
+				if (i != (int)it->m_ListOfX.size() && it->m_ListStart + i == m_iBufferPos && m_CursorVisState && !m_Readonly)
 					textRenderer.Put(0.0f, 0.0f, L"_");
 
 				// Drawing selected area
 				if (SelectingText() &&
-				    it->m_ListStart + i >= VirtualFrom &&
-				    it->m_ListStart + i < VirtualTo &&
-				    !using_selected_color)
+					it->m_ListStart + i >= VirtualFrom &&
+					it->m_ListStart + i < VirtualTo &&
+					!using_selected_color)
 				{
 					using_selected_color = true;
 					textRenderer.SetCurrentColor(m_TextColorSelected);
@@ -1490,14 +1474,14 @@ void CInput::Draw(CCanvas2D& canvas)
 
 				// check it's now outside a one-liner, then we'll break
 				if (!m_MultiLine && i < (int)it->m_ListOfX.size() &&
-				    it->m_ListOfX[i] - m_HorizontalScroll > m_CachedActualSize.GetWidth() - m_BufferZone)
+					it->m_ListOfX[i] - m_HorizontalScroll > m_CachedActualSize.GetWidth() - m_BufferZone)
 					break;
 			}
 
 			if (it->m_ListStart + (int)it->m_ListOfX.size() == m_iBufferPos)
 			{
 				textRenderer.SetCurrentColor(m_TextColor);
-				if (m_CursorVisState)
+				if (m_CursorVisState && !m_Readonly)
 					textRenderer.PutAdvance(L"_");
 
 				if (using_selected_color)
@@ -1511,9 +1495,37 @@ void CInput::Draw(CCanvas2D& canvas)
 	}
 
 	canvas.DrawText(textRenderer);
+}
 
-	if (cliparea != CRect())
-		glDisable(GL_SCISSOR_TEST);
+void CInput::Draw(CCanvas2D& canvas)
+{
+	// We'll have to setup clipping manually, since we're doing the rendering manually.
+	CRect cliparea = m_VisibleArea ? m_VisibleArea : m_CachedActualSize;
+
+	// First we'll figure out the clipping area, which is the cached actual size
+	//  substracted by an optional scrollbar
+	if (m_ScrollBar)
+	{
+		// substract scrollbar from cliparea
+		if (cliparea.right > GetScrollBar(0).GetOuterRect().left &&
+			cliparea.right <= GetScrollBar(0).GetOuterRect().right)
+			cliparea.right = GetScrollBar(0).GetOuterRect().left;
+
+		if (cliparea.left >= GetScrollBar(0).GetOuterRect().left &&
+			cliparea.left < GetScrollBar(0).GetOuterRect().right)
+			cliparea.left = GetScrollBar(0).GetOuterRect().right;
+	}
+
+	const bool isClipped = cliparea != CRect();
+	if (isClipped)
+	{
+		if (cliparea.GetWidth() <= 0.0f || cliparea.GetHeight() <= 0.0f)
+			return;
+		CCanvas2D::ScopedScissor scopedScissor(canvas, cliparea);
+		DrawContent(canvas);
+	}
+	else
+		DrawContent(canvas);
 
 	if (m_Caption->empty() && !m_PlaceholderText->GetRawString().empty())
 		DrawPlaceholderText(canvas, cliparea);
@@ -1523,7 +1535,7 @@ void CInput::Draw(CCanvas2D& canvas)
 		IGUIScrollBarOwner::Draw(canvas);
 
 	// Draw the overlays last
-	m_pGUI.DrawSprite(m_SpriteOverlay, canvas, m_CachedActualSize);
+	m_pGUI.DrawSprite(m_SpriteOverlay, canvas, m_CachedActualSize, m_VisibleArea);
 }
 
 void CInput::DrawPlaceholderText(CCanvas2D& canvas, const CRect& clipping)
@@ -1539,7 +1551,7 @@ void CInput::UpdateText(int from, int to_before, int to_after)
 	CStrW& caption = m_Caption.GetMutable();
 
 	if (m_MaxLength != 0 && caption.length() > static_cast<size_t>(m_MaxLength))
-		caption = caption.substr(0, m_MaxLength);
+		caption.erase(m_MaxLength);
 
 	CStrIntern font_name(m_Font->ToUTF8());
 
@@ -1881,7 +1893,7 @@ void CInput::UpdateText(int from, int to_before, int to_after)
 
 	if (m_ScrollBar)
 	{
-		GetScrollBar(0).SetScrollRange(m_CharacterPositions.size() * font.GetLineSpacing() + m_BufferZone * 2.f);
+		GetScrollBar(0).SetScrollRange(m_CharacterPositions.size() * font.GetHeight() + m_BufferZone * 2.f);
 		GetScrollBar(0).SetScrollSpace(m_CachedActualSize.GetHeight());
 	}
 }
@@ -1904,10 +1916,8 @@ int CInput::GetMouseHoveringTextPosition() const
 		if (m_ScrollBar)
 			scroll = GetScrollBarPos(0);
 
-		// Now get the height of the font.
-						// TODO: Get the real font
-		CFontMetrics font(CStrIntern(m_Font->ToUTF8()));
-		float spacing = (float)font.GetLineSpacing();
+		const CFontMetrics font{CStrIntern{m_Font->ToUTF8()}};
+		const float spacing{font.GetHeight()};
 
 		// Change mouse position relative to text.
 		mouse -= m_CachedActualSize.TopLeft();
@@ -2033,11 +2043,8 @@ void CInput::UpdateAutoScroll()
 
 		const float scroll = GetScrollBar(0).GetPos();
 
-		// Now get the height of the font.
-						// TODO: Get the real font
-		CFontMetrics font(CStrIntern(m_Font->ToUTF8()));
-		float spacing = (float)font.GetLineSpacing();
-		//float height = font.GetHeight();
+		const CFontMetrics font{CStrIntern{m_Font->ToUTF8()}};
+		const float spacing{font.GetHeight()};
 
 		// TODO Gee (2004-11-21): Okay, I need a 'std::list' for some reasons, but I would really like to
 		//  be able to get the specific element here. This is hopefully a temporary hack.

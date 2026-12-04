@@ -1,4 +1,4 @@
-/* Copyright (C) 2012 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -24,10 +24,14 @@
 #define INCLUDED_MODELVERTEXRENDERER
 
 #include "graphics/MeshManager.h"
-#include "graphics/ShaderProgramPtr.h"
+
+#include <span>
 
 class CModel;
+class CModelDef;
 class CModelRData;
+namespace Renderer::Backend { class IDeviceCommandContext; }
+namespace Renderer::Backend { class IShaderProgram; }
 
 /**
  * Class ModelVertexRenderer: Normal ModelRenderer implementations delegate
@@ -76,49 +80,31 @@ public:
 	 * perform software vertex transforms and potentially other per-frame
 	 * calculations.
 	 *
-	 * @param model The model.
-	 * @param data Private data as returned by CreateModelData.
-	 * @param updateflags Flags indicating which data has changed during
-	 * the frame. The value is the same as the value of the model's
-	 * CRenderData::m_UpdateFlags.
+	 * @param deviceCommandContext context for backend commands (f.e. uploading).
+	 * @param models models.
 	 */
-	virtual void UpdateModelData(CModel* model, CModelRData* data, int updateflags) = 0;
-
+	virtual void UpdateModelsData(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		std::span<CModel*> models) = 0;
 
 	/**
-	 * BeginPass: Setup global OpenGL state for this ModelVertexRenderer.
+	 * Upload per-model data to backend.
 	 *
-	 * ModelVertexRenderer implementations should prepare "heavy" OpenGL
-	 * state such as vertex shader state to prepare for rendering models
-	 * and delivering vertex data to the fragment stage as described by
-	 * streamflags.
+	 * ModelRenderer implementations must call this after UpdateModelData once
+	 * per frame for every model that is to be rendered in this frame.
 	 *
-	 * ModelRenderer implementations must call this function before any
-	 * calls to other rendering related functions.
+	 * ModelVertexRenderer implementations should use this function to
+	 * upload all needed data to backend.
 	 *
-	 * Recursive calls to BeginPass are not allowed, and every BeginPass
-	 * is matched by a corresponding call to EndPass.
-	 *
-	 * @param streamflags Vertex streams required by the fragment stage.
+	 * @param deviceCommandContext context for backend commands (f.e. uploading).
+	 * @param models models.
 	 */
-	virtual void BeginPass(int streamflags) = 0;
-
+	virtual void UploadModelsData(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		std::span<CModel*> models) = 0;
 
 	/**
-	 * EndPass: Cleanup OpenGL state set up by BeginPass.
-	 *
-	 * ModelRenderer implementations must call this function after
-	 * rendering related functions for one pass have been called.
-	 *
-	 * @param streamflags Vertex streams required by the fragment stage.
-	 * This equals the streamflags parameter passed on the last call to
-	 * BeginPass.
-	 */
-	virtual void EndPass(int streamflags) = 0;
-
-
-	/**
-	 * PrepareModelDef: Setup OpenGL state for rendering of models that
+	 * PrepareModelDef: Setup backend state for rendering of models that
 	 * use the given CModelDef object as base.
 	 *
 	 * ModelRenderer implementations must call this function before
@@ -126,12 +112,11 @@ public:
 	 * When a ModelRenderer switches back and forth between CModelDefs,
 	 * it must call PrepareModelDef for every switch.
 	 *
-	 * @param streamflags Vertex streams required by the fragment stage.
-	 * This equals the streamflags parameter passed on the last call to
-	 * BeginPass.
 	 * @param def The model definition.
 	 */
-	virtual void PrepareModelDef(const CShaderProgramPtr& shader, int streamflags, const CModelDef& def) = 0;
+	virtual void PrepareModelDef(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		const CModelDef& def) = 0;
 
 
 	/**
@@ -143,9 +128,6 @@ public:
 	 * preconditions  : The most recent call to PrepareModelDef since
 	 * BeginPass has been for model->GetModelDef().
 	 *
-	 * @param streamflags Vertex streams required by the fragment stage.
-	 * This equals the streamflags parameter passed on the last call to
-	 * BeginPass.
 	 * @param model The model that should be rendered.
 	 * @param data Private data for the model as returned by CreateModelData.
 	 *
@@ -153,7 +135,9 @@ public:
 	 * that use the same CModelDef object and the same texture must
 	 * succeed.
 	 */
-	virtual void RenderModel(const CShaderProgramPtr& shader, int streamflags, CModel* model, CModelRData* data) = 0;
+	virtual void RenderModel(
+		Renderer::Backend::IDeviceCommandContext* deviceCommandContext,
+		Renderer::Backend::IShaderProgram* shader, CModel* model, CModelRData* data) = 0;
 };
 
 

@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  *
  * Permission is hereby granted, free of charge, to any person obtaining
  * a copy of this software and associated documentation files (the
@@ -30,6 +30,14 @@
 
 #include "lib/file/file_system.h"	// CFileInfo
 #include "lib/file/vfs/vfs_path.h"
+#include "lib/os_path.h"
+#include "lib/status.h"
+#include "lib/types.h"
+
+#include <cstddef>
+#include <limits>
+#include <memory>
+#include <string>
 
 constexpr size_t VFS_MIN_PRIORITY = 0;
 constexpr size_t VFS_MAX_PRIORITY = std::numeric_limits<size_t>::max();
@@ -225,6 +233,6 @@ typedef std::shared_ptr<IVFS> PIVFS;
  * note: there is no limitation to a single instance, it may make sense
  * to create and destroy VFS instances during each unit test.
  **/
-LIB_API PIVFS CreateVfs();
+PIVFS CreateVfs();
 
 #endif	// #ifndef INCLUDED_VFS

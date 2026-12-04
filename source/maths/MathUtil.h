@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2022 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -22,13 +22,13 @@
 #define RADTODEG(a)					((a) * (180.0f/(float)M_PI))
 #define SQR(x)						((x) * (x))
 
-template <typename T>
+template<typename T>
 inline T Interpolate(const T& a, const T& b, float t)
 {
 	return a + (b - a) * t;
 }
 
-template <typename T>
+template<typename T>
 inline T Clamp(T value, T min, T max)
 {
 	if (value <= min)
@@ -38,13 +38,21 @@ inline T Clamp(T value, T min, T max)
 	return value;
 }
 
-inline float sgn(float a)
+template<typename T>
+inline T SmoothStep(T edge0, T edge1, T value)
 {
-    if (a > 0.0f)
-    	return 1.0f;
-    if (a < 0.0f)
-    	return -1.0f;
-    return 0.0f;
+	value = Clamp<T>((value - edge0) / (edge1 - edge0), 0, 1);
+	return value * value * (3 - 2 * value);
+}
+
+template<typename T>
+inline T Sign(const T value)
+{
+    if (value > T(0))
+    	return T(1);
+    if (value < T(0))
+    	return T(-1);
+    return T(0);
 }
 
 #endif // INCLUDED_MATHUTIL

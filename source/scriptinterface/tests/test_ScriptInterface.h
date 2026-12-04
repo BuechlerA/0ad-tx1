@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -17,15 +17,22 @@
 
 #include "lib/self_test.h"
 
+#include "lib/path.h"
+#include "lib/types.h"
+#include "ps/CLogger.h"
 #include "scriptinterface/FunctionWrapper.h"
 #include "scriptinterface/JSON.h"
 #include "scriptinterface/Object.h"
+#include "scriptinterface/ScriptConversions.h"
 #include "scriptinterface/ScriptInterface.h"
+#include "scriptinterface/ScriptRequest.h"
 #include "scriptinterface/StructuredClone.h"
 
-#include "ps/CLogger.h"
-
 #include <boost/random/linear_congruential.hpp>
+#include <js/RootingAPI.h>
+#include <js/TypeDecls.h>
+#include <js/Value.h>
+#include <string>
 
 class TestScriptInterface : public CxxTest::TestSuite
 {
@@ -132,6 +139,24 @@ public:
 			TS_ASSERT(prop_x1.get() == prop_a.get());
 			TS_ASSERT(prop_x1.get() == prop_b.get());
 		}
+	}
+
+	void test_deepfreeze()
+	{
+		ScriptInterface script("Test", "Test", g_ScriptContext);
+		TestLogger logger;
+
+		TS_ASSERT(!script.LoadScript(L"testFreezeObject.js", "var obj1 = { foo: \"a\"}; deepfreeze(obj1); obj1.bar = \"b\";"));
+		TS_ASSERT_STR_CONTAINS(logger.GetOutput(), "Object is not extensible");
+
+		TS_ASSERT(!script.LoadScript(L"testDeepFreezeObject.js", "var obj2 = { foo: \"a\"}; deepfreeze(obj2); obj2.foo = \"b\";"));
+		TS_ASSERT_STR_CONTAINS(logger.GetOutput(), "\"foo\" is read-only");
+
+		TS_ASSERT(!script.LoadScript(L"testFreezeArray.js", "var array = [0]; deepfreeze(array); array.push(1);"));
+		TS_ASSERT_STR_CONTAINS(logger.GetOutput(), "can\'t define array index property past the end of an array with non-writable length");
+
+		TS_ASSERT(!script.LoadScript(L"testFreezeFunction.js", "var fn = a => a+1; deepfreeze(fn); fn.name = \"foo\";"));
+		TS_ASSERT_STR_CONTAINS(logger.GetOutput(), "\"name\" is read-only");
 	}
 
 	/**

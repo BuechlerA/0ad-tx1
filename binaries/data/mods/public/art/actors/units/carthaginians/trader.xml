@@ -5,7 +5,7 @@
     <variant frequency="100" file="quadraped/base_camel_trader.xml">
       <mesh>skeletal/camel.dae</mesh>
       <props>
-        <prop actor="props/units/pers_camel_props.xml" attachpoint="rider"/>
+        <prop actor="props/units/kart_camel_props.xml" attachpoint="rider"/>
         <prop actor="props/camel/teeths.xml" attachpoint="mouth_bot"/>
       </props>
     </variant>
@@ -29,8 +29,16 @@
   </group>
   <group>
     <variant frequency="100" name="Idle"/>
-    <variant file="quadraped/base_camel_run.xml" />
-    <variant file="quadraped/base_camel_death.xml" />
+    <variant file="quadraped/base_camel_run.xml"/>
+    <variant file="quadraped/base_camel_death.xml"/>
   </group>
-  <material>default.xml</material>
+  <group>
+    <variant>
+      <textures>
+        <texture file="default_norm.png" name="normTex"/>
+        <texture file="null_black.dds" name="specTex"/>
+      </textures>
+    </variant>
+  </group>
+  <material>no_trans_norm_spec.xml</material>
 </actor>

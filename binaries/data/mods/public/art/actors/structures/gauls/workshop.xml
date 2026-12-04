@@ -2,10 +2,10 @@
 <actor version="1">
   <castshadow/>
   <group>
-    <variant frequency="100" name="Gaul Range">
+    <variant frequency="100" name="Gallic Arsenal">
       <mesh>structural/gaul_workshop.dae</mesh>
       <props>
-        <prop actor="props/structures/decals/celt_barracks.xml" attachpoint="root"/>
+        <prop actor="props/structures/decals/spart_5x5.xml" attachpoint="root"/>
       </props>
       <textures>
         <texture file="structural/celt_struct.dds" name="baseTex"/>
@@ -19,7 +19,7 @@
     <variant frequency="1" name="ungarrisoned"/>
     <variant name="garrisoned">
       <props>
-        <prop actor="props/special/common/garrison_flag_celt.xml" attachpoint="garrisoned"/>
+        <prop actor="props/special/common/garrison_flag_celt.xml" attachpoint="garrisoned" selectable="false"/>
       </props>
     </variant>
   </group>

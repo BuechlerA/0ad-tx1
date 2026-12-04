@@ -1,4 +1,4 @@
-/* Copyright (C) 2021 Wildfire Games.
+/* Copyright (C) 2025 Wildfire Games.
  * This file is part of 0 A.D.
  *
  * 0 A.D. is free software: you can redistribute it and/or modify
@@ -19,15 +19,15 @@
 #define INCLUDED_GUI_MOUSE_EVENT_MASK
 
 #include "gui/CGUISetting.h"
-#include "ps/CStr.h"
+#include "lib/code_annotation.h"
 
-#include <string>
+#include <js/TypeDecls.h>
 #include <memory>
+#include <string>
 
 class CRect;
 class CVector2D;
 class IGUIObject;
-class ScriptRequest;
 
 /**
  * A custom shape that changes the object's "over-ability", and thus where one can click on it.
@@ -41,7 +41,11 @@ class ScriptRequest;
 class CGUIMouseEventMask : public IGUISetting
 {
 public:
+	NONCOPYABLE(CGUIMouseEventMask);
+
 	CGUIMouseEventMask(IGUIObject* owner);
+	CGUIMouseEventMask(CGUIMouseEventMask&&) = default;
+	CGUIMouseEventMask& operator=(CGUIMouseEventMask&&) = delete;
 	~CGUIMouseEventMask();
 
 	/**
@@ -60,7 +64,6 @@ public:
 protected:
 	bool DoFromString(const CStrW& value) override;
 	bool DoFromJSVal(const ScriptRequest& rq, JS::HandleValue value) override;
-	CStr GetName() const override;
 
 	std::string m_Spec;
 	std::unique_ptr<Impl> m_Impl;
