@@ -269,17 +269,18 @@ function project_set_build_flags()
 
 					-- enable security features (stack checking etc) that shouldn't have
 					-- a significant effect on performance and can catch bugs
-					"-fstack-protector-all",
+					-- (tx1-mainline: -strong, the distributions' default, in place of -all, which checks
+					-- every function; and tuned for the Jetson TX1's Cortex-A57, with link-time optimization)
+					"-fstack-protector-strong",
+					"-mcpu=cortex-a57",
+					"-flto=8",
 					"-U_FORTIFY_SOURCE",	-- (avoid redefinition warning if already defined)
 					"-D_FORTIFY_SOURCE=2",
 
 					-- always enable strict aliasing (useful in debug builds because of the warnings)
 					"-fstrict-aliasing",
 
-					-- don't omit frame pointers (for now), because performance will be impacted
-					-- negatively by the way this breaks profilers more than it will be impacted
-					-- positively by the optimisation
-					"-fno-omit-frame-pointer"
+					-- (tx1-mainline: frame pointers left to -O3, for speed on the Jetson TX1)
 				}
 
 				if not _OPTIONS["without-pch"] then
@@ -293,6 +294,8 @@ function project_set_build_flags()
 				if os.istarget("linux") or os.istarget("bsd") then
 					buildoptions { "-fPIC" }
 					linkoptions { "-Wl,--no-undefined", "-Wl,--as-needed", "-Wl,-z,relro" }
+					-- (tx1-mainline: link-time optimization, see above)
+					linkoptions { "-flto=8", "-O3", "-mcpu=cortex-a57" }
 				end
 
 				if arch == "x86" then
